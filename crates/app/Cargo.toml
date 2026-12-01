@@ -1,0 +1,21 @@
+[package]
+name = "lazypock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "lazypock"
+path = "src/main.rs"
+
+[dependencies]
+lazypock-core = { workspace = true }
+lazypock-api = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
