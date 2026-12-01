@@ -1,0 +1,42 @@
+{
+  "cssVars": {
+    "theme": {
+      "radius": "0.5rem",
+      "radius-box": "0.75rem",
+      "radius-selector": "0.5rem",
+      "radius-field": "0.5rem"
+    },
+    "light": {
+      "base-100": "#ffffff",
+      "base-200": "#f3f3ef",
+      "base-300": "#e2e2dc",
+      "base-content": "#16171a",
+      "primary": "#4a840a",
+      "primary-content": "#ffffff",
+      "success": "#16a34a",
+      "success-content": "#ffffff",
+      "warning": "#b26a00",
+      "warning-content": "#ffffff",
+      "error": "#d43a4a",
+      "error-content": "#ffffff",
+      "info": "#3d63d1",
+      "info-content": "#ffffff"
+    },
+    "dark": {
+      "base-100": "#18191c",
+      "base-200": "#101113",
+      "base-300": "#2c2e33",
+      "base-content": "#eceef1",
+      "primary": "#c8f26d",
+      "primary-content": "#13160c",
+      "success": "#4ade80",
+      "success-content": "#052e16",
+      "warning": "#ffb547",
+      "warning-content": "#2a1700",
+      "error": "#ff6170",
+      "error-content": "#2d0509",
+      "info": "#7ea8ff",
+      "info-content": "#0a1a47"
+    }
+  }
+}
