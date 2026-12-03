@@ -1,6 +1,6 @@
 {
-  "name": "app",
-  "id": "com.example.app",
+  "name": "studio",
+  "id": "com.example.studio",
   "version": "1.0.0",
   "build": 1,
   "rust": ".",

@@ -12,7 +12,7 @@ pub trait ButtonExt: Sized {
     fn btn_md(self) -> Self;
     fn btn_lg(self) -> Self;
 
-    fn label(self, value: impl Into<SharedString>) -> Self;
+    fn text(self, content: impl IntoReactive<SharedString>) -> Self;
 }
 
 impl ButtonExt for ButtonElement {
@@ -22,6 +22,9 @@ impl ButtonExt for ButtonElement {
             .justify_center()
             .gap_2()
             .btn_md()
+            .active(|s| s.opacity(0.75).scale(0.98))
+            .hover(|s| s.opacity(0.9))
+            .disabled_style(|s| s.opacity(0.4))
             .rounded_field()
     }
 
@@ -43,7 +46,7 @@ impl ButtonExt for ButtonElement {
         self.px_5().py_3().rounded_xl().text_lg()
     }
 
-    fn label(self, value: impl Into<SharedString>) -> Self {
-        self.child(text(value.into()))
+    fn text(self, content: impl IntoReactive<SharedString>) -> Self {
+        self.child(text(content))
     }
 }

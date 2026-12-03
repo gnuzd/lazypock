@@ -9,7 +9,10 @@ use nsh_base::button;
 use nsh_core::prelude::*;
 
 use crate::{
-    components::button::ButtonExt,
+    components::{
+        button::ButtonExt,
+        toast::{failure, success, toaster},
+    },
     theme::{DEFAULT_THEME, Mode, theme},
 };
 
@@ -43,19 +46,20 @@ pub fn App() -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .gap_4()
-                    // .child(text(move || format!("Count: {}", count.get())).text_size(px(28.0)))
                     .label(move || format!("Count: {}", count.get()))
                     .child(
                         button()
                             .btn()
                             .btn_primary()
-                            .child(text("label").on_press(move || count.update(|val| *val += 1))),
+                            .text("Count")
+                            .on_press(move || count.update(|val| *val += 1)),
                     )
                     .child(
                         button()
                             .btn()
                             .btn_primary()
-                            .child(text(move || format!("Theme: {}", theme_name.get())))
+                            .btn_sm()
+                            .text(move || format!("Theme: {}", theme_name.get()))
                             .on_press(move || {
                                 let names: Vec<&'static str> = theme::names().collect();
                                 let i = names
@@ -67,7 +71,24 @@ pub fn App() -> impl IntoElement {
                                     theme_name.set(next);
                                 }
                             }),
+                    )
+                    .child(
+                        button()
+                            .btn()
+                            .btn_primary()
+                            .text("Toast")
+                            .on_press(|| success("Copied")),
+                    )
+                    .child(
+                        button()
+                            .btn()
+                            .btn_primary()
+                            .text("Fail")
+                            .on_press(|| failure("Copy failed", "The clipboard is busy. Try again.")),
                     ),
             ),
         )
+        // The toasts: its own overlay, transparent to touches, so the
+        // buttons under it stay clickable.
+        .child(toaster())
 }

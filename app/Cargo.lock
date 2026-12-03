@@ -2285,7 +2285,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-app"
+name = "nsh-app-studio"
 version = "0.1.0"
 dependencies = [
  "env_logger",
