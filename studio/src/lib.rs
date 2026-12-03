@@ -46,7 +46,7 @@ pub fn App() -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .gap_4()
-                    .label(move || format!("Count: {}", count.get()))
+                    .child(text(move || format!("Count: {}", count.get())))
                     .child(
                         button()
                             .btn()
@@ -80,11 +80,9 @@ pub fn App() -> impl IntoElement {
                             .on_press(|| success("Copied")),
                     )
                     .child(
-                        button()
-                            .btn()
-                            .btn_primary()
-                            .text("Fail")
-                            .on_press(|| failure("Copy failed", "The clipboard is busy. Try again.")),
+                        button().btn().btn_primary().text("Fail").on_press(|| {
+                            failure("Copy failed", "The clipboard is busy. Try again.")
+                        }),
                     ),
             ),
         )

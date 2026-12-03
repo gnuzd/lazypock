@@ -2285,21 +2285,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-studio"
-version = "0.1.0"
-dependencies = [
- "env_logger",
- "nsh-base",
- "nsh-core",
- "nsh-platform-linux",
- "nsh-platform-macos",
- "nsh-platform-windows",
- "rusqlite",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "nsh-base"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3875,6 +3860,21 @@ dependencies = [
  "phf_shared 0.11.3",
  "proc-macro2",
  "quote",
+]
+
+[[package]]
+name = "studio"
+version = "0.1.0"
+dependencies = [
+ "env_logger",
+ "nsh-base",
+ "nsh-core",
+ "nsh-platform-linux",
+ "nsh-platform-macos",
+ "nsh-platform-windows",
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
