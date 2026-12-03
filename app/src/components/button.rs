@@ -11,6 +11,8 @@ pub trait ButtonExt: Sized {
     fn btn_sm(self) -> Self;
     fn btn_md(self) -> Self;
     fn btn_lg(self) -> Self;
+
+    fn label(self, value: impl Into<SharedString>) -> Self;
 }
 
 impl ButtonExt for ButtonElement {
@@ -39,5 +41,9 @@ impl ButtonExt for ButtonElement {
     }
     fn btn_lg(self) -> Self {
         self.px_5().py_3().rounded_xl().text_lg()
+    }
+
+    fn label(self, value: impl Into<SharedString>) -> Self {
+        self.child(text(value.into()))
     }
 }

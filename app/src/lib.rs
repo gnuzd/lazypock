@@ -43,7 +43,8 @@ pub fn App() -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .gap_4()
-                    .child(text(move || format!("Count: {}", count.get())).text_size(px(28.0)))
+                    // .child(text(move || format!("Count: {}", count.get())).text_size(px(28.0)))
+                    .label(move || format!("Count: {}", count.get()))
                     .child(
                         button()
                             .btn()
