@@ -1,7 +1,10 @@
 {
   "cssVars": {
     "theme": {
-      "radius": "0.5rem"
+      "radius": "0.5rem",
+      "radius-box": "0.75rem",
+      "radius-selector": "0.5rem",
+      "radius-field": "0.5rem"
     },
     "light": {
       "base-100": "#ffffff",

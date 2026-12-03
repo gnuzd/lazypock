@@ -1,11 +1,17 @@
 //! The app's Rust UI: its root component, which `nsh run`, `nsh package`
 //! and `cargo run` mount.
 
+mod components;
+mod storage;
 mod theme;
 
+use nsh_base::button;
 use nsh_core::prelude::*;
 
-use crate::theme::{Mode, theme};
+use crate::{
+    components::button::ButtonExt,
+    theme::{DEFAULT_THEME, Mode, theme},
+};
 
 /// The app's UI set (`nsh.json` `"rust"`): what a TSX entry may import from
 /// `app/native` (`README.md`, "Adding a TSX entry").
@@ -18,7 +24,13 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     let count = signal(0_u32);
-    theme::apply("graphite", Mode::System).ok();
+    let theme_name = signal(DEFAULT_THEME);
+
+    // Once per mount: applying on every render re-parses the theme and
+    // defeats the `theme()` cache (`set_tokens` churns the tokens' Arc).
+    effect(|| {
+        theme::apply(DEFAULT_THEME, Mode::System).ok();
+    });
 
     view()
         .bg(move || theme().base_300)
@@ -33,18 +45,27 @@ pub fn App() -> impl IntoElement {
                     .gap_4()
                     .child(text(move || format!("Count: {}", count.get())).text_size(px(28.0)))
                     .child(
-                        view()
-                            .px_5()
-                            .py_3()
-                            .rounded(move || theme().radius)
-                            .bg(move || theme().primary)
-                            .active(|s| s.opacity(0.6))
-                            .on_press(move || count.update(|value| *value += 1))
-                            .child(
-                                text("Tap")
-                                    .text_size(px(17.0))
-                                    .text_color(move || theme().primary_foreground),
-                            ),
+                        button()
+                            .btn()
+                            .btn_primary()
+                            .child(text("label").on_press(move || count.update(|val| *val += 1))),
+                    )
+                    .child(
+                        button()
+                            .btn()
+                            .btn_primary()
+                            .child(text(move || format!("Theme: {}", theme_name.get())))
+                            .on_press(move || {
+                                let names: Vec<&'static str> = theme::names().collect();
+                                let i = names
+                                    .iter()
+                                    .position(|n| *n == theme_name.get())
+                                    .unwrap_or(0);
+                                let next = names[(i + 1) % names.len()];
+                                if theme::apply(next, Mode::System).is_ok() {
+                                    theme_name.set(next);
+                                }
+                            }),
                     ),
             ),
         )

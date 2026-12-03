@@ -1,42 +1,42 @@
 {
   "cssVars": {
     "theme": {
-      "radius": "0.5rem",
-      "radius-box": "0.75rem",
-      "radius-selector": "0.5rem",
-      "radius-field": "0.5rem"
+      "radius": "0.75rem",
+      "radius-box": "1rem",
+      "radius-selector": "0.75rem",
+      "radius-field": "0.75rem"
     },
     "light": {
-      "base-100": "#ffffff",
-      "base-200": "#f3f3ef",
-      "base-300": "#e2e2dc",
-      "base-content": "#16171a",
-      "primary": "#4a840a",
+      "base-100": "#f4faf3",
+      "base-200": "#e6f1e4",
+      "base-300": "#cfe2cc",
+      "base-content": "#14231a",
+      "primary": "#1f7a45",
       "primary-content": "#ffffff",
       "success": "#16a34a",
       "success-content": "#ffffff",
       "warning": "#b26a00",
       "warning-content": "#ffffff",
-      "error": "#d43a4a",
+      "error": "#c0392b",
       "error-content": "#ffffff",
-      "info": "#3d63d1",
+      "info": "#2b6cb0",
       "info-content": "#ffffff"
     },
     "dark": {
-      "base-100": "#18191c",
-      "base-200": "#101113",
-      "base-300": "#2c2e33",
-      "base-content": "#eceef1",
-      "primary": "#c8f26d",
-      "primary-content": "#13160c",
+      "base-100": "#1b2a1f",
+      "base-200": "#142018",
+      "base-300": "#2b3f31",
+      "base-content": "#d6e8d2",
+      "primary": "#6fcf8a",
+      "primary-content": "#0b2415",
       "success": "#4ade80",
       "success-content": "#052e16",
       "warning": "#ffb547",
       "warning-content": "#2a1700",
-      "error": "#ff6170",
-      "error-content": "#2d0509",
-      "info": "#7ea8ff",
-      "info-content": "#0a1a47"
+      "error": "#ff7a6b",
+      "error-content": "#2d0a05",
+      "info": "#7ab8ff",
+      "info-content": "#0a2447"
     }
   }
 }

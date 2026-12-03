@@ -1,6 +1,7 @@
 //! Theme for an NSH app written in Rust, daisyUI style, read like NSH's own:
 //!
-//!     use crate::theme::{self, theme, Mode, ThemeRounded};
+//! ```ignore
+//! use crate::theme::{self, theme, Mode, ThemeRounded};
 //!
 //!     view()
 //!         .flex_1()
@@ -10,6 +11,7 @@
 //!             .child(text("Saved").text_color(move || theme().success_content)))
 //!
 //!     theme::apply("forest", Mode::Dark).ok();
+//! ```
 //!
 //! * `theme()` replaces `nsh_base::theme()`. It has the app's own tokens as
 //!   fields (`base_100`, `success`, `radius_box`, ...) and derefs to
@@ -38,7 +40,7 @@ use std::sync::Arc;
 
 use nsh_base::Theme;
 use nsh_core::element::{AdaptiveColor, Styled, Tokens, rgb, set_tokens};
-use nsh_core::geometry::{Points, px};
+use nsh_core::geometry::px;
 use serde_json::{Map, Value, json};
 
 /// The app's themes: name and file. To add one, create `themes/<name>.json`
@@ -126,9 +128,7 @@ impl Deref for AppTheme {
     }
 }
 
-/// A token's color. `color(name)` answers `Option` (CHECK: inferred from a
-/// compiler error); a token the theme lacks is magenta, so a gap is easy to
-/// see.
+/// A token's color; one the theme lacks is magenta, so a gap is easy to see.
 fn color_of(base: &Theme, key: &str) -> AdaptiveColor {
     base.color(key).unwrap_or_else(|| {
         let magenta = rgb(0xff00ff).to_hsla();
@@ -140,7 +140,6 @@ fn color_of(base: &Theme, key: &str) -> AdaptiveColor {
 }
 
 /// A token's length in points, or `default`.
-/// CHECK: assumes `number(name)` answers `Option<f32>`.
 fn length_of(base: &Theme, key: &str, default: f32) -> f32 {
     base.number(key).unwrap_or(default)
 }
@@ -171,19 +170,15 @@ pub fn theme() -> AppTheme {
 
 /// daisyUI's `rounded-box`, `rounded-selector`, `rounded-field`. Each reads
 /// its radius in a closure, so it follows `apply`.
-///
-/// CHECK: assumes `rounded` accepts a closure returning `Pixels`, like `bg`
-/// does. If it does not compile, delete this trait and use the fields:
-/// `.rounded(px(theme().radius_box))`.
 pub trait ThemeRounded: Styled + Sized {
     fn rounded_box(self) -> Self {
-        self.rounded(move || px(theme().radius_box) as Points)
+        self.rounded(move || px(theme().radius_box))
     }
     fn rounded_selector(self) -> Self {
-        self.rounded(move || px(theme().radius_selector) as Points)
+        self.rounded(move || px(theme().radius_selector))
     }
     fn rounded_field(self) -> Self {
-        self.rounded(move || px(theme().radius_field) as Points)
+        self.rounded(move || px(theme().radius_field))
     }
 }
 
@@ -226,8 +221,13 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// current theme stays.
 pub fn apply(name: &str, mode: Mode) -> Result<(), String> {
     let json = theme_json(name, mode)?;
-    // CHECK: assumes `ThemeError` implements `Display`; else use `{e:?}`.
-    let parsed = Theme::from_json(&json).map_err(|e| format!("theme `{name}`: {e}"))?;
+    // Lenient parsing keeps what it can read; a theme that is partly
+    // unreadable is an error here, not a silent half-theme.
+    let (parsed, ignored) =
+        Theme::from_json_lenient(&json).map_err(|e| format!("theme `{name}`: {e}"))?;
+    if !ignored.is_empty() {
+        return Err(format!("theme `{name}`: {}", ignored.join("; ")));
+    }
     // `set_tokens` is generic, so the target type of `into` must be named.
     let tokens: Tokens = parsed.into();
     set_tokens(tokens);
@@ -307,6 +307,24 @@ mod tests {
         }
     }
 
+    /// The forced mode must take that palette's values, not just all the
+    /// keys (a swapped `light`/`dark` passes a presence check).
+    #[test]
+    fn forced_mode_picks_that_palette() {
+        for (name, src) in THEMES {
+            let light = tokens_of(&flatten(src, Mode::Light).unwrap(), "theme");
+            let dark = tokens_of(&flatten(src, Mode::Dark).unwrap(), "theme");
+            let src_light = tokens_of(src, "light");
+            let src_dark = tokens_of(src, "dark");
+            assert_eq!(light[tok::BASE_100], src_light[tok::BASE_100], "`{name}` light");
+            assert_eq!(dark[tok::BASE_100], src_dark[tok::BASE_100], "`{name}` dark");
+            assert_ne!(
+                src_light[tok::BASE_100], src_dark[tok::BASE_100],
+                "`{name}`: both palettes have the same base-100"
+            );
+        }
+    }
+
     #[test]
     fn forced_modes_hold_the_whole_palette() {
         for name in names() {
@@ -329,12 +347,16 @@ mod tests {
         }
     }
 
+    /// `apply` rejects a partly unreadable theme, so every theme must parse
+    /// with nothing ignored, in every mode.
     #[test]
     fn every_theme_loads_in_every_mode() {
         for name in names() {
             for mode in Mode::ALL {
                 let json = theme_json(name, mode).unwrap();
-                Theme::from_json(&json).unwrap_or_else(|e| panic!("`{name}` {mode:?}: {e}"));
+                let (_theme, ignored) = Theme::from_json_lenient(&json)
+                    .unwrap_or_else(|e| panic!("`{name}` {mode:?}: {e}"));
+                assert!(ignored.is_empty(), "`{name}` {mode:?}: {ignored:?}");
             }
         }
     }
