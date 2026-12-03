@@ -1,22 +1,25 @@
+//! The projects the user added, kept in app storage.
+
 use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone)]
+/// A lazypock server as the user entered it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Project {
-    name: String,
-    url: String,
+    pub name: String,
+    /// The admin endpoint, `https://host:port`, or `demo:` for the sample.
+    pub url: String,
 }
 
-impl Project {
-    fn list() -> Vec<Self> {
-        Storage::get_item("projects")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
+const KEY: &str = "projects";
 
-    fn add(projects: &[Self]) {
-        if let Ok(json) = serde_json::to_string(projects) {
-            let _ = Storage::set_item("projects", json);
-        }
-    }
+pub fn load() -> Vec<Project> {
+    Storage::get_item(KEY)
+        .and_then(|saved| serde_json::from_str(&saved).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(projects: &[Project]) -> Result<(), String> {
+    let json = serde_json::to_string(projects).map_err(|error| error.to_string())?;
+    Storage::set_item(KEY, json).map_err(|_| "The project list could not be written.".to_owned())
 }

@@ -6,6 +6,7 @@ use crate::theme::{ThemeRounded, theme};
 pub trait ButtonExt: Sized {
     fn btn(self) -> Self;
     fn btn_primary(self) -> Self;
+    fn btn_secondary(self) -> Self;
 
     fn btn_xs(self) -> Self;
     fn btn_sm(self) -> Self;
@@ -31,6 +32,13 @@ impl ButtonExt for ButtonElement {
     fn btn_primary(self) -> Self {
         self.bg(move || theme().primary)
             .text_color(move || theme().primary_content)
+    }
+
+    fn btn_secondary(self) -> Self {
+        self.bg(move || theme().base_200)
+            .text_color(move || theme().base_content)
+            .border_1()
+            .border_color(move || theme().border)
     }
 
     fn btn_xs(self) -> Self {

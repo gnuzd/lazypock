@@ -1,92 +1,50 @@
-//! The app's Rust UI: its root component, which `nsh run`, `nsh package`
-//! and `cargo run` mount.
+//! studio: the superuser console for lazypock servers.
 
+mod api;
 mod components;
+mod screens;
+mod state;
 mod storage;
 mod theme;
 
-use nsh_base::button;
 use nsh_core::prelude::*;
 
 use crate::{
-    components::{
-        button::ButtonExt,
-        toast::{failure, success, toaster},
+    components::toast::toaster,
+    screens::{
+        auth::auth, connect::connect, main::main, welcome::welcome,
     },
-    theme::{DEFAULT_THEME, Mode, theme},
+    state::{Route, session},
+    theme::{Mode, apply, theme},
 };
 
-/// The app's UI set (`nsh.json` `"rust"`): what a TSX entry may import from
-/// `app/native` (`README.md`, "Adding a TSX entry").
 #[native_module("app/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// The application's root component.
 #[component]
 pub fn App() -> impl IntoElement {
-    let count = signal(0_u32);
-    let theme_name = signal(DEFAULT_THEME);
+    let session = session();
 
-    // Once per mount: applying on every render re-parses the theme and
-    // defeats the `theme()` cache (`set_tokens` churns the tokens' Arc).
-    effect(|| {
-        theme::apply(DEFAULT_THEME, Mode::System).ok();
+    // Read the stored projects once, at start-up.
+    effect(move || state::load_projects(session));
+
+    // One place applies the theme, so switching it in Settings reaches every
+    // screen without each one knowing about it.
+    effect(move || {
+        let name = session.with(|state| state.theme_name().to_owned());
+        apply(&name, Mode::System).ok();
     });
 
     view()
+        .flex_1()
+        .w_full()
         .bg(move || theme().base_300)
         .text_color(move || theme().base_content)
-        .flex_1()
-        .child(
-            view().flex_1().p_safe_area().child(
-                view()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_4()
-                    .child(text(move || format!("Count: {}", count.get())))
-                    .child(
-                        button()
-                            .btn()
-                            .btn_primary()
-                            .text("Count")
-                            .on_press(move || count.update(|val| *val += 1)),
-                    )
-                    .child(
-                        button()
-                            .btn()
-                            .btn_primary()
-                            .btn_sm()
-                            .text(move || format!("Theme: {}", theme_name.get()))
-                            .on_press(move || {
-                                let names: Vec<&'static str> = theme::names().collect();
-                                let i = names
-                                    .iter()
-                                    .position(|n| *n == theme_name.get())
-                                    .unwrap_or(0);
-                                let next = names[(i + 1) % names.len()];
-                                if theme::apply(next, Mode::System).is_ok() {
-                                    theme_name.set(next);
-                                }
-                            }),
-                    )
-                    .child(
-                        button()
-                            .btn()
-                            .btn_primary()
-                            .text("Toast")
-                            .on_press(|| success("Copied")),
-                    )
-                    .child(
-                        button().btn().btn_primary().text("Fail").on_press(|| {
-                            failure("Copy failed", "The clipboard is busy. Try again.")
-                        }),
-                    ),
-            ),
-        )
-        // The toasts: its own overlay, transparent to touches, so the
-        // buttons under it stay clickable.
+        .child(when(move || session.with(|state| state.route) == Route::Welcome, welcome))
+        .child(when(move || session.with(|state| state.route) == Route::Connect, connect))
+        .child(when(move || session.with(|state| state.route) == Route::Auth, auth))
+        .child(when(move || session.with(|state| state.route) == Route::Main, main))
         .child(toaster())
 }
