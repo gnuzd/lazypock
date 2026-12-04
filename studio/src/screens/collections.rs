@@ -4,12 +4,12 @@ use nsh_core::prelude::*;
 use nsh_base::button;
 
 use crate::{
-    api::proto::Collection,
+    api::types::Collection,
     components::{
         button::ButtonExt,
         layout::{muted, page_header},
     },
-    state::session,
+    state::{reauthenticate, session},
     theme::{theme, ThemeRounded},
 };
 
@@ -18,7 +18,14 @@ pub fn Collections() -> impl IntoElement {
     let session = session();
     let collections = resource(
         move || session.with(|state| state.conn()),
-        |conn, _info| async move { conn.collections().await },
+        move |conn, _info| async move {
+            let result = conn.collections().await;
+            if let Err(error) = &result {
+                // A session the server has forgotten signs in again and comes back.
+                reauthenticate(session, error);
+            }
+            result
+        },
     );
 
     view()

@@ -3,10 +3,14 @@
 // (`nsh.json` "root").
 import { expect, open, test } from "nsh/test";
 
-test("counts taps", async () => {
+test("opens on the project list", async () => {
   const app = await open(".");
-  expect(app.texts()).toContain("Count: 0");
-  await app.press("Tap");
-  await app.press("Tap");
-  expect(app.texts()).toContain("Count: 2");
+  expect(app.texts()).toContain("lazypock");
+  expect(app.texts()).toContain("Add a project");
+});
+
+test("a project without a name is refused", async () => {
+  const app = await open(".");
+  await app.press("Add project");
+  expect(app.texts()).toContain("A project needs a name and an admin URL.");
 });

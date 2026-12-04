@@ -1,89 +1,106 @@
-//! A sample server, so the whole flow can be walked before one exists.
-//!
-//! A project whose URL is `demo:` talks to this module instead of the network;
-//! `demo:offline` fails its health check so the failure path is walkable too.
+//! Sample answers so the flow can be walked through without a server.
 
-use super::{ApiError, proto};
-use proto::Message;
+use serde_json::{json, Value};
 
-pub fn call(project: &str, method: &str, _request: &[u8]) -> Result<Vec<u8>, ApiError> {
-    if project == "offline" {
+use super::ApiError;
+
+/// The base that turns the demo on: `demo:` or `demo:offline`.
+pub fn handles(base: &str) -> bool {
+    base.starts_with("demo:")
+}
+
+/// The `data` of `path`, as the server would answer it.
+pub fn data(base: &str, path: &str, body: Value) -> Result<Value, ApiError> {
+    if base.contains("offline") {
         return Err(ApiError::Network(
             "The demo server is offline. Remove `offline` from the URL to bring it back.".into(),
         ));
     }
 
-    match method {
-        "Health" => Ok(proto::Health {
-            version: "0.30.0-demo".into(),
-            has_superuser: false,
-            message: "OK".into(),
-        }
-        .encode()),
-        "SetupSuperuser" | "SignIn" => Ok(proto::Token {
-            token: "demo-session".into(),
-        }
-        .encode()),
-        "ListCollections" => Ok(collections().encode()),
-        "ListLogs" => Ok(logs().encode()),
-        other => Err(ApiError::Status(format!("The demo server does not answer {other}."))),
+    match path {
+        "/admin/health" => Ok(json!({ "version": "0.30.0-demo", "configured": false })),
+        "/admin/auth/enroll" => Ok(json!({
+            "device_id": "demo-device",
+            "device_name": body.get("device_name").and_then(Value::as_str).unwrap_or("demo"),
+        })),
+        "/admin/auth/nonce" => Ok(json!({ "nonce": "demo-nonce", "expires_at": u64::MAX })),
+        "/admin/auth/token" => Ok(json!({ "token": "demo-session", "expires_at": u64::MAX })),
+        "/admin/collections" => Ok(json!({
+            "collections": [
+                {
+                    "name": "posts",
+                    "fields": [
+                        { "name": "title", "kind": "text", "required": true },
+                        { "name": "slug", "kind": "text", "required": true },
+                        { "name": "body", "kind": "text", "required": false },
+                        { "name": "published", "kind": "bool", "required": false },
+                    ],
+                },
+                {
+                    "name": "profiles",
+                    "fields": [
+                        { "name": "name", "kind": "text", "required": true },
+                        { "name": "bio", "kind": "text", "required": false },
+                    ],
+                },
+                {
+                    "name": "events",
+                    "fields": [
+                        { "name": "name", "kind": "text", "required": true },
+                        { "name": "at", "kind": "timestamp", "required": false },
+                    ],
+                },
+            ],
+        })),
+        "/admin/logs" => Ok(json!({ "logs": sample_logs() })),
+        other => Err(ApiError::Status {
+            code: 404,
+            message: format!("The demo server does not answer {other}."),
+        }),
     }
 }
 
-fn collections() -> proto::CollectionList {
-    let field = |name: &str, kind: &str, required: bool| proto::Field {
-        name: name.into(),
-        kind: kind.into(),
-        required,
-    };
-    proto::CollectionList {
-        collections: vec![
-            proto::Collection {
-                name: "posts".into(),
-                fields: vec![
-                    field("title", "text", true),
-                    field("slug", "text", true),
-                    field("body", "text", false),
-                    field("published", "bool", false),
-                ],
-            },
-            proto::Collection {
-                name: "profiles".into(),
-                fields: vec![field("name", "text", true), field("bio", "text", false)],
-            },
-            proto::Collection {
-                name: "events".into(),
-                fields: vec![field("name", "text", true), field("at", "date", true)],
-            },
-        ],
-    }
+fn sample_logs() -> Vec<Value> {
+    let rows = [
+        ("info", "GET", "/api/posts", 200, 4),
+        ("info", "GET", "/api/posts?limit=20", 200, 6),
+        ("warn", "POST", "/api/posts", 401, 2),
+        ("info", "GET", "/api/profiles", 200, 5),
+        ("error", "GET", "/api/events", 500, 31),
+        ("info", "GET", "/api/health", 200, 1),
+    ];
+    let start = 1_764_000_000_000_u64;
+    rows.iter()
+        .enumerate()
+        .map(|(i, (level, method, path, status, duration_ms))| {
+            json!({
+                "at_ms": start + i as u64 * 60_000,
+                "level": level,
+                "method": method,
+                "path": path,
+                "status": status,
+                "duration_ms": duration_ms,
+                "message": "",
+            })
+        })
+        .collect()
 }
 
-fn logs() -> proto::LogList {
-    const MINUTE: u64 = 60_000;
-    let start = 1_764_000_000_000 - 6 * MINUTE;
-    let log = |index: u64, level: &str, method: &str, path: &str, status: u32| proto::Log {
-        at_ms: start + index * MINUTE,
-        level: level.into(),
-        method: method.into(),
-        path: path.into(),
-        status,
-        duration_ms: 4 + (index * 7) as u32,
-        message: match status {
-            200 => "OK".to_owned(),
-            401 => "no session".to_owned(),
-            404 => "no such collection".to_owned(),
-            _ => "internal error".to_owned(),
-        },
-    };
-    proto::LogList {
-        logs: vec![
-            log(0, "info", "GET", "/api/posts", 200),
-            log(1, "info", "GET", "/api/posts?limit=20", 200),
-            log(2, "warn", "POST", "/api/posts", 401),
-            log(3, "info", "GET", "/api/profiles", 200),
-            log(4, "error", "GET", "/api/events", 500),
-            log(5, "info", "GET", "/api/health", 200),
-        ],
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_answers_every_route_the_app_calls() {
+        for path in ["/admin/health", "/admin/collections", "/admin/logs"] {
+            let data = data("demo:", path, json!({})).expect(path);
+            assert!(data.is_object(), "{path} answered {data}");
+        }
+    }
+
+    #[test]
+    fn the_offline_demo_refuses() {
+        let error = data("demo:offline", "/admin/health", json!({})).unwrap_err();
+        assert!(matches!(error, ApiError::Network(_)), "{error:?}");
     }
 }

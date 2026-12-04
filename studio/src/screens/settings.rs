@@ -1,6 +1,7 @@
 //! Settings: the project's address, its health, and the app's look.
 
 use nsh_core::prelude::*;
+use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_base::{button, input};
 
 use crate::{
@@ -11,7 +12,8 @@ use crate::{
         layout::{card, labeled, page_header},
         toast::{failure, success},
     },
-    state::{Route, session},
+    device::{self, DeviceKey},
+    state::{Route, Step, save_device, session},
     storage::{self, Project},
     theme::{Mode, names, theme, apply},
 };
@@ -76,6 +78,74 @@ pub fn Settings() -> impl IntoElement {
         });
     };
 
+    // The key can be copied out and back in, so a device can move between
+    // machines without the setup token being handled by hand.
+    let export_key = move || {
+        let Some(key) = session.with(|state| state.device.clone()) else {
+            failure("No key on this device", "Connect to a server first and it will make one.");
+            return;
+        };
+        spawn(async move {
+            let dialog = SaveDialog::new()
+                .file_name("lazypock-device.json")
+                .title("Export this device's key")
+                .button_label("Export")
+                .filter(FileFilter::new("lazypock device key", [device::FILE_EXTENSION]));
+            match pick_save_path(dialog).await {
+                Ok(Some(path)) => match blocking(move || key.write(&path)).await {
+                    Ok(Ok(())) => success("Key exported"),
+                    Ok(Err(why)) => failure("The key could not be written", why),
+                    Err(why) => failure("The key could not be written", why.to_string()),
+                },
+                Ok(None) => {}
+                Err(why) => failure("This platform has no file chooser", why),
+            }
+        });
+    };
+
+    let import_key = move || {
+        spawn(async move {
+            let dialog = OpenDialog::files()
+                .title("Import a device key")
+                .filter(FileFilter::new("lazypock device key", [device::FILE_EXTENSION]));
+            match pick_paths(dialog).await {
+                Ok(Some(paths)) => {
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    match blocking(move || std::fs::read_to_string(&path)).await {
+                        Ok(Ok(text)) => match DeviceKey::from_json(&text) {
+                            Ok(key) => {
+                                let name = key.device_name.clone();
+                                if let Err(why) = save_device(&key) {
+                                    failure("The key could not be saved", why);
+                                    return;
+                                }
+                                // Connect signs in with it, so a key that does not
+                                // belong to this server fails where it can be seen.
+                                session.update(|state| {
+                                    state.device = Some(key);
+                                    state.token = None;
+                                    state.health = None;
+                                    state.error = None;
+                                    state.busy = true;
+                                    state.step = Step::Checking;
+                                    state.route = Route::Connect;
+                                });
+                                success(format!("Imported the key for {name}"));
+                            }
+                            Err(why) => failure("That file is not a device key", why),
+                        },
+                        Ok(Err(why)) => failure("The file could not be read", why.to_string()),
+                        Err(why) => failure("The file could not be read", why.to_string()),
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => failure("This platform has no file chooser", why),
+            }
+        });
+    };
+
     let next_theme = move || {
         let current = session.with(|state| state.theme_name().to_owned());
         let themes: Vec<&'static str> = names().collect();
@@ -133,7 +203,12 @@ pub fn Settings() -> impl IntoElement {
                         )
                         .child(
                             text(session.with(|state| {
-                                state.health.as_ref().map(|health| health.message.clone()).unwrap_or_default()
+                                state.health.as_ref().map(|health| if health.configured {
+                                    "This server has a device enrolled.".to_owned()
+                                } else {
+                                    "This server has no device yet: it prints a setup token when it starts."
+                                        .to_owned()
+                                }).unwrap_or_default()
                             }))
                             .text_xs()
                             .text_color(move || theme().muted_foreground),
@@ -151,6 +226,25 @@ pub fn Settings() -> impl IntoElement {
             view()
                 .flex_col()
                 .gap_3()
+                .child(text("This device").text_sm().font_weight(FontWeight::SEMIBOLD))
+                .child(device_line())
+                .child(
+                    text("The server knows this device by its key, so there is no password. Keep a copy of the key to use this device on another machine.")
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .child(button().btn().btn_secondary().text("Export key…").on_press(export_key))
+                        .child(button().btn().btn_secondary().text("Import key…").on_press(import_key)),
+                ),
+        ))
+        .child(card(
+            view()
+                .flex_col()
+                .gap_3()
                 .child(text("Appearance").text_sm().font_weight(FontWeight::SEMIBOLD))
                 .child(labeled(
                     "Theme",
@@ -161,4 +255,20 @@ pub fn Settings() -> impl IntoElement {
                         .on_press(next_theme),
                 )),
         ))
+}
+
+fn device_line() -> impl IntoElement {
+    let session = session();
+    let line = session.with(|state| match &state.device {
+        Some(key) if key.is_enrolled() => {
+            format!("{} · enrolled as {}", key.device_name, short_id(&key.device_id))
+        }
+        Some(key) => format!("{} · not enrolled yet", key.device_name),
+        None => "No key on this device yet. Connecting to a server makes one.".to_owned(),
+    });
+    text(line).text_xs().text_color(move || theme().muted_foreground)
+}
+
+fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
 }

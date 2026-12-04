@@ -2,6 +2,7 @@
 
 mod api;
 mod components;
+mod device;
 mod screens;
 mod state;
 mod storage;
@@ -12,7 +13,7 @@ use nsh_core::prelude::*;
 use crate::{
     components::toast::toaster,
     screens::{
-        auth::auth, connect::connect, main::main, welcome::welcome,
+        connect::connect, main::main, welcome::welcome,
     },
     state::{Route, session},
     theme::{Mode, apply, theme},
@@ -44,7 +45,6 @@ pub fn App() -> impl IntoElement {
         .text_color(move || theme().base_content)
         .child(when(move || session.with(|state| state.route) == Route::Welcome, welcome))
         .child(when(move || session.with(|state| state.route) == Route::Connect, connect))
-        .child(when(move || session.with(|state| state.route) == Route::Auth, auth))
         .child(when(move || session.with(|state| state.route) == Route::Main, main))
         .child(toaster())
 }

@@ -4,12 +4,15 @@ use nsh_core::prelude::*;
 use nsh_base::button;
 
 use crate::{
-    api::{ApiError, proto::{Log, LogList}},
+    api::{
+        ApiError,
+        types::{Log, LogList},
+    },
     components::{
         button::ButtonExt,
         layout::{muted, page_header},
     },
-    state::session,
+    state::{reauthenticate, session},
     theme::{theme, ThemeRounded},
 };
 
@@ -26,7 +29,14 @@ pub fn Logs() -> impl IntoElement {
     let level = signal(Option::<&'static str>::None);
     let logs = resource(
         move || session.with(|state| state.conn()),
-        |conn, _info| async move { conn.logs().await },
+        move |conn, _info| async move {
+            let result = conn.logs().await;
+            if let Err(error) = &result {
+                // A session the server has forgotten signs in again and comes back.
+                reauthenticate(session, error);
+            }
+            result
+        },
     );
 
     view()

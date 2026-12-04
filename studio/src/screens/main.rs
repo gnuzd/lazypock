@@ -49,8 +49,9 @@ fn sidebar() -> impl IntoElement {
             button()
                 .btn()
                 .btn_secondary()
-                .text("Sign out")
+                .text("Disconnect")
                 .on_press(move || {
+                    // The device key stays: connecting again needs no setup token.
                     session.update(|state| {
                         state.token = None;
                         state.health = None;
