@@ -1,4 +1,4 @@
--- 0003_rls.sql
+-- 0002_rls.sql
 --
 -- Row-level security plumbing (PLAN.md section 6).
 --

@@ -1,4 +1,4 @@
--- OAuth2 external auth: the two link tables the flow needs.
+-- 0011_oauth2.sql
 --
 -- `_external_auths` maps a provider identity to a record: (collection, provider,
 -- provider_id) -> user_id. It is what makes a second sign-in with the same
@@ -16,7 +16,7 @@
 -- bypasses the password, and an origin is a redirect target. Row-level security is
 -- enabled **here, with the tables**, and there is no policy — which is default-deny.
 -- The server's own connection is the schema owner and bypasses it (see the note in
--- 0003_rls.sql on why FORCE is deliberately absent), while a request running as
+-- 0002_rls.sql on why FORCE is deliberately absent), while a request running as
 -- `lazypock_anon`/`lazypock_authenticated` can read neither.
 
 create table if not exists _external_auths (

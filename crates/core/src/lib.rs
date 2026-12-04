@@ -1,6 +1,7 @@
 pub mod config;
 pub mod error;
 pub mod health;
+pub mod id;
 pub mod log;
 pub mod telemetry;
 

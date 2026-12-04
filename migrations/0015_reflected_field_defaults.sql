@@ -1,4 +1,4 @@
--- 0016_reflected_field_defaults.sql
+-- 0015_reflected_field_defaults.sql
 --
 -- Mark the fields of a reflected table as reflected.
 --

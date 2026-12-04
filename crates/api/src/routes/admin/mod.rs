@@ -18,6 +18,7 @@
 //! enrolled device can add a second one.
 
 mod auth;
+mod collections;
 mod devices;
 mod health;
 
@@ -32,7 +33,12 @@ use axum::{
 };
 
 type Config = fn(Router<AppState>) -> Router<AppState>;
-const CONFIGS: &[Config] = &[health::config, auth::config, devices::config];
+const CONFIGS: &[Config] = &[
+    health::config,
+    auth::config,
+    devices::config,
+    collections::config,
+];
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     CONFIGS.iter().fold(r, |r, f| f(r))

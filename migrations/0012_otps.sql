@@ -1,4 +1,4 @@
--- One-time tokens for the email flows: verification, password reset and email
+-- 0012_otps.sql
 -- change (PLAN.md 7.1).
 --
 -- Each flow mints a token here and emails it; the confirm half looks the token up
@@ -17,7 +17,7 @@
 --
 -- `_otps` holds login-adjacent material, so row-level security is enabled in this
 -- migration, with no policy: default-deny. The server's own connection is the
--- schema owner and bypasses it (see the note in 0003_rls.sql on why FORCE is
+-- schema owner and bypasses it (see the note in 0002_rls.sql on why FORCE is
 -- deliberately absent), while a request running as lazypock_anon or
 -- lazypock_authenticated can read none of it.
 

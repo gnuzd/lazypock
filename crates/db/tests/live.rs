@@ -1,0 +1,213 @@
+//! One live test for the parts unit tests cannot reach: migrations, the DDL a
+//! collection change runs, and row-level security actually filtering rows.
+//!
+//! Needs a Postgres to play with. It empties `public` in the database it is
+//! pointed at, so point it at a scratch database:
+//!
+//! ```sh
+//! docker run -d --name lazypock-test-db -p 55432:5432 \
+//!   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=lazypock_test postgres:16-alpine
+//! cargo test -p lazypock-db --test live
+//! ```
+//!
+//! Without a reachable database the test reports and passes, so `cargo test`
+//! still works on a machine that has no Postgres.
+
+use lazypock_db::migrate;
+use lazypock_db::pool::{Db, DbOptions};
+use lazypock_db::records::{self, ListParams};
+use lazypock_db::{
+    Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
+};
+use serde_json::json;
+
+const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
+
+fn url() -> String {
+    std::env::var("LAZYPOCK_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string())
+}
+
+fn field(name: &str, ty: FieldType, required: bool) -> Field {
+    let mut f = Field::new(name, ty).unwrap();
+    f.required = required;
+    f
+}
+
+#[tokio::test]
+async fn migrations_ddl_rules_and_records_work_against_postgres() {
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+
+    // Building the pool does not touch the network, so the first checkout is what
+    // proves a database is there.
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+
+    // Start from an empty database: the ledger lives in `_migrations`, so a stale
+    // one would skip migrations and leave the tables missing.
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+
+    let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    assert_eq!(first.applied, (1..=19).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(19));
+
+    // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
+    let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    assert!(again.applied.is_empty());
+
+    // ---- collections: create, change a field, then load the cache -------------
+    let store = SchemaStore::new(db.clone());
+
+    let mut notes = Collection::new("notes", CollectionType::Base).unwrap();
+    notes.fields = vec![
+        field("title", FieldType::Text, true),
+        field("author", FieldType::Text, false),
+        field("meta", FieldType::Json, false),
+    ];
+    let created = store.create(&notes).await.unwrap();
+    assert_eq!(created.name, Ident::new("notes").unwrap());
+    assert_eq!(created.fields.len(), 3);
+
+    store
+        .add_field(
+            &Ident::new("notes").unwrap(),
+            &field("score", FieldType::Number, false),
+        )
+        .await
+        .unwrap();
+
+    let rules: Rules = serde_json::from_value(json!({
+        "listRule": "@request.auth.id != '' || author = 'me'",
+        "createRule": "author = 'me'",
+    }))
+    .unwrap();
+    store
+        .set_rules(&Ident::new("notes").unwrap(), &rules)
+        .await
+        .unwrap();
+
+    // A rule that does not parse is refused while the collection still works.
+    let bad: Rules = serde_json::from_value(json!({"listRule": "author = "})).unwrap();
+    assert!(
+        store.set_rules(&Ident::new("notes").unwrap(), &bad).await.is_err(),
+        "a filter that does not parse must not reach a policy"
+    );
+
+    // The schema cache is reloaded by every change above.
+    let schema = store.cache().snapshot();
+    let notes = schema.get("notes").unwrap();
+    assert_eq!(notes.fields.len(), 4, "the added field is in the cache");
+    assert!(notes.column_kind("score").is_some());
+    let admin = notes.to_admin_json();
+    assert_eq!(admin["fields"][0]["name"], json!("id"));
+    assert_eq!(admin["rules"]["listRule"], json!("@request.auth.id != '' || author = 'me'"));
+
+    // ---- records, as the owner: rules do not apply ---------------------------
+    let owner = RequestContext::owner();
+    let mine = records::create_as(
+        &db,
+        notes,
+        &owner,
+        &json!({"title": "mine", "author": "me", "meta": {"a": [1, 2]}}),
+        &[],
+    )
+    .await
+    .unwrap();
+    records::create_as(
+        &db,
+        notes,
+        &owner,
+        &json!({"title": "theirs", "author": "you"}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(mine["title"], json!("mine"));
+    assert_eq!(mine["meta"], json!({"a": [1, 2]}), "jsonb round trip");
+    let all = records::list_as(&db, notes, &owner, &ListParams::default())
+        .await
+        .unwrap();
+    assert_eq!(all.total_items, 2);
+
+    // Required fields and unknown keys are still refused.
+    assert!(
+        records::create_as(&db, notes, &owner, &json!({"author": "me"}), &[])
+            .await
+            .is_err()
+    );
+    assert!(
+        records::create_as(&db, notes, &owner, &json!({"title": "x", "nope": 1}), &[])
+            .await
+            .is_err()
+    );
+
+    // ---- records, anonymous: Postgres applies the rules ----------------------
+    let anon = RequestContext::anonymous();
+    let visible = records::list_as(
+        &db,
+        notes,
+        &anon,
+        &ListParams {
+            filter: Some("title ~ 'i'"),
+            sort: Some("-created"),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(visible.total_items, 1, "the list rule hides the other row");
+    assert_eq!(visible.items[0]["author"], json!("me"));
+
+    let forbidden = records::create_as(
+        &db,
+        notes,
+        &anon,
+        &json!({"title": "sneaky", "author": "you"}),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        forbidden.unwrap_err().status_code(),
+        403,
+        "the insert policy refused the row"
+    );
+
+    // A password credential never comes back, whatever the row holds.
+    let mut users = Collection::new("users", CollectionType::Auth).unwrap();
+    users.fields = vec![field("name", FieldType::Text, false)];
+    let users = store.create(&users).await.unwrap();
+    let ctx = RequestContext::owner();
+    let user = records::create_as(
+        &db,
+        &users,
+        &ctx,
+        &json!({"email": "a@b.co", "name": "A"}),
+        &[("password_hash", "hash")],
+    )
+    .await
+    .unwrap();
+    assert!(user.get("password_hash").is_none(), "{user}");
+    store.delete(&Ident::new("users").unwrap()).await.unwrap();
+
+    // ---- delete a collection: the table goes with it -------------------------
+    store.delete(&Ident::new("notes").unwrap()).await.unwrap();
+    assert!(store.cache().snapshot().get("notes").is_none());
+    let gone = records::list_as(&db, notes, &owner, &ListParams::default()).await;
+    assert!(gone.is_err(), "the dropped table is gone for good");
+
+    // The cache knows no collection is left.
+    assert_eq!(store.cache().snapshot().len(), 0);
+}

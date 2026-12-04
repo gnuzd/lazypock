@@ -1,4 +1,4 @@
--- Image presets: seed the default sizes.
+-- 0004_image_presets.sql
 --
 -- The table itself is created by `0001_system_tables.sql`, whose `fit` and
 -- `format` vocabularies are the ones the API speaks. This migration only seeds

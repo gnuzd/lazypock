@@ -1,4 +1,4 @@
--- 0017_auth_claims.sql
+-- 0016_auth_claims.sql
 --
 -- `@request.auth.<field>` needs the authenticated record's own columns.
 --

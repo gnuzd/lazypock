@@ -7,6 +7,12 @@ pub enum Error {
     #[error("config error: {0}")]
     Config(String),
 
+    #[error("database error: {0}")]
+    Database(String),
+
+    #[error("schema error: {0}")]
+    Schema(String),
+
     #[error("validation error: {0}")]
     Validation(String),
 
@@ -22,6 +28,9 @@ pub enum Error {
     #[error("unauthorized: {0}")]
     Unauthorized(String),
 
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -32,8 +41,9 @@ impl Error {
             Error::NotFound(_) => 404,
             Error::Validation(_) | Error::BadRequest(_) => 400,
             Error::Unauthorized(_) => 401,
+            Error::Forbidden(_) => 403,
             Error::Conflict(_) => 409,
-            Error::Config(_) | Error::Internal(_) => 500,
+            Error::Config(_) | Error::Database(_) | Error::Schema(_) | Error::Internal(_) => 500,
         }
     }
 }

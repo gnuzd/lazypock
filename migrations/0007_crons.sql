@@ -1,4 +1,4 @@
--- Align `_crons` with the cron admin API.
+-- 0007_crons.sql
 --
 -- The table shipped with `payload` and without the bookkeeping columns the Studio
 -- reads. The reference implementation (and the Studio) call the action settings

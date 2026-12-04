@@ -1,7 +1,7 @@
--- 0018_realtime_hardening.sql
+-- 0017_realtime_hardening.sql
 --
 -- The change-event trigger used to run with the **invoking** role's privileges.
--- That is why migration 0004 had to grant `lazypock_anon` and
+-- That is why migration 0003 had to grant `lazypock_anon` and
 -- `lazypock_authenticated` INSERT on `_rt_log`, and it left a capability the
 -- restricted roles never needed: any path that can run SQL as one of them could
 -- append rows to the change log, and the change log is what a resuming client is

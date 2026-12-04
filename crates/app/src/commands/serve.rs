@@ -1,6 +1,7 @@
 use crate::shutdown;
 use lazypock_api::{AppState, auth::Auth, router};
 use lazypock_core::{Config, Error, Result};
+use lazypock_db::{Db, SchemaStore, migrate};
 
 pub async fn run(config: Config) -> Result<()> {
     let addr = config.client_addr();
@@ -15,7 +16,21 @@ pub async fn run(config: Config) -> Result<()> {
         None => tracing::info!(devices = auth.device_count(), "device authentication ready"),
     }
 
-    let state = AppState::new(config, auth);
+    // Probes the database, applies pending migrations, then loads the schema.
+    // All three must succeed: serving requests against a half-migrated database
+    // is worse than not starting.
+    let db = Db::from_config(&config).await?;
+    tracing::info!(database = %config.redacted_database_url(), "database ready");
+    let report = migrate::run(&db, migrate::SYSTEM).await?;
+    if !report.applied.is_empty() {
+        tracing::info!(applied = ?report.applied, "migrations applied");
+    }
+
+    let schemas = SchemaStore::new(db.clone());
+    let collections = schemas.reload().await?;
+    tracing::info!(collections, "schema loaded");
+
+    let state = AppState::new(config, auth, db, schemas);
     let app = router().with_state(state);
 
     let listener = tokio::net::TcpListener::bind(addr)

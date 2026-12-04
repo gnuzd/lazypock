@@ -1,4 +1,4 @@
--- 0004_realtime.sql
+-- 0003_realtime.sql
 --
 -- The change-event trigger every collection table gets (PLAN.md section 8.2).
 --
@@ -60,7 +60,7 @@ comment on function lazypock_change_event() is
     'Emits a realtime change event on lazypock_rt and records it in _rt_log.';
 
 -- The trigger runs with the invoking user's privileges, so the restricted roles
--- need to append to the log. They are granted it by migration 0003's blanket
+-- need to append to the log. They are granted it by migration 0002's blanket
 -- grant, but `_rt_log` is listed here too so the requirement is explicit.
 do $$
 declare

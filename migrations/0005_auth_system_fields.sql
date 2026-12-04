@@ -1,4 +1,4 @@
--- The fields an auth collection has whether or not anybody declared them.
+-- 0005_auth_system_fields.sql
 --
 -- The *columns* have existed since the table was created, but they were not recorded
 -- as fields — and a client reads a collection's **definition**, so an auth collection

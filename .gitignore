@@ -3,3 +3,6 @@
 
 # The server keeps its enrolled devices and unspent setup token here.
 lazypock-state.json
+
+# Local server configuration (database URL, listen address, ...).
+.env

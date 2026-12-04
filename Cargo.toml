@@ -17,9 +17,28 @@ axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.6", features = ["cors"] }
 
+# PostgreSQL
+# `deadpool-postgres` and `rustls` are pinned to the feature sets the pool needs;
+# see crates/db/src/pool.rs. The pool talks to Postgres (or PgDog) over TCP+TLS.
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1"] }
+deadpool = "0.13.1"
+deadpool-postgres = { version = "0.14", default-features = false, features = ["rt_tokio_1"] }
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+sea-query = { version = "0.32", default-features = false, features = ["backend-postgres", "with-json", "thread-safe"] }
+
+# Filter parser (`?filter=title ~ "x"`)
+pest = "2"
+pest_derive = "2"
+
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
+
+arc-swap = "1"
+sha2 = "0.11"
+getrandom = "0.3"
 
 # Error handling & utilities
 dotenvy = "0.15"
@@ -30,6 +49,7 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 
 lazypock-core = { path = "crates/core" }
 lazypock-api = { path = "crates/api" }
+lazypock-db = { path = "crates/db" }
 
 [profile.release]
 opt-level = 3

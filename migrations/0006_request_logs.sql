@@ -1,4 +1,4 @@
--- Align `_logs` with the request-log API.
+-- 0006_request_logs.sql
 --
 -- `_logs` has existed since 0001 but nothing ever wrote to it, and it was missing
 -- the referer, the collection a request touched, and the (redacted) request body

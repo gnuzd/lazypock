@@ -1,17 +1,17 @@
--- 0020_revoke_system_tables.sql
+-- 0019_revoke_system_tables.sql
 --
--- Migration 0003 grants select/insert/update/delete to lazypock_anon and
+-- Migration 0002 grants select/insert/update/delete to lazypock_anon and
 -- lazypock_authenticated on *every* table in the schema, and (through default
 -- privileges) on every table created later. That is what lets collection tables
 -- work without a grant per collection, but it also covers the internal `_` tables:
--- after 0001-0019 the restricted roles can still read and write `_superusers`
--- (password hashes), `_settings` (signing key), `_sessions`, `_api_keys`,
--- `_collections`, `_fields`, `_jobs`, `_logs`, `_audit`, ... with row-level security
--- off. Nothing in the server is meant to reach them as a restricted role; this
+-- after 0001-0018 the restricted roles can still read and write `_settings`
+-- (signing key), `_sessions`, `_api_keys`, `_collections`, `_fields`, `_jobs`,
+-- `_logs`, `_audit`, ... with row-level security off. Nothing in the server is
+-- meant to reach them as a restricted role; this
 -- only matters if a bug ever lets request-supplied SQL run as one, but then it
 -- is the difference between "reads one collection" and "reads the credentials".
 --
--- 0018 and 0019 already did this for `_rt_log` and `_mail_templates`; this
+-- 0017 and 0018 already did this for `_rt_log` and `_mail_templates`; this
 -- finishes the job for the rest.
 --
 -- Kept reachable on purpose (they are protected by their own RLS policies):

@@ -1,7 +1,7 @@
--- 0019_grant_roles_to_owner.sql
+-- 0018_grant_roles_to_owner.sql
 --
 -- Requests run with `SET LOCAL ROLE lazypock_anon | lazypock_authenticated`.
--- Migration 0003 creates those roles but never makes the connecting role a
+-- Migration 0002 creates those roles but never makes the connecting role a
 -- member of them. A superuser can SET ROLE to anything, so that goes unnoticed;
 -- a regular owner (the normal case on managed Postgres) cannot. Since
 -- PostgreSQL 16 even the role that *created* them only receives ADMIN OPTION,
@@ -10,7 +10,7 @@
 --
 -- This grants membership when it is missing and leaves it alone when SET ROLE
 -- already works (superuser, or an administrator pre-created and granted the
--- roles, as the hint in 0003 suggests). Re-running is a no-op.
+-- roles, as the hint in 0002 suggests). Re-running is a no-op.
 
 do $mig$
 declare

@@ -1,4 +1,4 @@
--- The media library: uploaded files, their references, and their deletion queue.
+-- 0010_files.sql
 --
 -- `_files` is one row per stored object: what it is (name, size, mime, dimensions),
 -- where it is (`storage_path` plus its generated `variants`) and who it belongs to

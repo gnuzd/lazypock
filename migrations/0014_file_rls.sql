@@ -1,4 +1,4 @@
--- 0015_file_rls.sql
+-- 0014_file_rls.sql
 --
 -- Row-level security for the media library (SECURITY_ROADMAP.md F7).
 --

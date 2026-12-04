@@ -1,4 +1,4 @@
--- Undo checkpoints for import/restore.
+-- 0008_import_snapshots.sql
 --
 -- A snapshot is the single-document JSON backup (`GET /api/export`'s shape) taken
 -- immediately before an import, kept so a bad import can be rolled back. Only the

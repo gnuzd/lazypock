@@ -1,4 +1,4 @@
--- API keys as a table, instead of one JSON array in `_settings`.
+-- 0013_api_keys.sql
 --
 -- The array had three problems a table does not: every write was a read-modify-write of
 -- the whole list, so two concurrent creates (or a create and a revoke) silently lost one

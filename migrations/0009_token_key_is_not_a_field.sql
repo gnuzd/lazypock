@@ -1,6 +1,6 @@
--- `token_key` is a column, not a field.
+-- 0009_token_key_is_not_a_field.sql
 --
--- 0006 recorded `token_key` as a field alongside the other auth system columns. It
+-- 0005 recorded `token_key` as a field alongside the other auth system columns. It
 -- is not one: the server generates it on account creation and rotates it on a
 -- password change, nothing ever sets it from input, and a client reads a collection's
 -- **definition** — so recording it there only put a server-managed credential-shaped
