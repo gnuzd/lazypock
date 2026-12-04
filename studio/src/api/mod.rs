@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sample_server_answers_every_route_the_screens_call() {
+    fn the_sample_server_answers_every_route_the_pages_call() {
         for path in [
             "/admin/health",
             "/admin/collections",

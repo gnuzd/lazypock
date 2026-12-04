@@ -1,4 +1,4 @@
-//! The frames the screens share.
+//! The frames the pages share.
 
 use nsh_core::prelude::*;
 

@@ -3,7 +3,7 @@
 mod api;
 mod components;
 mod device;
-mod screens;
+mod pages;
 mod state;
 mod storage;
 mod theme;
@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     components::toast::toaster,
-    screens::{
+    pages::{
         connect::connect, main::main, welcome::welcome,
     },
     state::{Route, session},
@@ -32,7 +32,7 @@ pub fn App() -> impl IntoElement {
     effect(move || state::load_projects(session));
 
     // One place applies the theme, so switching it in Settings reaches every
-    // screen without each one knowing about it.
+    // page without each one knowing about it.
     effect(move || {
         let name = session.with(|state| state.theme_name().to_owned());
         apply(&name, Mode::System).ok();

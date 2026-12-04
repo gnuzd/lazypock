@@ -13,8 +13,9 @@ over hand-holding.
 - **`src/components/` is the app's own layer.** `ButtonExt` and `InputExt` give
   one size per control (height, padding, text, radius together);
   `layout::{card, labeled, page_header, centered, muted}` give the shared
-  geometry. Screens compose these and do not import controls from `nsh/base` or
-  hand-build a pressable view.
+  geometry. Pages compose these and the `nsh/base` components they need
+  (buttons, inputs, menus, the alert dialog); they never hand-build a
+  pressable `view`.
 - **Controls are desktop-sized**: 32pt buttons and inputs, 28–36pt rows, hover
   everywhere pressable, pointer and keyboard first. There is no mobile layout.
 - **Focus.** Every action is a `Button`, so it is focusable and Enter/Space
@@ -31,7 +32,9 @@ One line per state change. Tokens: `instant` 120ms, `fast` 180ms, `base` 240ms,
 | Screen | State change | Tool | Reduced motion |
 |---|---|---|---|
 | Welcome | Row hover | transition, `instant` ease-out (translucent wash, no size change) | lands instantly |
-| Welcome | Row press | press, `fast` soft settle, scale 0.97 + deepened wash | lands instantly |
+| Welcome | Row press (open) | press, `fast` soft settle, scale 0.97 + deepened wash | lands instantly |
+| Welcome | Row menu (⋯) opens | `nsh/base` menu: grows out of the trigger, `slow` in / `base` out | honours `reduce_motion` |
+| Welcome | Project removed | none — the native alert dialog is still over the list and the rows reflow under it | no motion |
 | Welcome | Project added | the new row appears with the list; no motion — a wave on every edit would delay the list the user is reading | no motion |
 | Connect | Step becomes Checking / Signing / Enroll | `motion().entering(MotionPreset::FadeInUp)` on the status area, replayed with `play(..)` on each step (450ms, ease-out) | `play` honours `reduce_motion`, so it lands instantly |
 | Connect | Button hover / press / disabled | component layer: `instant` wash, `fast` soft settle, opacity for disabled | lands instantly |

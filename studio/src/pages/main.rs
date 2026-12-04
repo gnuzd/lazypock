@@ -5,7 +5,7 @@ use nsh_base::button;
 
 use crate::{
     components::button::ButtonExt,
-    screens::{collections::collections, logs::logs, settings::settings},
+    pages::{collections::collections, logs::logs, settings::settings},
     state::{Route, Section, session},
     theme::{theme, ThemeRounded},
 };
