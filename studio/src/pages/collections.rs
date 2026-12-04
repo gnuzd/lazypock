@@ -40,7 +40,7 @@ pub fn collection_list() -> CollectionListResource {
 pub fn chosen(list: CollectionListResource) -> Option<Collection> {
     let all = list.get()?;
     let name = session().with(|state| state.collection.clone());
-    pick(&all.collections, name.as_deref())
+    pick(&all.items, name.as_deref())
 }
 
 /// The submenu's rule: the named collection while the server still serves it,
@@ -49,8 +49,7 @@ fn pick(all: &[Collection], name: Option<&str>) -> Option<Collection> {
     match name {
         Some(name) => all.iter().find(|collection| collection.name == name).cloned(),
         None => all.first().cloned(),
-    }
-}
+    }}
 
 /// The Collections section: the schema of the collection the submenu names.
 pub fn collections(list: CollectionListResource) -> impl IntoElement {
@@ -81,7 +80,7 @@ pub fn collections(list: CollectionListResource) -> impl IntoElement {
                 )
         }))
         .child(when(
-            move || list.get().is_some_and(|all| all.collections.is_empty()),
+            move || list.get().is_some_and(|all| all.items.is_empty()),
             || muted("No collections yet."),
         ))
         .child(when(move || current().is_some(), move || {
@@ -122,12 +121,20 @@ fn field_row(field: ReadSignal<Field>) -> impl IntoElement {
                 .truncate(),
         )
         .child(
-            text(field.with(|field| field.kind.clone()))
+            text(field.with(|field| field.ty.clone()))
                 .text_xs()
                 .text_color(move || theme().muted_foreground),
         )
         .child(
-            text(field.with(|field| if field.required { "required" } else { "optional" }))
+            text(field.with(|field| {
+                if field.system {
+                    "built in".to_owned()
+                } else if field.required {
+                    "required".to_owned()
+                } else {
+                    "optional".to_owned()
+                }
+            }))
                 .text_xs()
                 .text_color(move || theme().muted_foreground),
         )
@@ -148,7 +155,12 @@ mod tests {
     fn collection(name: &str) -> Collection {
         Collection {
             name: name.to_owned(),
-            fields: vec![Field { name: "id".to_owned(), kind: "string".to_owned(), required: true }],
+            fields: vec![Field {
+                name: "id".to_owned(),
+                ty: "text".to_owned(),
+                required: true,
+                system: true,
+            }],
         }
     }
 }

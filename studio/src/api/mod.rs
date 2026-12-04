@@ -160,7 +160,7 @@ impl Conn {
     }
 
     pub async fn collections(&self) -> Result<CollectionList, ApiError> {
-        self.data("/admin/collections", None).await
+        self.data("/api/collections", None).await
     }
 
     pub async fn logs(&self) -> Result<LogList, ApiError> {
@@ -237,7 +237,7 @@ mod tests {
     fn the_sample_server_answers_every_route_the_pages_call() {
         for path in [
             "/admin/health",
-            "/admin/collections",
+            "/api/collections",
             "/admin/logs",
             "/admin/auth/nonce",
             "/admin/auth/token",

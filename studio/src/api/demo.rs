@@ -25,39 +25,59 @@ pub fn data(base: &str, path: &str, body: Value) -> Result<Value, ApiError> {
         })),
         "/admin/auth/nonce" => Ok(json!({ "nonce": "demo-nonce", "expires_at": u64::MAX })),
         "/admin/auth/token" => Ok(json!({ "token": "demo-session", "expires_at": u64::MAX })),
-        "/admin/collections" => Ok(json!({
-            "collections": [
-                {
-                    "name": "posts",
-                    "fields": [
-                        { "name": "title", "kind": "text", "required": true },
-                        { "name": "slug", "kind": "text", "required": true },
-                        { "name": "body", "kind": "text", "required": false },
-                        { "name": "published", "kind": "bool", "required": false },
-                    ],
-                },
-                {
-                    "name": "profiles",
-                    "fields": [
-                        { "name": "name", "kind": "text", "required": true },
-                        { "name": "bio", "kind": "text", "required": false },
-                    ],
-                },
-                {
-                    "name": "events",
-                    "fields": [
-                        { "name": "name", "kind": "text", "required": true },
-                        { "name": "at", "kind": "timestamp", "required": false },
-                    ],
-                },
-            ],
-        })),
+        "/api/collections" => Ok(sample_collections()),
         "/admin/logs" => Ok(json!({ "logs": sample_logs() })),
         other => Err(ApiError::Status {
             code: 404,
             message: format!("The demo server does not answer {other}."),
         }),
     }
+}
+
+/// One field, in the shape `to_admin_json` gives it.
+fn field(id: &str, name: &str, ty: &str, required: bool) -> Value {
+    json!({ "id": id, "name": name, "type": ty, "required": required, "system": false, "hidden": false })
+}
+
+/// `id`, `created` and `updated`, which every collection table has.
+fn system_fields() -> Vec<Value> {
+    [("id", "text"), ("created", "autodate"), ("updated", "autodate")]
+        .iter()
+        .map(|(name, ty)| {
+            json!({
+                "id": format!("system_{name}"), "name": name, "type": ty,
+                "required": true, "system": true, "hidden": false,
+            })
+        })
+        .collect()
+}
+
+fn sample_collection(name: &str, fields: &[(&str, &str, bool)]) -> Value {
+    let mut all = system_fields();
+    all.extend(
+        fields
+            .iter()
+            .map(|(field_name, ty, required)| field(&format!("demo_{name}_{field_name}"), field_name, ty, *required)),
+    );
+    json!({ "id": format!("demo_{name}"), "name": name, "type": "base", "fields": all })
+}
+
+fn sample_collections() -> Value {
+    let items = vec![
+        sample_collection(
+            "posts",
+            &[
+                ("title", "text", true),
+                ("slug", "text", true),
+                ("body", "text", false),
+                ("published", "bool", false),
+            ],
+        ),
+        sample_collection("profiles", &[("name", "text", true), ("bio", "text", false)]),
+        sample_collection("events", &[("name", "text", true), ("at", "date", false)]),
+    ];
+    let total = items.len();
+    json!({ "page": 1, "perPage": total, "totalItems": total, "items": items })
 }
 
 fn sample_logs() -> Vec<Value> {
@@ -92,10 +112,24 @@ mod tests {
 
     #[test]
     fn the_demo_answers_every_route_the_app_calls() {
-        for path in ["/admin/health", "/admin/collections", "/admin/logs"] {
+        for path in ["/admin/health", "/api/collections", "/admin/logs"] {
             let data = data("demo:", path, json!({})).expect(path);
             assert!(data.is_object(), "{path} answered {data}");
         }
+    }
+
+    #[test]
+    fn the_sample_collections_decode_in_the_apis_shape() {
+        use crate::api::types::CollectionList;
+        let list: CollectionList =
+            serde_json::from_value(data("demo:", "/api/collections", json!({})).expect("the list"))
+                .expect("the sample is what the api returns");
+        assert_eq!(list.items.len(), 3);
+        assert_eq!(list.items[0].name, "posts");
+        // The three built-ins and the four the sample declares.
+        assert_eq!(list.items[0].fields.len(), 7);
+        assert!(list.items[0].fields[0].system);
+        assert_eq!(list.items[0].fields[3].ty, "text");
     }
 
     #[test]

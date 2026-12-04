@@ -99,13 +99,13 @@ fn collections_menu(list: CollectionListResource) -> impl IntoElement {
         .gap_1()
         .child(menu_title("Collections"))
         .child(when(
-            move || list.get().is_some_and(|all| all.collections.is_empty()),
+            move || list.get().is_some_and(|all| all.items.is_empty()),
             || muted("No collections yet."),
         ))
         .child(each(
             move || {
                 list.get()
-                    .map(|all| all.collections.into_iter().map(|collection| collection.name).collect::<Vec<_>>())
+                    .map(|all| all.items.into_iter().map(|collection| collection.name).collect::<Vec<_>>())
                     .unwrap_or_default()
             },
             |name| name.clone(),

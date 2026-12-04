@@ -48,11 +48,17 @@ pub fn signed_message(nonce: &str, url: &str, timestamp: u64) -> String {
     format!("{nonce}\n{url}\n{timestamp}")
 }
 
+/// One field of a collection, as `GET /api/collections` returns it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Field {
     pub name: String,
-    pub kind: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(default)]
     pub required: bool,
+    /// `id`, `created` or `updated`: the engine provides it.
+    #[serde(default)]
+    pub system: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -61,9 +67,10 @@ pub struct Collection {
     pub fields: Vec<Field>,
 }
 
+/// `GET /api/collections`: one page of the list.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct CollectionList {
-    pub collections: Vec<Collection>,
+    pub items: Vec<Collection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
