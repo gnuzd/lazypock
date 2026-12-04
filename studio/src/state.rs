@@ -29,6 +29,30 @@ pub enum Section {
     Settings,
 }
 
+/// The panel of the Settings section the submenu has chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsPane {
+    #[default]
+    Project,
+    Server,
+    Device,
+    Appearance,
+}
+
+impl SettingsPane {
+    /// Every pane, in the order the submenu lists them.
+    pub const ALL: [SettingsPane; 4] = [Self::Project, Self::Server, Self::Device, Self::Appearance];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Project => "Project",
+            Self::Server => "Server",
+            Self::Device => "This device",
+            Self::Appearance => "Appearance",
+        }
+    }
+}
+
 /// How far a connection has got.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
@@ -48,6 +72,9 @@ pub struct Session {
     pub project: Option<Project>,
     pub route: Route,
     pub section: Section,
+    /// The collection the Collections section shows; `None` means the first.
+    pub collection: Option<String>,
+    pub settings_pane: SettingsPane,
     pub step: Step,
     pub token: Option<String>,
     pub health: Option<Health>,

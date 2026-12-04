@@ -18,6 +18,11 @@ over hand-holding.
   pressable `view`.
 - **Controls are desktop-sized**: 32pt buttons and inputs, 28–36pt rows, hover
   everywhere pressable, pointer and keyboard first. There is no mobile layout.
+- **Navigation is a rail and a submenu.** The icon-only rail
+  (`components/nav.rs`) picks a section; Collections and Settings open a
+  submenu panel beside it, and the page fills the rest. Icons come from
+  `nsh-icon-lucide` only, and an icon-only control always carries an
+  `accessibility_label`.
 - **Focus.** Every action is a `Button`, so it is focusable and Enter/Space
   activate it; `Enter` in a field submits the form it belongs to. The focus ring
   comes from `nsh/base`. Our own `view()`s are never pressable.
@@ -38,11 +43,11 @@ One line per state change. Tokens: `instant` 120ms, `fast` 180ms, `base` 240ms,
 | Welcome | Project added | the new row appears with the list; no motion — a wave on every edit would delay the list the user is reading | no motion |
 | Connect | Step becomes Checking / Signing / Enroll | `motion().entering(MotionPreset::FadeInUp)` on the status area, replayed with `play(..)` on each step (450ms, ease-out) | `play` honours `reduce_motion`, so it lands instantly |
 | Connect | Button hover / press / disabled | component layer: `instant` wash, `fast` soft settle, opacity for disabled | lands instantly |
-| Main | Nav item hover / press | component layer, as above | lands instantly |
-| Main | Section switch (Collections / Logs / Settings) | no motion — the content is already in hand, so switching is immediate | no motion |
+| Main | Rail and submenu item hover / press | component layer, as above | lands instantly |
+| Main | Section or submenu switch (Collections, Logs, Settings panes) | no motion — the destination is already in hand, so switching is immediate | no motion |
 | Collections, Logs | Rows arriving from a fetch | no motion — the list is the point of the screen, and a wave on every refresh would slow a routine glance | no motion |
 | Logs | Level chip selection | transition, `instant` (background and border only) | lands instantly |
-| Settings | Card, labeled field, button | component layer, as above | lands instantly |
+| Settings | Pane, card, labeled field, button | component layer, as above | lands instantly |
 | Any | Toast (saved, exported, refused) | `nsh/base` toaster: slides in from its edge, `MOTION_MS` 200 | honours `reduce_motion` |
 
 A `FadeInUp` is enough for the Connect step because the step *is* the change of
@@ -54,6 +59,6 @@ animates on load; nothing carries a delay the user has to wait out.
 The finishing checklist (radius, typography, spacing, alignment, colour,
 hover, pressed, other states, motion, accessibility) and the design review are
 run on the running app in light and dark. They have **not** been run: this port
-was verified with `cargo test` (19 tests, including the demo server's routes and
+was verified with `cargo test` (20 tests, including the demo server's routes and
 the envelope handling) and `cargo check --all-targets` only. Run them before
 this is called done.

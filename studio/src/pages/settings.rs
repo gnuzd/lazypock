@@ -13,7 +13,7 @@ use crate::{
         toast::{failure, success},
     },
     device::{self, DeviceKey},
-    state::{Route, Step, save_device, session},
+    state::{Route, SettingsPane, Step, save_device, session},
     storage::{self, Project},
     theme::{Mode, names, theme, apply},
 };
@@ -156,15 +156,37 @@ pub fn Settings() -> impl IntoElement {
         }
     };
 
+    let pane = move || session.with(|state| state.settings_pane);
+
     view()
         .flex_col()
         .gap_4()
-        .child(page_header("Settings", "This project, the server it talks to, and how the app looks."))
+        .child(when(move || pane() == SettingsPane::Project, move || {
+            project_pane(name, url, problem, save)
+        }))
+        .child(when(move || pane() == SettingsPane::Server, move || server_pane(check)))
+        .child(when(move || pane() == SettingsPane::Device, move || {
+            device_pane(export_key, import_key)
+        }))
+        .child(when(move || pane() == SettingsPane::Appearance, move || {
+            appearance_pane(next_theme)
+        }))
+}
+
+fn project_pane(
+    name: Signal<String>,
+    url: Signal<String>,
+    problem: Signal<Option<String>>,
+    save: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap_4()
+        .child(page_header("Project", "This project's name and where its server is."))
         .child(card(
             view()
                 .flex_col()
                 .gap_3()
-                .child(text("Project").text_sm().font_weight(FontWeight::SEMIBOLD))
                 .child(labeled(
                     "Name",
                     input()
@@ -186,11 +208,18 @@ pub fn Settings() -> impl IntoElement {
                 }))
                 .child(button().btn().btn_primary().text("Save").on_press(save)),
         ))
+}
+
+fn server_pane(check: impl Fn() + Copy + 'static) -> impl IntoElement {
+    let session = session();
+    view()
+        .flex_col()
+        .gap_4()
+        .child(page_header("Server", "The server this project talks to."))
         .child(card(
             view()
                 .flex_col()
                 .gap_3()
-                .child(text("Server").text_sm().font_weight(FontWeight::SEMIBOLD))
                 .child(when(move || session.with(|state| state.health.is_some()), move || {
                     view()
                         .flex_col()
@@ -222,11 +251,20 @@ pub fn Settings() -> impl IntoElement {
                         .on_press(check),
                 ),
         ))
+}
+
+fn device_pane(
+    export_key: impl Fn() + Copy + 'static,
+    import_key: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap_4()
+        .child(page_header("This device", "The key this device signs in with."))
         .child(card(
             view()
                 .flex_col()
                 .gap_3()
-                .child(text("This device").text_sm().font_weight(FontWeight::SEMIBOLD))
                 .child(device_line())
                 .child(
                     text("The server knows this device by its key, so there is no password. Keep a copy of the key to use this device on another machine.")
@@ -241,20 +279,22 @@ pub fn Settings() -> impl IntoElement {
                         .child(button().btn().btn_secondary().text("Import key…").on_press(import_key)),
                 ),
         ))
-        .child(card(
-            view()
-                .flex_col()
-                .gap_3()
-                .child(text("Appearance").text_sm().font_weight(FontWeight::SEMIBOLD))
-                .child(labeled(
-                    "Theme",
-                    button()
-                        .btn()
-                        .btn_secondary()
-                        .text(move || format!("Theme: {}", session.with(|state| state.theme_name().to_owned())))
-                        .on_press(next_theme),
-                )),
-        ))
+}
+
+fn appearance_pane(next_theme: impl Fn() + Copy + 'static) -> impl IntoElement {
+    let session = session();
+    view()
+        .flex_col()
+        .gap_4()
+        .child(page_header("Appearance", "How the app looks."))
+        .child(card(view().flex_col().gap_3().child(labeled(
+            "Theme",
+            button()
+                .btn()
+                .btn_secondary()
+                .text(move || format!("Theme: {}", session.with(|state| state.theme_name().to_owned())))
+                .on_press(next_theme),
+        ))))
 }
 
 fn device_line() -> impl IntoElement {

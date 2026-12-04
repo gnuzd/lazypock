@@ -1,65 +1,127 @@
-//! The workspace: navigation on the left, the selected section beside it.
+//! The workspace: an icon rail, the selected section's submenu, the page.
 
-use nsh_core::prelude::*;
 use nsh_base::button;
+use nsh_core::prelude::*;
+use nsh_icon::icon;
+use nsh_icon_lucide::Lucide;
 
 use crate::{
-    components::button::ButtonExt,
-    pages::{collections::collections, logs::logs, settings::settings},
+    components::{
+        button::ButtonExt,
+        layout::muted,
+        nav::{menu_item, menu_title, rail_item, settings_menu},
+    },
+    pages::{
+        collections::{CollectionListResource, chosen, collection_list, collections},
+        logs::logs,
+        settings::settings,
+    },
     state::{Route, Section, session},
     theme::{theme, ThemeRounded},
 };
 
 #[component]
 pub fn Main() -> impl IntoElement {
-    view().flex_row().flex_1().child(sidebar()).child(content())
+    let session = session();
+    let list = collection_list();
+    view()
+        .flex_row()
+        .flex_1()
+        .child(rail())
+        .child(when(
+            move || session.with(|state| state.section) != Section::Logs,
+            move || submenu(list),
+        ))
+        .child(content(list))
 }
 
-fn sidebar() -> impl IntoElement {
-    let session = session();
-    let version = session.with(|state| state.health.as_ref().map(|health| health.version.clone()).unwrap_or_default());
+/// The icon-only rail: every section, and Disconnect.
+fn rail() -> impl IntoElement {
+    view()
+        .flex_col()
+        .items_center()
+        .gap_2()
+        .w(px(56.0))
+        .h_full()
+        .py_3()
+        .bg(move || theme().base_200)
+        .child(rail_item(Lucide::LayoutGrid, "Collections", Section::Collections))
+        .child(rail_item(Lucide::ScrollText, "Logs", Section::Logs))
+        .child(rail_item(Lucide::Settings, "Settings", Section::Settings))
+        .child(view().flex_1())
+        .child(disconnect())
+}
 
+fn disconnect() -> impl IntoElement {
+    let session = session();
+    button()
+        .accessibility_label("Disconnect")
+        .btn_ghost()
+        .justify_center()
+        .w_10()
+        .h_10()
+        .on_press(move || {
+            // The device key stays: connecting again needs no setup token.
+            session.update(|state| {
+                state.token = None;
+                state.health = None;
+                state.error = None;
+                state.route = Route::Welcome;
+            })
+        })
+        .child(icon(Lucide::Power).size(px(20.0)))
+}
+
+/// The panel beside the rail: what is in the section the rail has chosen.
+fn submenu(list: CollectionListResource) -> impl IntoElement {
+    let session = session();
+    view()
+        .flex_col()
+        .gap_3()
+        .w(px(220.0))
+        .h_full()
+        .p_3()
+        .bg(move || theme().base_100)
+        .child(project_block())
+        .child(when(
+            move || session.with(|state| state.section) == Section::Collections,
+            move || collections_menu(list),
+        ))
+        .child(when(
+            move || session.with(|state| state.section) == Section::Settings,
+            settings_menu,
+        ))
+}
+
+fn collections_menu(list: CollectionListResource) -> impl IntoElement {
     view()
         .flex_col()
         .gap_1()
-        .w(px(250.0))
-        .h_full()
-        .p_3()
-        .bg(move || theme().base_200)
-        .child(
-            text("lazypock")
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .px_2()
-                .py_2(),
-        )
-        .child(project_block())
-        .child(view().h_2())
-        .child(nav("Collections", Section::Collections))
-        .child(nav("Logs", Section::Logs))
-        .child(nav("Settings", Section::Settings))
-        .child(view().flex_1())
-        .child(
-            text(format!("server {version}"))
-                .text_xs()
-                .px_2()
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(
-            button()
-                .btn()
-                .btn_secondary()
-                .text("Disconnect")
-                .on_press(move || {
-                    // The device key stays: connecting again needs no setup token.
+        .child(menu_title("Collections"))
+        .child(when(
+            move || list.get().is_some_and(|all| all.collections.is_empty()),
+            || muted("No collections yet."),
+        ))
+        .child(each(
+            move || {
+                list.get()
+                    .map(|all| all.collections.into_iter().map(|collection| collection.name).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            },
+            |name| name.clone(),
+            move |name, _| {
+                let session = session();
+                let current = move || chosen(list).is_some_and(|collection| collection.name == name.get());
+                let press = move || {
+                    let name = name.get();
                     session.update(|state| {
-                        state.token = None;
-                        state.health = None;
+                        state.collection = Some(name);
                         state.error = None;
-                        state.route = Route::Welcome;
-                    })
-                }),
-        )
+                    });
+                };
+                menu_item(move || name.get(), current, press)
+            },
+        ))
 }
 
 fn project_block() -> impl IntoElement {
@@ -69,7 +131,7 @@ fn project_block() -> impl IntoElement {
         .gap_1()
         .p_2()
         .rounded_selector()
-        .bg(move || theme().base_100)
+        .bg(move || theme().base_200)
         .child(
             text(session.with(|state| state.project.as_ref().map(|project| project.name.clone()).unwrap_or_default()))
                 .text_xs()
@@ -84,40 +146,19 @@ fn project_block() -> impl IntoElement {
         )
 }
 
-fn nav(label: &'static str, section: Section) -> impl IntoElement {
-    let session = session();
-    let current = move || session.with(|state| state.section) == section;
-
-    view()
-        .h_8()
-        .items_center()
-        .px_2()
-        .rounded_selector()
-        .cursor(Cursor::Pointer)
-        .bg(move || if current() { theme().base_300 } else { theme().base_200 })
-        .hover(|style| style.bg(move || theme().base_300))
-        .on_press(move || {
-            session.update(|state| {
-                state.section = section;
-                state.error = None;
-            })
-        })
-        .child(
-            text(label)
-                .text_sm()
-                .text_color(move || if current() { theme().base_content } else { theme().muted_foreground }),
-        )
-}
-
-fn content() -> impl IntoElement {
+fn content(list: CollectionListResource) -> impl IntoElement {
     let session = session();
     scroll().flex_1().child(
-        view().flex_col().gap_1().p_6().w_full().child(
-            when(move || session.with(|state| state.section) == Section::Collections, collections).otherwise(
-                move || {
-                    when(move || session.with(|state| state.section) == Section::Logs, logs).otherwise(settings)
-                },
-            ),
-        ),
+        view()
+            .flex_col()
+            .gap_1()
+            .p_6()
+            .w_full()
+            .child(when(
+                move || session.with(|state| state.section) == Section::Collections,
+                move || collections(list),
+            ))
+            .child(when(move || session.with(|state| state.section) == Section::Logs, logs))
+            .child(when(move || session.with(|state| state.section) == Section::Settings, settings)),
     )
 }
