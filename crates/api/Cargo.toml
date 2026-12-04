@@ -11,6 +11,16 @@ description.workspace = true
 [dependencies]
 lazypock-core = { workspace = true }
 axum = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
+
+# Device authentication: the server only ever verifies an Ed25519 key.
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+hex = "0.4"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tokio = { workspace = true }

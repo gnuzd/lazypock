@@ -49,6 +49,11 @@ pub fn envelope(code: u16, message: &str) -> serde_json::Value {
     json!({ "code": code, "message": message, "data": {} })
 }
 
+/// A successful response with a payload, in the same envelope as an error.
+pub fn ok(data: serde_json::Value) -> Json<serde_json::Value> {
+    Json(json!({ "code": 200, "message": "OK", "data": data }))
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let code = self.0.status_code();
