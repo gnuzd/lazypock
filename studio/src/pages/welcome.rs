@@ -1,15 +1,18 @@
 //! Welcome: the console window that lists the projects and adds new ones.
 
-use nsh_base::{button, input};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 use nsh_icon::icon;
 use nsh_icon_lucide::Lucide;
+use nsh_longbridge::{
+    BadgeVariant, ButtonVariant, EmptyMediaVariant, Size, ToastKind, avatar, badge, button, empty,
+    empty_description, empty_header, empty_media, empty_title, field, field_error, field_label,
+    input, toast,
+};
 
 use crate::{
-    components::{button::ButtonExt, input::InputExt, layout::labeled, toast},
     state::{Session, session},
     storage::{self, Project},
-    theme::{ThemeRounded, theme},
 };
 
 #[component]
@@ -45,16 +48,16 @@ fn console(
     view()
         .flex()
         .w_full()
-        .max_w(px(840.0))
-        .h(px(470.0))
-        .bg(move || theme().base_100)
-        .rounded_box()
+        .max_w(px(860.0))
+        .h(px(480.0))
+        .bg(move || theme().background)
+        .rounded_lg()
         .overflow_hidden()
         .border_1()
         .border_color(move || theme().border)
         .shadow_lg()
         .child(left_pane(session, draft_name, draft_url, problem))
-        .child(right_pane(session, draft_name, draft_url))
+        .child(right_pane(session))
 }
 
 fn left_pane(
@@ -66,15 +69,13 @@ fn left_pane(
     view()
         .flex_col()
         .flex_1()
-        .gap_5()
+        .gap_6()
         .p_6()
-        .bg(move || theme().base_200)
-        .border_r_1()
-        .border_color(move || theme().border)
+        .bg(move || theme().muted)
         .child(
             view()
                 .flex_col()
-                .gap_1()
+                .gap_2()
                 .child(text("lazypock").text_2xl().font_weight(FontWeight::BOLD))
                 .child(
                     text("The superuser console for your lazypock servers.")
@@ -95,61 +96,55 @@ fn add_form(
 
     view()
         .flex_col()
-        .gap_3()
+        .gap_4()
         .child(
             text("Add a project")
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .uppercase()
-                .text_color(move || theme().muted_foreground),
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(labeled(
-            "Name",
-            input()
-                .input_md()
-                .placeholder("Production")
-                .value(move || draft_name.get())
-                .on_change(move |text: &str| draft_name.set(text.to_owned())),
-        ))
-        .child(labeled(
-            "Admin URL",
-            input()
-                .input_md()
-                .placeholder("https://lazypock.example.com:7700")
-                .value(move || draft_url.get())
-                .on_change(move |text: &str| draft_url.set(text.to_owned()))
-                .on_submit(move |_: &str| add()),
-        ))
-        .child(when(
-            move || problem.with(Option::is_some),
-            move || {
-                text(problem.with(|problem| problem.clone().unwrap_or_default()))
-                    .text_xs()
-                    .text_color(move || theme().error)
-            },
-        ))
+        .child(
+            field().child(field_label().child("Name")).child(
+                input()
+                    .placeholder("Production")
+                    .value(move || Some(SharedString::from(draft_name.get())))
+                    .accessibility_label("Project name")
+                    .on_change(move |text: &String| draft_name.set(text.to_owned())),
+            ),
+        )
+        .child(
+            field()
+                .child(field_label().child("Admin URL"))
+                .child(
+                    input()
+                        .placeholder("https://lazypock.example.com:7700")
+                        .value(move || Some(SharedString::from(draft_url.get())))
+                        .accessibility_label("Admin URL")
+                        .on_change(move |text: &String| draft_url.set(text.to_owned()))
+                        .on_submit(move |_: &String| add()),
+                )
+                .child(when(
+                    move || problem.with(Option::is_some),
+                    move || {
+                        field_error()
+                            .child(problem.with(|problem| problem.clone().unwrap_or_default()))
+                    },
+                )),
+        )
         .child(
             button()
-                .btn()
-                .btn_primary()
                 .w_full()
-                .text("Add project")
-                .on_press(add),
+                .child("Add project")
+                .on_press(move |_: &_| add()),
         )
 }
 
-fn right_pane(
-    session: Signal<Session>,
-    draft_name: Signal<String>,
-    draft_url: Signal<String>,
-) -> impl IntoElement {
+fn right_pane(session: Signal<Session>) -> impl IntoElement {
     let search = signal(String::new());
 
     view()
         .flex_col()
         .flex_1()
         .p_6()
-        .bg(move || theme().base_100)
         .gap_4()
         .child(
             view()
@@ -158,21 +153,27 @@ fn right_pane(
                 .justify_between()
                 .gap_2()
                 .child(
-                    text(move || format!("Recent servers ({})", matching(session, search).len()))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .uppercase()
-                        .text_color(move || theme().muted_foreground),
+                    text("Recent servers")
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(
-                    view().w(px(185.0)).child(
-                        input()
-                            .input_sm()
-                            .placeholder("Filter projects…")
-                            .value(move || search.get())
-                            .on_change(move |text: &str| search.set(text.to_owned())),
+                    view().flex_row().items_center().gap_2().child(
+                        badge()
+                            .variant(BadgeVariant::Secondary)
+                            .child(text(move || matching(session, search).len().to_string())),
                     ),
                 ),
+        )
+        .child(
+            field().child(
+                input()
+                    .size(Size::Sm)
+                    .placeholder("Filter projects…")
+                    .value(move || Some(SharedString::from(search.get())))
+                    .accessibility_label("Filter projects")
+                    .on_change(move |text: &String| search.set(text.to_owned())),
+            ),
         )
         .child(when(
             move || session.with(|state| state.projects.is_empty()),
@@ -186,7 +187,6 @@ fn right_pane(
                     .flex_1()
                     .min_h(px(0.0))
                     .gap_1()
-                    .pt_2()
                     .child(when(
                         move || matching(session, search).is_empty(),
                         move || {
@@ -206,44 +206,34 @@ fn right_pane(
 
 fn empty_state() -> impl IntoElement {
     view()
-        .flex()
-        .flex_col()
         .flex_1()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .p_6()
-        .rounded_box()
+        .rounded_lg()
         .border_1()
         .border_dashed()
         .border_color(move || theme().border)
         .child(
-            view()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(52.0))
-                .h(px(52.0))
-                .mb_2()
-                .rounded_selector()
-                .bg(move || theme().base_100)
-                .border_1()
-                .border_color(move || theme().border)
+            empty()
                 .child(
-                    icon(Lucide::Server)
-                        .size(px(24.0))
-                        .text_color(move || theme().primary),
+                    empty_header()
+                        .child(
+                            empty_media().variant(EmptyMediaVariant::Icon).child(
+                                icon(Lucide::Server)
+                                    .size(px(22.0))
+                                    .text_color(move || theme().muted_foreground),
+                            ),
+                        )
+                        .child(empty_title().child("No projects yet"))
+                        .child(
+                            empty_description().child(
+                                "Add your first lazypock server on the left to get started.",
+                            ),
+                        ),
+                )
+                .child(
+                    text("Tip: type demo: as the URL to walk through the flow.")
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
                 ),
-        )
-        .child(
-            text("No projects yet")
-                .text_base()
-                .font_weight(FontWeight::BOLD),
-        )
-        .child(
-            text("Add your first lazypock server on the left, or start from a preset.")
-                .text_sm()
-                .text_color(move || theme().muted_foreground),
         )
 }
 
@@ -252,11 +242,11 @@ fn project_row(project: ReadSignal<Project>, session: Signal<Session>) -> impl I
         .flex_row()
         .items_center()
         .justify_between()
-        .gap_2()
+        .gap_3()
         .px_3()
         .py_2()
-        .rounded_selector()
-        .hover(|style| style.bg(move || theme().base_200))
+        .rounded_md()
+        .hover(|style| style.bg(move || theme().accent))
         .child(
             view()
                 .flex_row()
@@ -265,31 +255,9 @@ fn project_row(project: ReadSignal<Project>, session: Signal<Session>) -> impl I
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    view()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .flex_shrink_0()
-                        .rounded_field()
-                        .bg(move || theme().primary.opacity(0.12))
-                        .border_1()
-                        .border_color(move || theme().primary.opacity(0.25))
-                        .child(
-                            text(project.with(|project| {
-                                project
-                                    .name
-                                    .chars()
-                                    .next()
-                                    .unwrap_or('?')
-                                    .to_uppercase()
-                                    .to_string()
-                            }))
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(move || theme().primary),
-                        ),
+                    avatar()
+                        .name(project.with(|project| project.name.clone()))
+                        .size(Size::Sm),
                 )
                 .child(
                     view()
@@ -318,25 +286,23 @@ fn project_row(project: ReadSignal<Project>, session: Signal<Session>) -> impl I
                 .flex_shrink_0()
                 .child(
                     button()
-                        .btn()
-                        .btn_secondary()
-                        .btn_sm()
-                        .text("Open")
-                        .on_press(move || open_project(session, project.get())),
+                        .variant(ButtonVariant::Outline)
+                        .size(Size::Sm)
+                        .child("Open")
+                        .on_press(move |_: &_| open_project(session, project.get())),
                 )
                 .child(
                     button()
-                        .btn()
-                        .btn_ghost()
-                        .h(px(26.0))
-                        .px_2()
+                        .variant(ButtonVariant::Ghost)
+                        .size(Size::Sm)
+                        .icon_only(true)
                         .accessibility_label("Remove project")
                         .child(
                             icon(Lucide::X)
-                                .size(px(13.0))
+                                .size(px(14.0))
                                 .text_color(move || theme().muted_foreground),
                         )
-                        .on_press(move || remove_project(session, project.get())),
+                        .on_press(move |_: &_| remove_project(session, project.get())),
                 ),
         )
 }
@@ -347,9 +313,9 @@ fn statusbar(session: Signal<Session>) -> impl IntoElement {
         .items_center()
         .justify_between()
         .w_full()
-        .h(px(26.0))
+        .h(px(28.0))
         .px_4()
-        .bg(move || theme().base_200)
+        .bg(move || theme().muted)
         .border_t_1()
         .border_color(move || theme().border)
         .child(
@@ -361,7 +327,7 @@ fn statusbar(session: Signal<Session>) -> impl IntoElement {
                     if session.with(|state| state.projects.is_empty()) {
                         theme().muted_foreground
                     } else {
-                        theme().success
+                        theme().primary
                     }
                 }))
                 .child(
@@ -447,7 +413,9 @@ fn add_project(
     if commit(session, projects) {
         draft_name.set(String::new());
         draft_url.set(String::new());
-        toast::success(format!("{name} added"));
+        toast(format!("{name} added"))
+            .kind(ToastKind::Success)
+            .show();
     }
 }
 
@@ -459,7 +427,9 @@ fn remove_project(session: Signal<Session>, project: Project) {
     let mut projects = session.with(|state| state.projects.clone());
     projects.retain(|saved| saved != &project);
     if commit(session, projects) {
-        toast::success(format!("{} removed", project.name));
+        toast(format!("{} removed", project.name))
+            .kind(ToastKind::Success)
+            .show();
     }
 }
 
@@ -470,7 +440,10 @@ fn commit(session: Signal<Session>, projects: Vec<Project>) -> bool {
             true
         }
         Err(why) => {
-            toast::failure("The project list was not saved.", why);
+            toast("The project list was not saved.")
+                .description(why)
+                .kind(ToastKind::Error)
+                .show();
             false
         }
     }

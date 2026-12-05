@@ -8,7 +8,6 @@ use nsh_core::time::unix_ms;
 use crate::api::{ApiError, Conn, types::Health};
 use crate::device::DeviceKey;
 use crate::storage::{self, Project};
-use crate::theme::DEFAULT_THEME;
 
 /// Where this device's key is kept in app storage.
 const DEVICE_KEY: &str = "device-key";
@@ -36,20 +35,17 @@ pub enum SettingsPane {
     Project,
     Server,
     Device,
-    Appearance,
 }
 
 impl SettingsPane {
     /// Every pane, in the order the submenu lists them.
-    pub const ALL: [SettingsPane; 4] =
-        [Self::Project, Self::Server, Self::Device, Self::Appearance];
+    pub const ALL: [SettingsPane; 3] = [Self::Project, Self::Server, Self::Device];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Project => "Project",
             Self::Server => "Server",
             Self::Device => "This device",
-            Self::Appearance => "Appearance",
         }
     }
 }
@@ -84,7 +80,6 @@ pub struct Session {
     /// The last failure, shown where the user is standing.
     pub error: Option<String>,
     pub busy: bool,
-    pub theme: String,
 }
 
 impl Session {
@@ -108,14 +103,6 @@ impl Session {
         self.health = None;
         self.error = None;
         self.busy = false;
-    }
-
-    pub fn theme_name(&self) -> &str {
-        if self.theme.is_empty() {
-            DEFAULT_THEME
-        } else {
-            &self.theme
-        }
     }
 }
 

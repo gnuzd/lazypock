@@ -1,19 +1,18 @@
 //! Logs: the requests this server handled, newest first.
 
-use nsh_base::button;
+use nsh_base::theme;
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    BadgeVariant, ButtonVariant, Size, badge, button, empty, empty_description, empty_header,
+    empty_title, spinner,
+};
 
 use crate::{
     api::{
         ApiError,
         types::{Log, LogList},
     },
-    components::{
-        button::ButtonExt,
-        layout::{muted, page_header},
-    },
     state::{reauthenticate, session},
-    theme::{ThemeRounded, theme},
 };
 
 const LEVELS: [(&str, Option<&str>); 4] = [
@@ -49,7 +48,7 @@ pub fn Logs() -> impl IntoElement {
         .child(
             view()
                 .flex_row()
-                .gap_2()
+                .gap_1()
                 .child(chip(LEVELS[0].0, level, LEVELS[0].1))
                 .child(chip(LEVELS[1].0, level, LEVELS[1].1))
                 .child(chip(LEVELS[2].0, level, LEVELS[2].1))
@@ -57,7 +56,18 @@ pub fn Logs() -> impl IntoElement {
         )
         .child(when(
             move || logs.loading() && logs.get().is_none(),
-            || muted("Loading…"),
+            || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(spinner().size(Size::Sm))
+                    .child(
+                        text("Loading…")
+                            .text_sm()
+                            .text_color(move || theme().muted_foreground),
+                    )
+            },
         ))
         .child(when(
             move || logs.error().is_some(),
@@ -72,15 +82,30 @@ pub fn Logs() -> impl IntoElement {
                                 .unwrap_or_default(),
                         )
                         .text_sm()
-                        .text_color(move || theme().error),
+                        .text_color(move || theme().destructive),
                     )
                     .child(
                         button()
-                            .btn()
-                            .btn_secondary()
-                            .text("Try again")
-                            .on_press(move || logs.refetch()),
+                            .variant(ButtonVariant::Outline)
+                            .child("Try again")
+                            .on_press(move |_: &_| logs.refetch()),
                     )
+            },
+        ))
+        .child(when(
+            move || {
+                logs.get()
+                    .is_some_and(|list| visible(logs, level).is_empty())
+            },
+            || {
+                empty().child(
+                    empty_header()
+                        .child(empty_title().child("Nothing logged yet"))
+                        .child(
+                            empty_description()
+                                .child("Requests show here as the server handles them."),
+                        ),
+                )
             },
         ))
         .child(each(
@@ -88,6 +113,18 @@ pub fn Logs() -> impl IntoElement {
             |log| (log.at_ms, log.path.clone()),
             |log, _| log_row(log),
         ))
+}
+
+fn page_header(title: &'static str, subtitle: &'static str) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap_1()
+        .child(text(title).text_xl().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            text(subtitle)
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 fn visible(logs: Resource<LogList, ApiError>, level: Signal<Option<&'static str>>) -> Vec<Log> {
@@ -102,36 +139,12 @@ fn chip(
     level: Signal<Option<&'static str>>,
     value: Option<&'static str>,
 ) -> impl IntoElement {
-    let chosen = move || level.with(|level| *level) == value;
-    view()
-        .h_8()
-        .items_center()
-        .px_3()
-        .rounded_field()
-        .cursor(Cursor::Pointer)
-        .bg(move || {
-            if chosen() {
-                theme().base_content
-            } else {
-                theme().base_100
-            }
-        })
-        .border_1()
-        .border_color(move || {
-            if chosen() {
-                theme().base_content
-            } else {
-                theme().border
-            }
-        })
-        .on_press(move || level.set(value))
-        .child(text(label).text_xs().text_color(move || {
-            if chosen() {
-                theme().base_100
-            } else {
-                theme().muted_foreground
-            }
-        }))
+    button()
+        .variant(ButtonVariant::Ghost)
+        .size(Size::Sm)
+        .selected(move || level.with(|level| *level) == value)
+        .child(label)
+        .on_press(move |_: &_| level.set(value))
 }
 
 fn log_row(log: ReadSignal<Log>) -> impl IntoElement {
@@ -144,8 +157,8 @@ fn log_row(log: ReadSignal<Log>) -> impl IntoElement {
         .gap_3()
         .px_3()
         .py_2()
-        .rounded_selector()
-        .bg(move || theme().base_100)
+        .rounded_md()
+        .bg(move || theme().card)
         .border_1()
         .border_color(move || theme().border)
         .child(
@@ -154,10 +167,13 @@ fn log_row(log: ReadSignal<Log>) -> impl IntoElement {
                 .text_color(move || theme().muted_foreground),
         )
         .child(
-            text(level.clone())
-                .text_xs()
-                .uppercase()
-                .text_color(level_color(&level)),
+            badge()
+                .variant(match level.as_str() {
+                    "error" => BadgeVariant::Destructive,
+                    "warn" => BadgeVariant::Outline,
+                    _ => BadgeVariant::Secondary,
+                })
+                .child(level.to_uppercase()),
         )
         .child(
             text(log.with(|log| format!("{} {}", log.method, log.path)))
@@ -177,19 +193,10 @@ fn log_row(log: ReadSignal<Log>) -> impl IntoElement {
         )
 }
 
-fn level_color(level: &str) -> AdaptiveColor {
-    match level {
-        "error" => theme().error,
-        "warn" => theme().warning,
-        "info" => theme().info,
-        _ => theme().muted_foreground,
-    }
-}
-
 fn status_color(status: u32) -> AdaptiveColor {
     match status {
-        500.. => theme().error,
-        400..500 => theme().warning,
+        500.. => theme().destructive,
+        400..500 => theme().muted_foreground,
         _ => theme().muted_foreground,
     }
 }

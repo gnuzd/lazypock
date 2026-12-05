@@ -1,19 +1,18 @@
 //! Connecting to a project: a health check, then this device's key either earns
 //! a session or is enrolled with the setup token.
 
-use nsh_base::{button, input};
+use nsh_base::theme;
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    AlertVariant, ButtonVariant, Size, alert, alert_description, alert_title, button, card,
+    card_content, card_description, card_header, card_title, field, field_error, field_label,
+    input, spinner,
+};
 
 use crate::{
     api::{Conn, types::SessionRequest, types::signed_message},
-    components::{
-        button::ButtonExt,
-        input::InputExt,
-        layout::{card, centered, labeled},
-    },
     device::DeviceKey,
     state::{Route, Session, Step, forget_device, now_secs, save_device, session},
-    theme::theme,
 };
 
 #[component]
@@ -25,10 +24,6 @@ pub fn Connect() -> impl IntoElement {
     let device_name = signal(String::new());
     // A problem with what the user typed, shown in the form they typed it in.
     let problem = signal(Option::<String>::None);
-
-    // The card rises into place, and again when the step changes, so the move
-    // from checking to enrolling is something the user sees happen.
-    let entrance = motion().entering(MotionPreset::FadeInUp);
 
     let busy = move || session.with(|state| state.busy);
 
@@ -86,7 +81,6 @@ pub fn Connect() -> impl IntoElement {
             }
             session.update(|state| state.device = Some(key.clone()));
             session.update(|state| state.step = Step::Signing);
-            entrance.play(MotionPreset::FadeInUp);
             sign_in(session, conn, url, key).await;
         });
     };
@@ -118,7 +112,6 @@ pub fn Connect() -> impl IntoElement {
                 // A key this server has seen before signs in with no help.
                 Some(key) if key.is_enrolled() => {
                     session.update(|state| state.step = Step::Signing);
-                    entrance.play(MotionPreset::FadeInUp);
                     sign_in(session, conn, url, key).await;
                 }
                 // A new device needs the one-time token.
@@ -127,7 +120,6 @@ pub fn Connect() -> impl IntoElement {
                         state.step = Step::Enroll;
                         state.busy = false;
                     });
-                    entrance.play(MotionPreset::FadeInUp);
                 }
             }
         });
@@ -148,90 +140,82 @@ pub fn Connect() -> impl IntoElement {
             .unwrap_or_default()
     });
 
-    centered(
-        view()
-            .flex_col()
-            .gap_4()
-            .w_full()
-            .max_w(px(420.0))
-            .child(
-                text(format!("Connecting to {name}"))
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .child(
-                text(url)
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
-            )
-            .child(
-                view().w_full().bind_motion(&entrance).child(
-                    when(
-                        move || session.with(|state| state.error.is_some()),
-                        move || {
-                            let message = session
-                                .with(|state| state.error.clone().unwrap_or_default());
-                            // The one failure the user can do something about.
-                            let clock = message.contains("server clock");
-                            view()
-                                .flex_col()
-                                .gap_3()
-                                .child(text(message).text_sm().text_color(move || theme().error))
-                                .child(when(move || clock, || {
-                                    text("This computer's clock and the server's disagree. Set the clock, then try again.")
-                                        .text_xs()
-                                        .text_color(move || theme().muted_foreground)
-                                }))
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .gap_2()
-                                        .child(
-                                            button()
-                                                .btn()
-                                                .btn_primary()
-                                                .text("Try again")
-                                                .on_press(move || {
-                                                    attempt.update(|count| *count += 1)
-                                                }),
-                                        )
-                                        .child(
-                                            button()
-                                                .btn()
-                                                .btn_secondary()
-                                                .text("Choose another project")
-                                                .on_press(move || {
-                                                    session.update(|state| {
-                                                        state.route = Route::Welcome
-                                                    })
-                                                }),
-                                        ),
-                                )
-                        },
-                    )
-                    .otherwise(move || {
+    view()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .p_6()
+        .child(
+            card()
+                .w_full()
+                .max_w(px(440.0))
+                .child(
+                    card_header()
+                        .child(card_title().child(format!("Connecting to {name}")))
+                        .child(card_description().child(url)),
+                )
+                .child(card_content().child(
+                    view().w_full().child(
                         when(
-                            move || session.with(|state| state.step) == Step::Signing,
-                            || {
+                            move || session.with(|state| state.error.is_some()),
+                            move || {
+                                let message =
+                                    session.with(|state| state.error.clone().unwrap_or_default());
+                                // The one failure the user can do something about.
+                                let clock = message.contains("server clock");
                                 view()
                                     .flex_col()
-                                    .gap_1()
-                                    .child(text("Signing in…").text_sm())
+                                    .gap_3()
                                     .child(
-                                        text("The device key is being presented")
+                                        alert()
+                                            .variant(AlertVariant::Destructive)
+                                            .child(alert_title().child("Could not connect"))
+                                            .child(
+                                                alert_description().child(message.clone()),
+                                            ),
+                                    )
+                                    .child(when(move || clock, || {
+                                        text("This computer's clock and the server's disagree. Set the clock, then try again.")
                                             .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                            .text_color(move || theme().muted_foreground)
+                                    }))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .gap_2()
+                                            .child(
+                                                button()
+                                                    .child("Try again")
+                                                    .on_press(move |_: &_| {
+                                                        attempt.update(|count| *count += 1)
+                                                    }),
+                                            )
+                                            .child(
+                                                button()
+                                                    .variant(ButtonVariant::Outline)
+                                                    .child("Choose another project")
+                                                    .on_press(move |_: &_| {
+                                                        session.update(|state| {
+                                                            state.route = Route::Welcome
+                                                        })
+                                                    }),
+                                            ),
                                     )
                             },
                         )
                         .otherwise(move || {
                             when(
-                                move || session.with(|state| state.step) == Step::Enroll,
-                                move || {
-                                    card(
+                                move || session.with(|state| state.step) == Step::Signing,
+                                || progress("Signing in…", "The device key is being presented"),
+                            )
+                            .otherwise(move || {
+                                when(
+                                    move || session.with(|state| state.step) == Step::Enroll,
+                                    move || {
                                         view()
                                             .flex_col()
-                                            .gap_3()
+                                            .gap_4()
                                             .child(
                                                 text("This device is new here")
                                                     .text_sm()
@@ -242,47 +226,60 @@ pub fn Connect() -> impl IntoElement {
                                                     .text_xs()
                                                     .text_color(move || theme().muted_foreground),
                                             )
-                                            .child(labeled(
-                                                "Setup token",
-                                                input()
-                                                    .input_md()
-                                                    .placeholder("Paste the token")
-                                                    .value(move || setup_token.get())
-                                                    .on_change(move |text: &str| {
-                                                        setup_token.set(text.to_owned())
-                                                    }),
-                                            ))
-                                            .child(labeled(
-                                                "Device name",
-                                                input()
-                                                    .input_md()
-                                                    .placeholder("This computer")
-                                                    .value(move || device_name.get())
-                                                    .on_change(move |text: &str| {
-                                                        device_name.set(text.to_owned())
-                                                    })
-                                                    .on_submit(move |_: &str| connect()),
-                                            ))
-                                            .child(when(
-                                                move || problem.with(Option::is_some),
-                                                move || {
-                                                    text(problem.with(|problem| {
-                                                        problem.clone().unwrap_or_default()
-                                                    }))
-                                                    .text_xs()
-                                                    .text_color(move || theme().error)
-                                                },
-                                            ))
+                                            .child(
+                                                field()
+                                                    .child(field_label().child("Setup token"))
+                                                    .child(
+                                                        input()
+                                                            .placeholder("Paste the token")
+                                                            .value(move || {
+                                                                Some(SharedString::from(
+                                                                    setup_token.get(),
+                                                                ))
+                                                            })
+                                                            .accessibility_label("Setup token")
+                                                            .on_change(move |text: &String| {
+                                                                setup_token.set(text.to_owned())
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                field()
+                                                    .child(field_label().child("Device name"))
+                                                    .child(
+                                                        input()
+                                                            .placeholder("This computer")
+                                                            .value(move || {
+                                                                Some(SharedString::from(
+                                                                    device_name.get(),
+                                                                ))
+                                                            })
+                                                            .accessibility_label("Device name")
+                                                            .on_change(move |text: &String| {
+                                                                device_name.set(text.to_owned())
+                                                            })
+                                                            .on_submit(move |_: &String| connect()),
+                                                    )
+                                                    .child(when(
+                                                        move || problem.with(Option::is_some),
+                                                        move || {
+                                                            field_error().child(problem.with(
+                                                                |problem| {
+                                                                    problem.clone().unwrap_or_default()
+                                                                },
+                                                            ))
+                                                        },
+                                                    )),
+                                            )
                                             .child(
                                                 view()
                                                     .flex_row()
                                                     .gap_2()
                                                     .child(
                                                         button()
-                                                            .btn()
-                                                            .btn_secondary()
-                                                            .text("Back")
-                                                            .on_press(move || {
+                                                            .variant(ButtonVariant::Outline)
+                                                            .child("Back")
+                                                            .on_press(move |_: &_| {
                                                                 session.update(|state| {
                                                                     state.route = Route::Welcome
                                                                 })
@@ -290,38 +287,47 @@ pub fn Connect() -> impl IntoElement {
                                                     )
                                                     .child(
                                                         button()
-                                                            .btn()
-                                                            .btn_primary()
-                                                            .disabled(busy)
-                                                            .text(move || {
-                                                                if busy() {
-                                                                    "Working…"
-                                                                } else {
-                                                                    "Connect"
-                                                                }
+                                                            .loading(busy)
+                                                            .disabled(move || {
+                                                                setup_token.get().trim().is_empty()
+                                                                    || device_name
+                                                                        .get()
+                                                                        .trim()
+                                                                        .is_empty()
                                                             })
-                                                            .on_press(move || connect()),
+                                                            .child("Connect")
+                                                            .on_press(move |_: &_| connect()),
                                                     ),
-                                            ),
-                                    )
-                                },
-                            )
-                            .otherwise(|| {
-                                view()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(text("Checking the server…").text_sm())
-                                    .child(
-                                        text("Health check and backend version")
-                                            .text_xs()
-                                            .text_color(move || theme().muted_foreground),
-                                    )
+                                            )
+                                    },
+                                )
+                                .otherwise(|| {
+                                    progress("Checking the server…", "Health check and backend version")
+                                })
                             })
-                        })
-                    }),
-                ),
-            ),
-    )
+                        }),
+                    ),
+                )),
+        )
+}
+
+fn progress(title: &'static str, subtitle: &'static str) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap_2()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(spinner().size(Size::Sm))
+                .child(text(title).text_sm()),
+        )
+        .child(
+            text(subtitle)
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
 }
 
 /// Signs in with a device key: a nonce, a signature over it together with the
