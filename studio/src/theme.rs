@@ -316,10 +316,19 @@ mod tests {
             let dark = tokens_of(&flatten(src, Mode::Dark).unwrap(), "theme");
             let src_light = tokens_of(src, "light");
             let src_dark = tokens_of(src, "dark");
-            assert_eq!(light[tok::BASE_100], src_light[tok::BASE_100], "`{name}` light");
-            assert_eq!(dark[tok::BASE_100], src_dark[tok::BASE_100], "`{name}` dark");
+            assert_eq!(
+                light[tok::BASE_100],
+                src_light[tok::BASE_100],
+                "`{name}` light"
+            );
+            assert_eq!(
+                dark[tok::BASE_100],
+                src_dark[tok::BASE_100],
+                "`{name}` dark"
+            );
             assert_ne!(
-                src_light[tok::BASE_100], src_dark[tok::BASE_100],
+                src_light[tok::BASE_100],
+                src_dark[tok::BASE_100],
                 "`{name}`: both palettes have the same base-100"
             );
         }

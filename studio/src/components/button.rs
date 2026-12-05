@@ -1,6 +1,7 @@
 use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 
+use super::sizes::{self, Metrics};
 use crate::theme::{ThemeRounded, theme};
 
 pub trait ButtonExt: Sized {
@@ -12,6 +13,14 @@ pub trait ButtonExt: Sized {
     fn btn_sm(self) -> Self;
     fn btn_md(self) -> Self;
     fn btn_lg(self) -> Self;
+
+    /// Height, side padding, gap and text size of one step of `sizes`.
+    /// Radius is left to the theme (`rounded_field`), so a size never
+    /// overrides it.
+    fn btn_size(self, metrics: Metrics) -> Self;
+
+    /// The full width of the parent (the HTML's `.primary-btn`).
+    fn btn_block(self) -> Self;
 
     fn text(self, content: impl IntoReactive<SharedString>) -> Self;
 
@@ -27,7 +36,6 @@ impl ButtonExt for ButtonElement {
         self.flex()
             .items_center()
             .justify_center()
-            .gap_2()
             .btn_md()
             .active(|s| s.opacity(0.75).scale(0.98))
             .hover(|s| s.opacity(0.9))
@@ -47,17 +55,32 @@ impl ButtonExt for ButtonElement {
             .border_color(move || theme().border)
     }
 
+    // CHECK: `h`, `px` and `gap` take a length like `p(length)` does. If one
+    // does not compile, the nearest Tailwind steps are: height 24 = h_6,
+    // 28 = h_7, 34 = h_8 or h_9, 40 = h_10; padding 8/10/12/16 = px_2/..,
+    // gap 4/8 = gap_1/gap_2.
+    fn btn_size(self, m: Metrics) -> Self {
+        self.h(px(m.height))
+            .px(px(m.button_px))
+            .gap(px(m.gap))
+            .text_size(px(m.text))
+    }
+
+    fn btn_block(self) -> Self {
+        self.w_full()
+    }
+
     fn btn_xs(self) -> Self {
-        self.px_2().py_1().rounded_md().text_xs()
+        self.btn_size(sizes::XS)
     }
     fn btn_sm(self) -> Self {
-        self.px_3().py_1().rounded_md().text_sm()
+        self.btn_size(sizes::SM)
     }
     fn btn_md(self) -> Self {
-        self.px_4().py_2().rounded_lg().text_base()
+        self.btn_size(sizes::MD)
     }
     fn btn_lg(self) -> Self {
-        self.px_5().py_3().rounded_xl().text_lg()
+        self.btn_size(sizes::LG)
     }
 
     fn text(self, content: impl IntoReactive<SharedString>) -> Self {

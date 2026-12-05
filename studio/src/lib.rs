@@ -12,9 +12,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     components::toast::toaster,
-    pages::{
-        connect::connect, main::main, welcome::welcome,
-    },
+    pages::{connect::connect, main::main, welcome::welcome},
     state::{Route, session},
     theme::{Mode, apply, theme},
 };
@@ -43,8 +41,17 @@ pub fn App() -> impl IntoElement {
         .w_full()
         .bg(move || theme().base_300)
         .text_color(move || theme().base_content)
-        .child(when(move || session.with(|state| state.route) == Route::Welcome, welcome))
-        .child(when(move || session.with(|state| state.route) == Route::Connect, connect))
-        .child(when(move || session.with(|state| state.route) == Route::Main, main))
+        .child(when(
+            move || session.with(|state| state.route) == Route::Welcome,
+            welcome,
+        ))
+        .child(when(
+            move || session.with(|state| state.route) == Route::Connect,
+            connect,
+        ))
+        .child(when(
+            move || session.with(|state| state.route) == Route::Main,
+            main,
+        ))
         .child(toaster())
 }

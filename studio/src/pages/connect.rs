@@ -1,18 +1,18 @@
 //! Connecting to a project: a health check, then this device's key either earns
 //! a session or is enrolled with the setup token.
 
-use nsh_core::prelude::*;
 use nsh_base::{button, input};
+use nsh_core::prelude::*;
 
 use crate::{
-    api::{types::SessionRequest, types::signed_message, Conn},
+    api::{Conn, types::SessionRequest, types::signed_message},
     components::{
         button::ButtonExt,
         input::InputExt,
         layout::{card, centered, labeled},
     },
     device::DeviceKey,
-    state::{forget_device, now_secs, save_device, session, Route, Session, Step},
+    state::{Route, Session, Step, forget_device, now_secs, save_device, session},
     theme::theme,
 };
 

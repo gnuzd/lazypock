@@ -17,7 +17,7 @@ use crate::{
         settings::settings,
     },
     state::{Route, Section, session},
-    theme::{theme, ThemeRounded},
+    theme::{ThemeRounded, theme},
 };
 
 #[component]
@@ -45,7 +45,11 @@ fn rail() -> impl IntoElement {
         .h_full()
         .py_3()
         .bg(move || theme().base_200)
-        .child(rail_item(Lucide::LayoutGrid, "Collections", Section::Collections))
+        .child(rail_item(
+            Lucide::LayoutGrid,
+            "Collections",
+            Section::Collections,
+        ))
         .child(rail_item(Lucide::ScrollText, "Logs", Section::Logs))
         .child(rail_item(Lucide::Settings, "Settings", Section::Settings))
         .child(view().flex_1())
@@ -105,13 +109,19 @@ fn collections_menu(list: CollectionListResource) -> impl IntoElement {
         .child(each(
             move || {
                 list.get()
-                    .map(|all| all.items.into_iter().map(|collection| collection.name).collect::<Vec<_>>())
+                    .map(|all| {
+                        all.items
+                            .into_iter()
+                            .map(|collection| collection.name)
+                            .collect::<Vec<_>>()
+                    })
                     .unwrap_or_default()
             },
             |name| name.clone(),
             move |name, _| {
                 let session = session();
-                let current = move || chosen(list).is_some_and(|collection| collection.name == name.get());
+                let current =
+                    move || chosen(list).is_some_and(|collection| collection.name == name.get());
                 let press = move || {
                     let name = name.get();
                     session.update(|state| {
@@ -133,16 +143,28 @@ fn project_block() -> impl IntoElement {
         .rounded_selector()
         .bg(move || theme().base_200)
         .child(
-            text(session.with(|state| state.project.as_ref().map(|project| project.name.clone()).unwrap_or_default()))
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate(),
+            text(session.with(|state| {
+                state
+                    .project
+                    .as_ref()
+                    .map(|project| project.name.clone())
+                    .unwrap_or_default()
+            }))
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .truncate(),
         )
         .child(
-            text(session.with(|state| state.project.as_ref().map(|project| project.url.clone()).unwrap_or_default()))
-                .text_xs()
-                .truncate()
-                .text_color(move || theme().muted_foreground),
+            text(session.with(|state| {
+                state
+                    .project
+                    .as_ref()
+                    .map(|project| project.url.clone())
+                    .unwrap_or_default()
+            }))
+            .text_xs()
+            .truncate()
+            .text_color(move || theme().muted_foreground),
         )
 }
 
@@ -158,7 +180,13 @@ fn content(list: CollectionListResource) -> impl IntoElement {
                 move || session.with(|state| state.section) == Section::Collections,
                 move || collections(list),
             ))
-            .child(when(move || session.with(|state| state.section) == Section::Logs, logs))
-            .child(when(move || session.with(|state| state.section) == Section::Settings, settings)),
+            .child(when(
+                move || session.with(|state| state.section) == Section::Logs,
+                logs,
+            ))
+            .child(when(
+                move || session.with(|state| state.section) == Section::Settings,
+                settings,
+            )),
     )
 }

@@ -9,7 +9,10 @@ use nsh_core::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use types::{CollectionList, Device, Health, LogList, Nonce, Session, SessionRequest};
+use types::{
+    Collection, CollectionList, Device, Health, LogList, NewCollection, Nonce, Session,
+    SessionRequest,
+};
 
 /// What went wrong with a call, in words a screen can show as they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,6 +170,16 @@ impl Conn {
 
     pub async fn collections(&self) -> Result<CollectionList, ApiError> {
         self.data("/api/collections", None).await
+    }
+
+    /// Creates a collection; the server answers it as the list would.
+    pub async fn create_collection(
+        &self,
+        collection: &NewCollection,
+    ) -> Result<Collection, ApiError> {
+        let body =
+            serde_json::to_value(collection).map_err(|why| ApiError::Decode(why.to_string()))?;
+        self.data("/api/collections", Some(body)).await
     }
 
     pub async fn logs(&self) -> Result<LogList, ApiError> {

@@ -67,6 +67,44 @@ pub struct Collection {
     pub fields: Vec<Field>,
 }
 
+/// One field of a new collection, as `POST /api/collections` takes it.
+#[derive(Clone, Debug, Serialize)]
+pub struct NewField {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub required: bool,
+    #[serde(rename = "unique")]
+    pub is_unique: bool,
+}
+
+/// `POST /api/collections`: the collection to create.
+#[derive(Clone, Debug, Serialize)]
+pub struct NewCollection {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub fields: Vec<NewField>,
+    #[serde(default)]
+    pub rules: NewRules,
+}
+
+/// Access rules of a new collection; a missing rule stays locked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRules {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_rule: Option<String>,
+}
+
 /// `GET /api/collections`: one page of the list.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct CollectionList {

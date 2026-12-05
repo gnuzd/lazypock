@@ -60,13 +60,17 @@ pub fn menu_title(label: &'static str) -> impl IntoElement {
 pub fn settings_menu() -> impl IntoElement {
     let session = session();
 
-    view().flex_col().gap_1().child(menu_title("Settings")).child(each(
-        || SettingsPane::ALL.to_vec(),
-        |pane| *pane,
-        move |pane, _| {
-            let current = move || session.with(|state| state.settings_pane) == pane.get();
-            let press = move || session.update(|state| state.settings_pane = pane.get());
-            menu_item(pane.with(|pane| pane.label()), current, press)
-        },
-    ))
+    view()
+        .flex_col()
+        .gap_1()
+        .child(menu_title("Settings"))
+        .child(each(
+            || SettingsPane::ALL.to_vec(),
+            |pane| *pane,
+            move |pane, _| {
+                let current = move || session.with(|state| state.settings_pane) == pane.get();
+                let press = move || session.update(|state| state.settings_pane = pane.get());
+                menu_item(pane.with(|pane| pane.label()), current, press)
+            },
+        ))
 }

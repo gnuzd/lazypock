@@ -84,7 +84,11 @@ impl DeviceKey {
         // Re-derives the public half from the secret, so a file whose halves
         // disagree is refused here rather than by the server later.
         let secret = decode_32(&stored.secret_key, "The saved device key")?;
-        Ok(Self::of_secret(stored.device_id, stored.device_name, secret))
+        Ok(Self::of_secret(
+            stored.device_id,
+            stored.device_name,
+            secret,
+        ))
     }
 
     /// Writes the key file where the user asked, readable only by them where
@@ -136,7 +140,9 @@ mod tests {
             VerifyingKey::from_bytes(&public),
             Signature::from_slice(&signature),
         ) {
-            (Ok(public), Ok(signature)) => public.verify_strict(message.as_bytes(), &signature).is_ok(),
+            (Ok(public), Ok(signature)) => {
+                public.verify_strict(message.as_bytes(), &signature).is_ok()
+            }
             _ => false,
         }
     }

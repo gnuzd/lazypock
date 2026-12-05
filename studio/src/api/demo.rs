@@ -25,6 +25,7 @@ pub fn data(base: &str, path: &str, body: Value) -> Result<Value, ApiError> {
         })),
         "/admin/auth/nonce" => Ok(json!({ "nonce": "demo-nonce", "expires_at": u64::MAX })),
         "/admin/auth/token" => Ok(json!({ "token": "demo-session", "expires_at": u64::MAX })),
+        "/api/collections" if body.get("name").is_some() => Ok(created_collection(&body)),
         "/api/collections" => Ok(sample_collections()),
         "/admin/logs" => Ok(json!({ "logs": sample_logs() })),
         other => Err(ApiError::Status {
@@ -67,6 +68,34 @@ fn sample_collection(name: &str, fields: &[(&str, &str, bool)]) -> Value {
         )
     }));
     json!({ "id": format!("demo_{name}"), "name": name, "type": "base", "fields": all })
+}
+
+/// A collection `POST /api/collections` just made, as the database returns it.
+fn created_collection(body: &Value) -> Value {
+    let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
+    let ty = body.get("type").and_then(Value::as_str).unwrap_or("base");
+    let mut fields = system_fields();
+    for (index, declared) in body
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let Some(field_name) = declared.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        fields.push(json!({
+            "id": format!("demo_{name}_{index}"),
+            "name": field_name,
+            "type": declared.get("type").and_then(Value::as_str).unwrap_or("text"),
+            "required": declared.get("required").and_then(Value::as_bool).unwrap_or(false),
+            "unique": declared.get("unique").and_then(Value::as_bool).unwrap_or(false),
+            "system": false,
+            "hidden": false,
+        }));
+    }
+    json!({ "id": format!("demo_{name}"), "name": name, "type": ty, "fields": fields })
 }
 
 fn sample_collections() -> Value {
@@ -140,6 +169,31 @@ mod tests {
         assert_eq!(list.items[0].fields.len(), 7);
         assert!(list.items[0].fields[0].system);
         assert_eq!(list.items[0].fields[3].ty, "text");
+    }
+
+    #[test]
+    fn a_created_collection_comes_back_as_the_api_returns_it() {
+        use crate::api::types::Collection;
+        let value = data(
+            "demo:",
+            "/api/collections",
+            json!({
+                "name": "notes",
+                "type": "base",
+                "fields": [
+                    { "name": "title", "type": "text", "required": true, "unique": true },
+                    { "name": "body", "type": "text", "required": false, "unique": false },
+                ],
+            }),
+        )
+        .expect("the demo creates it");
+        let collection: Collection =
+            serde_json::from_value(value).expect("the created collection is what the api returns");
+        assert_eq!(collection.name, "notes");
+        // The three built-ins and the two the request declares.
+        assert_eq!(collection.fields.len(), 5);
+        assert_eq!(collection.fields[3].name, "title");
+        assert!(collection.fields[3].required);
     }
 
     #[test]

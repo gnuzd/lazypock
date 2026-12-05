@@ -1,8 +1,8 @@
 //! Settings: the project's address, its health, and the app's look.
 
-use nsh_core::prelude::*;
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_base::{button, input};
+use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::prelude::*;
 
 use crate::{
     api::Conn,
@@ -15,14 +15,26 @@ use crate::{
     device::{self, DeviceKey},
     state::{Route, SettingsPane, Step, save_device, session},
     storage::{self, Project},
-    theme::{Mode, names, theme, apply},
+    theme::{Mode, apply, names, theme},
 };
 
 #[component]
 pub fn Settings() -> impl IntoElement {
     let session = session();
-    let name = signal(session.with(|state| state.project.as_ref().map(|project| project.name.clone()).unwrap_or_default()));
-    let url = signal(session.with(|state| state.project.as_ref().map(|project| project.url.clone()).unwrap_or_default()));
+    let name = signal(session.with(|state| {
+        state
+            .project
+            .as_ref()
+            .map(|project| project.name.clone())
+            .unwrap_or_default()
+    }));
+    let url = signal(session.with(|state| {
+        state
+            .project
+            .as_ref()
+            .map(|project| project.url.clone())
+            .unwrap_or_default()
+    }));
     let problem = signal(Option::<String>::None);
 
     let save = move || {
@@ -36,10 +48,16 @@ pub fn Settings() -> impl IntoElement {
             return;
         };
         let mut projects = session.with(|state| state.projects.clone());
-        let Some(slot) = projects.iter_mut().find(|project| project.name == previous.name) else {
+        let Some(slot) = projects
+            .iter_mut()
+            .find(|project| project.name == previous.name)
+        else {
             return;
         };
-        *slot = Project { name: name.clone(), url: url.clone() };
+        *slot = Project {
+            name: name.clone(),
+            url: url.clone(),
+        };
         // A new endpoint is a different server: check it and sign in again.
         let moved = url != previous.url;
 
@@ -82,7 +100,10 @@ pub fn Settings() -> impl IntoElement {
     // machines without the setup token being handled by hand.
     let export_key = move || {
         let Some(key) = session.with(|state| state.device.clone()) else {
-            failure("No key on this device", "Connect to a server first and it will make one.");
+            failure(
+                "No key on this device",
+                "Connect to a server first and it will make one.",
+            );
             return;
         };
         spawn(async move {
@@ -90,7 +111,10 @@ pub fn Settings() -> impl IntoElement {
                 .file_name("lazypock-device.json")
                 .title("Export this device's key")
                 .button_label("Export")
-                .filter(FileFilter::new("lazypock device key", [device::FILE_EXTENSION]));
+                .filter(FileFilter::new(
+                    "lazypock device key",
+                    [device::FILE_EXTENSION],
+                ));
             match pick_save_path(dialog).await {
                 Ok(Some(path)) => match blocking(move || key.write(&path)).await {
                     Ok(Ok(())) => success("Key exported"),
@@ -107,7 +131,10 @@ pub fn Settings() -> impl IntoElement {
         spawn(async move {
             let dialog = OpenDialog::files()
                 .title("Import a device key")
-                .filter(FileFilter::new("lazypock device key", [device::FILE_EXTENSION]));
+                .filter(FileFilter::new(
+                    "lazypock device key",
+                    [device::FILE_EXTENSION],
+                ));
             match pick_paths(dialog).await {
                 Ok(Some(paths)) => {
                     let Some(path) = paths.into_iter().next() else {
@@ -149,7 +176,10 @@ pub fn Settings() -> impl IntoElement {
     let next_theme = move || {
         let current = session.with(|state| state.theme_name().to_owned());
         let themes: Vec<&'static str> = names().collect();
-        let at = themes.iter().position(|theme| *theme == current).unwrap_or(0);
+        let at = themes
+            .iter()
+            .position(|theme| *theme == current)
+            .unwrap_or(0);
         let next = themes[(at + 1) % themes.len()];
         if apply(next, Mode::System).is_ok() {
             session.update(|state| state.theme = next.to_owned());
@@ -161,16 +191,22 @@ pub fn Settings() -> impl IntoElement {
     view()
         .flex_col()
         .gap_4()
-        .child(when(move || pane() == SettingsPane::Project, move || {
-            project_pane(name, url, problem, save)
-        }))
-        .child(when(move || pane() == SettingsPane::Server, move || server_pane(check)))
-        .child(when(move || pane() == SettingsPane::Device, move || {
-            device_pane(export_key, import_key)
-        }))
-        .child(when(move || pane() == SettingsPane::Appearance, move || {
-            appearance_pane(next_theme)
-        }))
+        .child(when(
+            move || pane() == SettingsPane::Project,
+            move || project_pane(name, url, problem, save),
+        ))
+        .child(when(
+            move || pane() == SettingsPane::Server,
+            move || server_pane(check),
+        ))
+        .child(when(
+            move || pane() == SettingsPane::Device,
+            move || device_pane(export_key, import_key),
+        ))
+        .child(when(
+            move || pane() == SettingsPane::Appearance,
+            move || appearance_pane(next_theme),
+        ))
 }
 
 fn project_pane(
@@ -182,7 +218,10 @@ fn project_pane(
     view()
         .flex_col()
         .gap_4()
-        .child(page_header("Project", "This project's name and where its server is."))
+        .child(page_header(
+            "Project",
+            "This project's name and where its server is.",
+        ))
         .child(card(
             view()
                 .flex_col()
@@ -201,11 +240,14 @@ fn project_pane(
                         .value(move || url.get())
                         .on_change(move |text: &str| url.set(text.to_owned())),
                 ))
-                .child(when(move || problem.with(Option::is_some), move || {
-                    text(problem.with(|problem| problem.clone().unwrap_or_default()))
-                        .text_xs()
-                        .text_color(move || theme().error)
-                }))
+                .child(when(
+                    move || problem.with(Option::is_some),
+                    move || {
+                        text(problem.with(|problem| problem.clone().unwrap_or_default()))
+                            .text_xs()
+                            .text_color(move || theme().error)
+                    },
+                ))
                 .child(button().btn().btn_primary().text("Save").on_press(save)),
         ))
 }
@@ -287,26 +329,39 @@ fn appearance_pane(next_theme: impl Fn() + Copy + 'static) -> impl IntoElement {
         .flex_col()
         .gap_4()
         .child(page_header("Appearance", "How the app looks."))
-        .child(card(view().flex_col().gap_3().child(labeled(
-            "Theme",
-            button()
-                .btn()
-                .btn_secondary()
-                .text(move || format!("Theme: {}", session.with(|state| state.theme_name().to_owned())))
-                .on_press(next_theme),
-        ))))
+        .child(card(
+            view().flex_col().gap_3().child(labeled(
+                "Theme",
+                button()
+                    .btn()
+                    .btn_secondary()
+                    .text(move || {
+                        format!(
+                            "Theme: {}",
+                            session.with(|state| state.theme_name().to_owned())
+                        )
+                    })
+                    .on_press(next_theme),
+            )),
+        ))
 }
 
 fn device_line() -> impl IntoElement {
     let session = session();
     let line = session.with(|state| match &state.device {
         Some(key) if key.is_enrolled() => {
-            format!("{} · enrolled as {}", key.device_name, short_id(&key.device_id))
+            format!(
+                "{} · enrolled as {}",
+                key.device_name,
+                short_id(&key.device_id)
+            )
         }
         Some(key) => format!("{} · not enrolled yet", key.device_name),
         None => "No key on this device yet. Connecting to a server makes one.".to_owned(),
     });
-    text(line).text_xs().text_color(move || theme().muted_foreground)
+    text(line)
+        .text_xs()
+        .text_color(move || theme().muted_foreground)
 }
 
 fn short_id(id: &str) -> String {

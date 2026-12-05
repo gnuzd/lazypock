@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use nsh_core::time::unix_ms;
 
-use crate::api::{types::Health, ApiError, Conn};
+use crate::api::{ApiError, Conn, types::Health};
 use crate::device::DeviceKey;
 use crate::storage::{self, Project};
 use crate::theme::DEFAULT_THEME;
@@ -41,7 +41,8 @@ pub enum SettingsPane {
 
 impl SettingsPane {
     /// Every pane, in the order the submenu lists them.
-    pub const ALL: [SettingsPane; 4] = [Self::Project, Self::Server, Self::Device, Self::Appearance];
+    pub const ALL: [SettingsPane; 4] =
+        [Self::Project, Self::Server, Self::Device, Self::Appearance];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -189,6 +190,9 @@ mod tests {
 
         state.token = Some("session".into());
         let conn = state.conn().unwrap();
-        assert_eq!(conn.url("/admin/health"), "https://localhost:7700/admin/health");
+        assert_eq!(
+            conn.url("/admin/health"),
+            "https://localhost:7700/admin/health"
+        );
     }
 }

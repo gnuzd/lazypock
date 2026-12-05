@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use nsh_base::{
     Anchor, ToastManager, ToastMotion, ToastOptions, ToastStackState, ToastTransitionStatus,
-    toast as toast_root,
-    toast_stack,
+    toast as toast_root, toast_stack,
 };
 use nsh_core::{prelude::*, time::now};
 

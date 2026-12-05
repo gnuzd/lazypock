@@ -18,7 +18,7 @@ fn main() -> impl std::process::Termination {
             title: "studio".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: "com.example.studio".to_owned(),
-            size: (480, 640),
+            size: (1080, 760),
             ..Default::default()
         },
     )
