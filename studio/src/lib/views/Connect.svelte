@@ -1,0 +1,148 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { ArrowLeft, KeyRound, LoaderCircle, ShieldCheck, TriangleAlert } from "@lucide/svelte";
+  import { app } from "$lib/state.svelte";
+  import Button from "$lib/components/Button.svelte";
+
+  let setupToken = $state("");
+  let deviceName = $state("Studio on this device");
+  let localError = $state("");
+
+  onMount(() => {
+    if (app.step === "checking" && !app.health && !app.error) void app.check();
+  });
+
+  const clockHint = $derived(/timestamp|clock/i.test(app.error));
+  const shownError = $derived(localError || app.error);
+
+  async function enroll() {
+    localError = "";
+    if (!setupToken.trim()) {
+      localError = "Paste the setup token the server printed at its first start.";
+      return;
+    }
+    if (!deviceName.trim()) {
+      localError = "Give this device a name, so the server can tell its devices apart.";
+      return;
+    }
+    await app.enroll(setupToken, deviceName);
+  }
+</script>
+
+<main class="relative flex h-screen items-center justify-center bg-bg p-8">
+  <button
+    class="btn btn-ghost absolute top-4 left-4"
+    onclick={() => app.backToWelcome()}
+  >
+    <ArrowLeft size={14} /> Projects
+  </button>
+
+  <div class="card w-full max-w-[460px] p-7 shadow-[var(--shadow)]">
+    <div class="flex items-center gap-3">
+      <span class="flex size-9 items-center justify-center rounded-lg bg-accent-soft text-accent">
+        <ShieldCheck size={18} />
+      </span>
+      <div class="min-w-0">
+        <h1 class="truncate text-[15px] font-semibold">
+          {app.project?.name ?? "Connect"}
+        </h1>
+        <p class="truncate font-mono text-[11px] text-muted">{app.project?.url ?? ""}</p>
+      </div>
+    </div>
+
+    <ol class="mt-6 flex items-center gap-2 text-[11px] text-muted-2">
+      <li class="flex items-center gap-1.5">
+        <span class="size-1.5 rounded-full bg-ok"></span> Reach server
+      </li>
+      <li class="h-px flex-1 bg-border"></li>
+      <li class="flex items-center gap-1.5" aria-current={app.step !== "enroll" ? "step" : undefined}>
+        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-ok'}"></span>
+        Verify device
+      </li>
+      <li class="h-px flex-1 bg-border"></li>
+      <li class="flex items-center gap-1.5">
+        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-ok'}"></span>
+        Enter
+      </li>
+    </ol>
+
+    {#if app.step === "checking" && !app.error}
+      <div class="mt-7 flex items-center gap-3 rounded-md border border-border bg-panel2 px-4 py-5">
+        <LoaderCircle size={18} class="animate-spin text-accent" />
+        <div>
+          <p class="text-[13px] font-medium">Checking the server…</p>
+          <p class="mt-0.5 text-[12px] text-muted">Health, then device key.</p>
+        </div>
+      </div>
+    {:else if app.step === "signing"}
+      <div class="mt-7 flex items-center gap-3 rounded-md border border-border bg-panel2 px-4 py-5">
+        <LoaderCircle size={18} class="animate-spin text-accent" />
+        <div>
+          <p class="text-[13px] font-medium">Signing in with this device…</p>
+          <p class="mt-0.5 text-[12px] text-muted">
+            {app.device?.deviceName ?? app.session?.deviceName ?? "Device key"}
+          </p>
+        </div>
+      </div>
+    {:else if app.step === "enroll"}
+      <form
+        class="mt-7 flex flex-col gap-4"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void enroll();
+        }}
+      >
+        <div class="rounded-md border border-border bg-panel2 px-3 py-2.5">
+          <p class="flex items-center gap-2 text-[12px] font-medium">
+            <KeyRound size={14} class="text-accent" /> Enroll this device
+          </p>
+          <p class="mt-1 text-[11px] leading-4 text-muted">
+            The server printed a one-time setup token when it first started.
+          </p>
+        </div>
+
+        <label class="flex flex-col gap-1.5">
+          <span class="text-[13px] font-medium">Setup token</span>
+          <input
+            class="input input-mono"
+            bind:value={setupToken}
+            placeholder="paste the token"
+            spellcheck="false"
+            autocomplete="off"
+          />
+        </label>
+
+        <label class="flex flex-col gap-1.5">
+          <span class="text-[13px] font-medium">Device name</span>
+          <input
+            class="input"
+            bind:value={deviceName}
+            placeholder="Studio on this device"
+            autocomplete="off"
+          />
+        </label>
+
+        <Button type="submit" disabled={app.busy} class="w-full">
+          {app.busy ? "Enrolling…" : "Enroll and sign in"}
+        </Button>
+      </form>
+    {/if}
+
+    {#if shownError}
+      <div class="mt-4 rounded-md border border-danger/30 bg-danger-soft px-3 py-2.5">
+        <p class="flex items-start gap-2 text-[12px] leading-4 text-danger">
+          <TriangleAlert size={14} class="mt-px shrink-0" />
+          <span>{shownError}</span>
+        </p>
+        {#if clockHint}
+          <p class="mt-1.5 pl-6 text-[11px] leading-4 text-danger/80">
+            This usually means the server and this machine disagree about the time. Check both clocks, then try again.
+          </p>
+        {/if}
+        <div class="mt-2.5 flex justify-end">
+          <Button variant="outline" size="sm" onclick={() => void app.check()}>Try again</Button>
+        </div>
+      </div>
+    {/if}
+  </div>
+</main>

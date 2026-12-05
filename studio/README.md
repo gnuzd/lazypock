@@ -1,53 +1,43 @@
-# app
+# lazypock studio
 
-An app written in Rust: its UI is `src/lib.rs`, and `nsh.json` names the root component (`"root": "App"`).
+Desktop console for lazypock servers. Tauri 2 + Svelte 5, UI ported from the
+Native Shell app in `../studio_nsh`.
 
-```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux or windows
-nsh check                    # cargo check of the crate, then type checks App.test.tsx
-nsh test                     # cargo test, then App.test.tsx: the root tested from TypeScript, headless; --target to run it on a platform
-nsh test nsh.json --trace    # headless: what the root mounts, and the time of each commit
-nsh package --target web     # or ios, android, macos, linux, windows
-```
+## Shape
 
-`nsh run` and `nsh package` mount the root on every platform, the browser included, without QuickJS: the app is Rust
-and native code from start to end (in the browser, with NSH's page script). Rust edits rebuild and restart the app.
+- `src/` — Svelte UI only. No HTTP and no keys here.
+- `src-tauri/` — Rust owns the gRPC channel, device key, session tokens, and the
+  project list. The UI calls Tauri commands, not the server.
+- `../proto/studio.proto` — the whole public surface. `src-tauri/build.rs` and
+  `../crates/grpc/build.rs` generate the client and server from it.
 
-```sh
-cargo run
-```
+The server serves gRPC on `LAZYPOCK_GRPC_ADDR` (default `0.0.0.0:7700`) and keeps
+the old HTTP listener on `LAZYPOCK_LISTEN_ADDR` (default `127.0.0.1:8000`) for
+health checks. REST admin routes are gone.
 
-This starts the root directly on the machine's native desktop backend: GTK 4 on Linux, AppKit on macOS, Win32 on
-Windows. Install the backend's development libraries before building.
-
-The `nsh` commands build the app's runners from the NSH crates `Cargo.toml` depends on: crates.io's at the version of
-the `nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
-
-## Adding a TSX entry
-
-TSX screens can use the Rust components and modules, with hot reloading for the TSX. The crate's set,
-`#[native_module("app/native")]` in `src/lib.rs`, already exports `App`. Add an `App.tsx`:
-
-```tsx
-import { mount } from "nsh";
-import { App } from "app/native";
-
-mount(App);
-```
-
-then run it with `nsh run App.tsx` (`tsconfig.json` is there for it and the test): a named TSX entry
-runs on QuickJS, while `nsh run` alone keeps running the Rust root. The first `nsh build App.tsx` writes the TypeScript
-declarations of `app/native` into `.nsh/types`. Register more with `registry.register::<…>()` (components),
-`registry.module::<…>()` and `registry.class::<…>()`.
-
-NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
-Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
-
-We recommend building with [huacnlee/cargo](https://github.com/huacnlee/cargo), the Cargo NSH is developed with: a
-drop-in fork that builds each dependency once for all your projects and Git worktrees and keeps its build directory
-under a size limit on its own, with nothing to configure. It builds under `~/.cargo/targets/` and still puts the
-binaries in `target/`; it replaces `~/.cargo/bin/cargo`, and its README says how to put rustup's back.
+## Run
 
 ```sh
-curl -fsSL https://huacnlee.github.io/cargo/install.sh | sh     # Windows: irm https://huacnlee.github.io/cargo/install.ps1 | iex
+# terminal 1: server (needs LAZYPOCK_DATABASE_URL)
+cargo run -p lazypock -- serve
+
+# terminal 2: desktop app
+cd studio
+bun install
+bun run tauri dev
 ```
+
+At the server's first start it prints a setup token. Paste that plus a device
+name into the app once; after that the device key signs in on its own.
+
+The app stores `projects.json` and `devices.json` under the Tauri app data
+directory (owner-only permissions). Sessions live in memory and refresh shortly
+before they expire.
+
+## Notes
+
+- The gRPC listener is plaintext (h2c). Put a TLS terminator in front for remote
+  servers; the app uses `https://` and the platform trust roots when the project
+  URL says so.
+- Renaming a collection and its API rules are supported over gRPC. Field
+  add/drop/rename is not exposed yet.

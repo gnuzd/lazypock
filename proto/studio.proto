@@ -1,0 +1,121 @@
+syntax = "proto3";
+
+package lazypock.studio.v1;
+
+// What the studio (the Tauri app) calls. Health and the auth handshake need no
+// session; everything else carries `authorization: Bearer <token>` metadata.
+service Studio {
+  rpc Health(HealthRequest) returns (HealthReply);
+  rpc Enroll(EnrollRequest) returns (EnrollReply);
+  rpc Nonce(NonceRequest) returns (NonceReply);
+  rpc Session(SessionRequest) returns (SessionReply);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsReply);
+  rpc CreateCollection(CreateCollectionRequest) returns (Collection);
+  rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
+  rpc WatchLogs(WatchLogsRequest) returns (stream LogEntry);
+}
+
+message HealthRequest {}
+
+message HealthReply {
+  string version = 1;
+  bool configured = 2;
+}
+
+message EnrollRequest {
+  string setup_token = 1;
+  // Ed25519 public key, lowercase hex (32 bytes).
+  string public_key = 2;
+  string device_name = 3;
+}
+
+message EnrollReply {
+  string device_id = 1;
+  string device_name = 2;
+}
+
+message NonceRequest {
+  string device_id = 1;
+}
+
+message NonceReply {
+  string nonce = 1;
+  uint64 expires_at = 2;
+}
+
+message SessionRequest {
+  string device_id = 1;
+  string nonce = 2;
+  // The endpoint the device is calling; covered by the signature.
+  string url = 3;
+  uint64 timestamp = 4;
+  // Ed25519 signature over `nonce\nurl\ntimestamp`, lowercase hex (64 bytes).
+  string signature = 5;
+}
+
+message SessionReply {
+  string token = 1;
+  uint64 expires_at = 2;
+}
+
+// Rules are filter expressions. Unset means locked; empty string means public.
+message Rules {
+  optional string list_rule = 1;
+  optional string view_rule = 2;
+  optional string create_rule = 3;
+  optional string update_rule = 4;
+  optional string delete_rule = 5;
+}
+
+message Field {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  bool required = 4;
+  bool unique = 5;
+  // `id`, `created`, `updated` and an auth collection's own columns.
+  bool system = 6;
+  bool hidden = 7;
+  // JSON object; per-type options such as `max`, `values` or `hidden`.
+  string options_json = 8;
+  int32 position = 9;
+}
+
+message Collection {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  string options_json = 4;
+  Rules rules = 5;
+  repeated Field fields = 6;
+}
+
+message ListCollectionsRequest {}
+
+message ListCollectionsReply {
+  repeated Collection items = 1;
+}
+
+message CreateCollectionRequest {
+  Collection collection = 1;
+}
+
+message UpdateCollectionRequest {
+  string name = 1;
+  optional string new_name = 2;
+  optional Rules rules = 3;
+}
+
+message WatchLogsRequest {}
+
+message LogEntry {
+  uint64 at_ms = 1;
+  string level = 2;
+  // gRPC method, e.g. /lazypock.studio.v1.Studio/Health.
+  string method = 3;
+  string path = 4;
+  // gRPC status code; 0 is OK.
+  uint32 status = 5;
+  uint32 duration_ms = 6;
+  string message = 7;
+}

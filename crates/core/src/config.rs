@@ -11,6 +11,9 @@ pub const MAX_POOL_SIZE: u32 = 64;
 pub struct Config {
     pub listen_addr: SocketAddr,
 
+    /// Where the Studio app's gRPC service listens.
+    pub grpc_addr: SocketAddr,
+
     /// Postgres (or PgDog) connection string.
     pub database_url: String,
 
@@ -33,6 +36,11 @@ impl Config {
             .parse()
             .map_err(|e| Error::Config(format!("invalid HTTP_ADDR: {e}")))?;
 
+        let grpc_addr = env::var("LAZYPOCK_GRPC_ADDR")
+            .unwrap_or_else(|_| "0.0.0.0:7700".to_string())
+            .parse()
+            .map_err(|e| Error::Config(format!("invalid GRPC_ADDR: {e}")))?;
+
         let state_file = env::var("LAZYPOCK_STATE_FILE")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("lazypock-state.json"));
@@ -54,6 +62,7 @@ impl Config {
 
         Ok(Self {
             listen_addr,
+            grpc_addr,
             database_url,
             pool_size,
             state_file,
@@ -67,15 +76,24 @@ impl Config {
     }
 
     pub fn client_addr(&self) -> SocketAddr {
-        if self.listen_addr.ip().is_unspecified() {
-            let host = match self.listen_addr {
-                SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
-                SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
-            };
-            SocketAddr::new(host, self.listen_addr.port())
-        } else {
-            self.listen_addr
-        }
+        local_addr(self.listen_addr)
+    }
+
+    pub fn grpc_client_addr(&self) -> SocketAddr {
+        local_addr(self.grpc_addr)
+    }
+}
+
+/// A server bound to `0.0.0.0` is reachable at loopback; probes and logs use that.
+fn local_addr(addr: SocketAddr) -> SocketAddr {
+    if addr.ip().is_unspecified() {
+        let host = match addr {
+            SocketAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+        };
+        SocketAddr::new(host, addr.port())
+    } else {
+        addr
     }
 }
 

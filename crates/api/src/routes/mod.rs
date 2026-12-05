@@ -1,15 +1,14 @@
-pub mod admin;
-pub mod public;
+pub mod health;
 
 use crate::error::not_found;
 use crate::state::AppState;
 use axum::Router;
 use tower_http::cors::CorsLayer;
 
-/// Each module adds its routes through a `config` (see `public/health.rs`), the
-/// way the health route does, so a new group is a new file and one line here.
+/// Each module adds its routes through a `config` (see `health.rs`), so a new
+/// group is a new file and one line here.
 type Config = fn(Router<AppState>) -> Router<AppState>;
-const CONFIGS: &[Config] = &[public::config, admin::config];
+const CONFIGS: &[Config] = &[health::config];
 
 pub fn router() -> Router<AppState> {
     CONFIGS

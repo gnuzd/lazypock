@@ -1,9 +1,0 @@
-{
-  "name": "studio",
-  "id": "com.example.studio",
-  "version": "1.0.0",
-  "build": 1,
-  "rust": ".",
-  "theme": "themes/amber.json",
-  "root": "App"
-}

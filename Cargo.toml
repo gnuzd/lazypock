@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "studio/src-tauri"]
 resolver = "2"
 
 [workspace.package]
@@ -50,6 +50,7 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 lazypock-core = { path = "crates/core" }
 lazypock-api = { path = "crates/api" }
 lazypock-db = { path = "crates/db" }
+lazypock-grpc = { path = "crates/grpc" }
 
 [profile.release]
 opt-level = 3

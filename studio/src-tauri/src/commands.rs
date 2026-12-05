@@ -1,0 +1,486 @@
+//! Everything the Svelte side calls. Each command opens a gRPC channel, adds the
+//! session token, and turns the proto into plain JSON.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tauri::State;
+use tauri::ipc::Channel as IpcChannel;
+use tokio_stream::StreamExt;
+use tonic::metadata::MetadataValue;
+use tonic::transport::{Channel as GrpcChannel, ClientTlsConfig, Endpoint};
+use tonic::{Code, Request};
+
+use crate::device::DeviceKey;
+use crate::pb;
+use crate::pb::studio_client::StudioClient;
+use crate::store::{Client, DeviceInfo, Project, normalize_url, now_secs, signed_message};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthInfo {
+    pub version: String,
+    pub configured: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub device_id: String,
+    pub device_name: String,
+    pub expires_at: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldOut {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub required: bool,
+    pub unique: bool,
+    pub system: bool,
+    pub hidden: bool,
+    pub options: Value,
+    pub position: i32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionOut {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub rules: RuleSet,
+    pub fields: Vec<FieldOut>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleSet {
+    #[serde(default)]
+    pub list_rule: Option<String>,
+    #[serde(default)]
+    pub view_rule: Option<String>,
+    #[serde(default)]
+    pub create_rule: Option<String>,
+    #[serde(default)]
+    pub update_rule: Option<String>,
+    #[serde(default)]
+    pub delete_rule: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewField {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub options: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewCollection {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(default)]
+    pub fields: Vec<NewField>,
+    #[serde(default)]
+    pub rules: RuleSet,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub at_ms: u64,
+    pub level: String,
+    pub method: String,
+    pub path: String,
+    pub status: u32,
+    pub duration_ms: u32,
+    pub message: String,
+}
+
+#[tauri::command]
+pub fn list_projects(client: State<'_, Client>) -> Result<Vec<Project>, String> {
+    client.projects()
+}
+
+#[tauri::command]
+pub fn add_project(
+    client: State<'_, Client>,
+    name: String,
+    url: String,
+) -> Result<Vec<Project>, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the project a name.".to_owned());
+    }
+    client.save_project(name, &normalize_url(&url)?)
+}
+
+#[tauri::command]
+pub fn remove_project(client: State<'_, Client>, url: String) -> Result<Vec<Project>, String> {
+    client.remove_project(&normalize_url(&url)?)
+}
+
+#[tauri::command]
+pub fn project_device(
+    client: State<'_, Client>,
+    url: String,
+) -> Result<Option<DeviceInfo>, String> {
+    let url = normalize_url(&url)?;
+    Ok(client
+        .device(&url)?
+        .filter(DeviceKey::is_enrolled)
+        .map(|key| DeviceInfo {
+            device_id: key.device_id,
+            device_name: key.device_name,
+            public_key: key.public_key,
+        }))
+}
+
+#[tauri::command]
+pub fn forget_device(client: State<'_, Client>, url: String) -> Result<(), String> {
+    let url = normalize_url(&url)?;
+    client.forget_device(&url)?;
+    client.clear_session(&url);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sign_out(client: State<'_, Client>, url: String) -> Result<(), String> {
+    client.clear_session(&normalize_url(&url)?);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn health(url: String) -> Result<HealthInfo, String> {
+    let url = normalize_url(&url)?;
+    let mut grpc = connect(&url).await?;
+    let reply = grpc
+        .health(pb::HealthRequest {})
+        .await
+        .map_err(grpc_error)?
+        .into_inner();
+    Ok(HealthInfo {
+        version: reply.version,
+        configured: reply.configured,
+    })
+}
+
+#[tauri::command]
+pub async fn enroll(
+    client: State<'_, Client>,
+    url: String,
+    setup_token: String,
+    device_name: String,
+) -> Result<SessionInfo, String> {
+    let url = normalize_url(&url)?;
+    let device_name = device_name.trim();
+    if device_name.is_empty() {
+        return Err(
+            "Give this device a name, so the server can tell its devices apart.".to_owned(),
+        );
+    }
+    if setup_token.trim().is_empty() {
+        return Err("Paste the setup token the server printed at its first start.".to_owned());
+    }
+
+    let mut key = DeviceKey::generate(device_name);
+    let mut grpc = connect(&url).await?;
+    let reply = grpc
+        .enroll(pb::EnrollRequest {
+            setup_token: setup_token.trim().to_owned(),
+            public_key: key.public_key.clone(),
+            device_name: device_name.to_owned(),
+        })
+        .await
+        .map_err(grpc_error)?
+        .into_inner();
+    key.device_id = reply.device_id;
+    client.save_device(&url, &key)?;
+    login(&client, &url).await
+}
+
+#[tauri::command]
+pub async fn sign_in(client: State<'_, Client>, url: String) -> Result<SessionInfo, String> {
+    login(&client, &normalize_url(&url)?).await
+}
+
+#[tauri::command]
+pub async fn list_collections(
+    client: State<'_, Client>,
+    url: String,
+) -> Result<Vec<CollectionOut>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListCollectionsRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_collections(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.items.iter().map(collection_out).collect())
+}
+
+#[tauri::command]
+pub async fn create_collection(
+    client: State<'_, Client>,
+    url: String,
+    collection: NewCollection,
+) -> Result<CollectionOut, String> {
+    let url = normalize_url(&url)?;
+    let name = collection.name.trim();
+    if name.is_empty() {
+        return Err("The collection needs a name.".to_owned());
+    }
+    let fields = collection
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(position, field)| pb::Field {
+            id: String::new(),
+            name: field.name.trim().to_owned(),
+            r#type: field.ty.clone(),
+            required: field.required,
+            unique: field.unique,
+            system: false,
+            hidden: field.hidden,
+            options_json: serde_json::to_string(&field.options).unwrap_or_else(|_| "{}".into()),
+            position: position as i32,
+        })
+        .collect();
+
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::CreateCollectionRequest {
+        collection: Some(pb::Collection {
+            id: String::new(),
+            name: name.to_owned(),
+            r#type: collection.ty,
+            options_json: String::new(),
+            rules: Some(rules_pb(&collection.rules)),
+            fields,
+        }),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .create_collection(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(collection_out(&reply))
+}
+
+#[tauri::command]
+pub async fn update_collection(
+    client: State<'_, Client>,
+    url: String,
+    name: String,
+    new_name: Option<String>,
+    rules: RuleSet,
+) -> Result<CollectionOut, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::UpdateCollectionRequest {
+        name,
+        new_name: new_name.filter(|n| !n.trim().is_empty()),
+        rules: Some(rules_pb(&rules)),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .update_collection(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(collection_out(&reply))
+}
+
+/// Streams the server's call log. The command returns once the stream is set up;
+/// the task sends entries until the frontend drops the channel.
+#[tauri::command]
+pub async fn watch_logs(
+    client: State<'_, Client>,
+    url: String,
+    on_event: IpcChannel<LogEntry>,
+) -> Result<(), String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::WatchLogsRequest {});
+    attach(&mut request, &token)?;
+    let mut stream = grpc
+        .watch_logs(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+
+    tokio::spawn(async move {
+        while let Some(item) = stream.next().await {
+            let Ok(entry) = item else { break };
+            let done = on_event.send(LogEntry {
+                at_ms: entry.at_ms,
+                level: entry.level,
+                method: entry.method,
+                path: entry.path,
+                status: entry.status,
+                duration_ms: entry.duration_ms,
+                message: entry.message,
+            });
+            if done.is_err() {
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+async fn connect(url: &str) -> Result<StudioClient<GrpcChannel>, String> {
+    let mut endpoint = Endpoint::from_shared(url.to_owned())
+        .map_err(|e| format!("Invalid server URL: {e}"))?
+        .connect_timeout(Duration::from_secs(5));
+    if url.starts_with("https://") {
+        endpoint = endpoint
+            .tls_config(ClientTlsConfig::new().with_enabled_roots())
+            .map_err(|e| format!("TLS setup failed: {e}"))?;
+    }
+    let channel = endpoint
+        .connect()
+        .await
+        .map_err(|e| format!("cannot reach {url}: {e}"))?;
+    Ok(StudioClient::new(channel))
+}
+
+async fn login(client: &Client, url: &str) -> Result<SessionInfo, String> {
+    let key = client
+        .device(url)?
+        .filter(DeviceKey::is_enrolled)
+        .ok_or_else(|| "This device is not enrolled with this project yet.".to_owned())?;
+    let mut grpc = connect(url).await?;
+    let nonce = grpc
+        .nonce(pb::NonceRequest {
+            device_id: key.device_id.clone(),
+        })
+        .await
+        .map_err(grpc_error)?
+        .into_inner();
+    let timestamp = now_secs();
+    let signature = key.sign(&signed_message(&nonce.nonce, url, timestamp))?;
+    let reply = grpc
+        .session(pb::SessionRequest {
+            device_id: key.device_id.clone(),
+            nonce: nonce.nonce,
+            url: url.to_owned(),
+            timestamp,
+            signature,
+        })
+        .await
+        .map_err(grpc_error)?
+        .into_inner();
+    client.store_session(url, reply.token, reply.expires_at);
+    Ok(SessionInfo {
+        device_id: key.device_id,
+        device_name: key.device_name,
+        expires_at: reply.expires_at,
+    })
+}
+
+async fn authed(client: &Client, url: &str) -> Result<(StudioClient<GrpcChannel>, String), String> {
+    let token = match client.token(url) {
+        Some(token) => token,
+        None => {
+            login(client, url).await?;
+            client
+                .token(url)
+                .ok_or_else(|| "The server did not return a session.".to_owned())?
+        }
+    };
+    Ok((connect(url).await?, token))
+}
+
+fn attach<T>(request: &mut Request<T>, token: &str) -> Result<(), String> {
+    let value = MetadataValue::try_from(format!("Bearer {token}"))
+        .map_err(|_| "The session token is not valid metadata.".to_owned())?;
+    request.metadata_mut().insert("authorization", value);
+    Ok(())
+}
+
+fn grpc_error(err: tonic::Status) -> String {
+    match err.code() {
+        Code::Unauthenticated => "The session is no longer valid. Reconnect to the project.".into(),
+        Code::Unavailable => format!("Cannot reach the server: {}", err.message()),
+        _ => err.message().to_owned(),
+    }
+}
+
+fn auth_error(client: &Client, url: &str, err: tonic::Status) -> String {
+    if err.code() == Code::Unauthenticated {
+        client.clear_session(url);
+    }
+    grpc_error(err)
+}
+
+fn rules_pb(rules: &RuleSet) -> pb::Rules {
+    pb::Rules {
+        list_rule: rule(&rules.list_rule),
+        view_rule: rule(&rules.view_rule),
+        create_rule: rule(&rules.create_rule),
+        update_rule: rule(&rules.update_rule),
+        delete_rule: rule(&rules.delete_rule),
+    }
+}
+
+/// `null` is locked and `""` is public; both are meaningful, so only trim text.
+fn rule(value: &Option<String>) -> Option<String> {
+    value.as_ref().map(|s| s.trim().to_owned())
+}
+
+fn rules_out(rules: Option<&pb::Rules>) -> RuleSet {
+    match rules {
+        Some(rules) => RuleSet {
+            list_rule: rules.list_rule.clone(),
+            view_rule: rules.view_rule.clone(),
+            create_rule: rules.create_rule.clone(),
+            update_rule: rules.update_rule.clone(),
+            delete_rule: rules.delete_rule.clone(),
+        },
+        None => RuleSet::default(),
+    }
+}
+
+fn collection_out(collection: &pb::Collection) -> CollectionOut {
+    CollectionOut {
+        id: collection.id.clone(),
+        name: collection.name.clone(),
+        ty: collection.r#type.clone(),
+        rules: rules_out(collection.rules.as_ref()),
+        fields: collection.fields.iter().map(field_out).collect(),
+    }
+}
+
+fn field_out(field: &pb::Field) -> FieldOut {
+    FieldOut {
+        id: field.id.clone(),
+        name: field.name.clone(),
+        ty: field.r#type.clone(),
+        required: field.required,
+        unique: field.unique,
+        system: field.system,
+        hidden: field.hidden,
+        options: serde_json::from_str(&field.options_json)
+            .unwrap_or_else(|_| Value::Object(Map::new())),
+        position: field.position,
+    }
+}

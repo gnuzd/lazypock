@@ -1,0 +1,408 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use lazypock_api::AppState;
+use lazypock_core::Error;
+use lazypock_db::{Collection, Ident, Rules, normalize_collection_input};
+use serde_json::{Map, Value, json};
+use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
+use tonic::{Code, Request, Response, Status};
+
+use crate::logs::Logs;
+use crate::pb;
+use crate::pb::studio_server::Studio;
+
+type WatchLogsStream =
+    Pin<Box<dyn tokio_stream::Stream<Item = Result<pb::LogEntry, Status>> + Send + 'static>>;
+
+/// The whole Studio API. Auth and schema work live in `lazypock-api` / `lazypock-db`;
+/// this is the thin gRPC shell around them.
+pub struct StudioSvc {
+    state: AppState,
+    logs: Logs,
+}
+
+impl StudioSvc {
+    pub fn new(state: AppState) -> Self {
+        StudioSvc {
+            state,
+            logs: Logs::new(),
+        }
+    }
+
+    pub fn with_logs(state: AppState, logs: Logs) -> Self {
+        StudioSvc { state, logs }
+    }
+
+    /// Record one finished call in the log stream and pass the result through.
+    async fn track<T>(
+        &self,
+        method: &'static str,
+        call: impl Future<Output = Result<Response<T>, Status>>,
+    ) -> Result<Response<T>, Status> {
+        let started = Instant::now();
+        let result = call.await;
+        let status = result
+            .as_ref()
+            .map(|_| 0)
+            .unwrap_or_else(|e| e.code() as i32);
+        self.logs.record(pb::LogEntry {
+            at_ms: now_ms(),
+            level: if status == 0 { "info" } else { "error" }.into(),
+            method: method.into(),
+            path: format!("/lazypock.studio.v1.Studio/{method}"),
+            status: status as u32,
+            duration_ms: started.elapsed().as_millis() as u32,
+            message: result
+                .as_ref()
+                .err()
+                .map(|e| e.message().to_owned())
+                .unwrap_or_default(),
+        });
+        result
+    }
+
+    fn authorize<T>(&self, request: &Request<T>) -> Result<(), Status> {
+        let token = request
+            .metadata()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .ok_or_else(|| {
+                Status::unauthenticated("missing `authorization: Bearer <token>` metadata")
+            })?;
+        self.state
+            .auth
+            .verify_session(token)
+            .map(|_| ())
+            .map_err(map_err)
+    }
+}
+
+#[tonic::async_trait]
+impl Studio for StudioSvc {
+    async fn health(
+        &self,
+        _request: Request<pb::HealthRequest>,
+    ) -> Result<Response<pb::HealthReply>, Status> {
+        self.track("Health", async {
+            Ok(Response::new(pb::HealthReply {
+                version: env!("CARGO_PKG_VERSION").into(),
+                configured: self.state.auth.device_count() > 0,
+            }))
+        })
+        .await
+    }
+
+    async fn enroll(
+        &self,
+        request: Request<pb::EnrollRequest>,
+    ) -> Result<Response<pb::EnrollReply>, Status> {
+        self.track("Enroll", async {
+            let req = request.into_inner();
+            let device = self
+                .state
+                .auth
+                .enroll(&req.setup_token, &req.public_key, &req.device_name)
+                .map_err(map_err)?;
+            Ok(Response::new(pb::EnrollReply {
+                device_id: device.id,
+                device_name: device.name,
+            }))
+        })
+        .await
+    }
+
+    async fn nonce(
+        &self,
+        request: Request<pb::NonceRequest>,
+    ) -> Result<Response<pb::NonceReply>, Status> {
+        self.track("Nonce", async {
+            let (nonce, expires_at) = self
+                .state
+                .auth
+                .issue_nonce(&request.into_inner().device_id)
+                .map_err(map_err)?;
+            Ok(Response::new(pb::NonceReply { nonce, expires_at }))
+        })
+        .await
+    }
+
+    async fn session(
+        &self,
+        request: Request<pb::SessionRequest>,
+    ) -> Result<Response<pb::SessionReply>, Status> {
+        self.track("Session", async {
+            let req = request.into_inner();
+            let (token, expires_at) = self
+                .state
+                .auth
+                .issue_session(
+                    &req.device_id,
+                    &req.nonce,
+                    &req.url,
+                    req.timestamp,
+                    &req.signature,
+                )
+                .map_err(map_err)?;
+            Ok(Response::new(pb::SessionReply { token, expires_at }))
+        })
+        .await
+    }
+
+    async fn list_collections(
+        &self,
+        request: Request<pb::ListCollectionsRequest>,
+    ) -> Result<Response<pb::ListCollectionsReply>, Status> {
+        self.track("ListCollections", async {
+            self.authorize(&request)?;
+            let mut items: Vec<Collection> = self
+                .state
+                .schemas
+                .cache()
+                .snapshot()
+                .iter()
+                .map(|c| c.as_ref().clone())
+                .collect();
+            items.sort_by(|a, b| a.name.to_string().cmp(&b.name.to_string()));
+            Ok(Response::new(pb::ListCollectionsReply {
+                items: items.iter().map(collection_to_pb).collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn create_collection(
+        &self,
+        request: Request<pb::CreateCollectionRequest>,
+    ) -> Result<Response<pb::Collection>, Status> {
+        self.track("CreateCollection", async {
+            self.authorize(&request)?;
+            let input = request
+                .into_inner()
+                .collection
+                .ok_or_else(|| Status::invalid_argument("`collection` is required"))?;
+            let mut value = collection_json(&input)?;
+            normalize_collection_input(&mut value).map_err(map_err)?;
+            let collection: Collection = serde_json::from_value(value)
+                .map_err(|e| Status::invalid_argument(format!("invalid collection: {e}")))?;
+            let created = self
+                .state
+                .schemas
+                .create(&collection)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(collection_to_pb(&created)))
+        })
+        .await
+    }
+
+    // shortcut: rename + rules only; field add/drop/edit RPCs wait until the UI needs them.
+    async fn update_collection(
+        &self,
+        request: Request<pb::UpdateCollectionRequest>,
+    ) -> Result<Response<pb::Collection>, Status> {
+        self.track("UpdateCollection", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let from = Ident::new(&req.name).map_err(map_err)?;
+
+            if let Some(rules) = &req.rules {
+                self.state
+                    .schemas
+                    .set_rules(&from, &rules_from(rules))
+                    .await
+                    .map_err(map_err)?;
+            }
+
+            let mut name = req.name;
+            if let Some(new_name) = req.new_name.filter(|n| !n.is_empty()) {
+                let to = Ident::new(&new_name).map_err(map_err)?;
+                self.state
+                    .schemas
+                    .rename(&from, &to)
+                    .await
+                    .map_err(map_err)?;
+                name = new_name;
+            }
+
+            let collection =
+                self.state.schemas.get(&name).ok_or_else(|| {
+                    Status::not_found(format!("collection {name:?} does not exist"))
+                })?;
+            Ok(Response::new(collection_to_pb(&collection)))
+        })
+        .await
+    }
+
+    type WatchLogsStream = WatchLogsStream;
+
+    async fn watch_logs(
+        &self,
+        request: Request<pb::WatchLogsRequest>,
+    ) -> Result<Response<Self::WatchLogsStream>, Status> {
+        self.track("WatchLogs", async {
+            self.authorize(&request)?;
+            let recent = self.logs.recent();
+            let live =
+                BroadcastStream::new(self.logs.subscribe()).filter_map(|entry| entry.ok().map(Ok));
+            let stream =
+                tokio_stream::iter(recent.into_iter().map(Ok::<pb::LogEntry, Status>)).chain(live);
+            Ok(Response::new(Box::pin(stream) as Self::WatchLogsStream))
+        })
+        .await
+    }
+}
+
+fn map_err(err: Error) -> Status {
+    let code = match err.status_code() {
+        400 => Code::InvalidArgument,
+        401 => Code::Unauthenticated,
+        403 => Code::PermissionDenied,
+        404 => Code::NotFound,
+        409 => Code::AlreadyExists,
+        _ => Code::Internal,
+    };
+    Status::new(code, err.to_string())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+fn options(json: &str) -> Result<Map<String, Value>, Status> {
+    if json.trim().is_empty() {
+        return Ok(Map::new());
+    }
+    serde_json::from_str::<Value>(json)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .ok_or_else(|| Status::invalid_argument("options_json must be a JSON object"))
+}
+
+/// Request field → the JSON shape `lazypock-db` already understands.
+fn field_json(field: &pb::Field) -> Result<Value, Status> {
+    let mut value = json!({
+        "name": field.name,
+        "type": field.r#type,
+        "required": field.required,
+        "unique": field.unique,
+        "position": field.position,
+    });
+    if !field.id.is_empty() {
+        value["id"] = Value::String(field.id.clone());
+    }
+    if field.system {
+        value["system"] = Value::Bool(true);
+    }
+    if field.hidden {
+        value["hidden"] = Value::Bool(true);
+    }
+    if !field.options_json.trim().is_empty() {
+        value["options"] = Value::Object(options(&field.options_json)?);
+    }
+    Ok(value)
+}
+
+fn collection_json(collection: &pb::Collection) -> Result<Value, Status> {
+    let fields = collection
+        .fields
+        .iter()
+        .map(field_json)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut value = json!({
+        "name": collection.name,
+        "type": if collection.r#type.is_empty() { "base" } else { &collection.r#type },
+        "fields": fields,
+    });
+    if !collection.options_json.trim().is_empty() {
+        value["options"] = Value::Object(options(&collection.options_json)?);
+    }
+    if let Some(rules) = &collection.rules {
+        value["rules"] = serde_json::to_value(rules_from(rules))
+            .map_err(|e| Status::internal(format!("cannot encode rules: {e}")))?;
+    }
+    Ok(value)
+}
+
+fn rules_from(rules: &pb::Rules) -> Rules {
+    Rules {
+        list_rule: rules.list_rule.clone(),
+        view_rule: rules.view_rule.clone(),
+        create_rule: rules.create_rule.clone(),
+        update_rule: rules.update_rule.clone(),
+        delete_rule: rules.delete_rule.clone(),
+        manage_rule: None,
+        extra: Map::new(),
+    }
+}
+
+fn rules_to_pb(rules: &Rules) -> pb::Rules {
+    pb::Rules {
+        list_rule: rules.list_rule.clone(),
+        view_rule: rules.view_rule.clone(),
+        create_rule: rules.create_rule.clone(),
+        update_rule: rules.update_rule.clone(),
+        delete_rule: rules.delete_rule.clone(),
+    }
+}
+
+fn collection_to_pb(collection: &Collection) -> pb::Collection {
+    let admin = collection.to_admin_json();
+    let fields = admin
+        .get("fields")
+        .and_then(Value::as_array)
+        .map(|fields| fields.iter().filter_map(field_from_json).collect())
+        .unwrap_or_default();
+    pb::Collection {
+        id: collection.id.clone(),
+        name: collection.name.to_string(),
+        r#type: collection.ty.as_str().to_owned(),
+        options_json: json_text(&collection.options),
+        rules: Some(rules_to_pb(&collection.rules)),
+        fields,
+    }
+}
+
+fn field_from_json(value: &Value) -> Option<pb::Field> {
+    Some(pb::Field {
+        id: value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        name: value.get("name")?.as_str()?.to_owned(),
+        r#type: value.get("type")?.as_str()?.to_owned(),
+        required: value
+            .get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        unique: value
+            .get("unique")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        system: value
+            .get("system")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        hidden: value
+            .get("hidden")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        options_json: value.get("options").map(json_text).unwrap_or_default(),
+        position: value.get("position").and_then(Value::as_i64).unwrap_or(0) as i32,
+    })
+}
+
+fn json_text(value: &Value) -> String {
+    if value.is_null() {
+        String::new()
+    } else {
+        value.to_string()
+    }
+}

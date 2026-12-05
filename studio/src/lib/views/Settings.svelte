@@ -1,0 +1,150 @@
+<script lang="ts">
+  import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
+  import { api } from "$lib/api";
+  import { app } from "$lib/state.svelte";
+  import Button from "$lib/components/Button.svelte";
+
+  let name = $state(app.project?.name ?? "");
+  let url = $state(app.project?.url ?? "");
+  let error = $state("");
+  let busy = $state(false);
+
+  async function save() {
+    error = "";
+    if (!name.trim()) {
+      error = "Give the project a name.";
+      return;
+    }
+    busy = true;
+    try {
+      await app.saveProject(name, /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function checkHealth() {
+    if (!app.project) return;
+    try {
+      app.health = await api.health(app.project.url);
+      app.toast("Server is reachable.");
+    } catch (cause) {
+      app.toast(String(cause), "error");
+    }
+  }
+
+  async function copyKey() {
+    if (!app.device) return;
+    await navigator.clipboard.writeText(app.device.publicKey);
+    app.toast("Public key copied.");
+  }
+</script>
+
+<section class="flex h-full flex-col">
+  <header class="border-b border-border px-6 py-4">
+    <h1 class="text-[15px] font-semibold tracking-tight">
+      {app.settingsPane === "project" ? "Project" : app.settingsPane === "server" ? "Server" : "Device"}
+    </h1>
+    <p class="mt-0.5 text-[12px] text-muted">
+      {app.settingsPane === "project"
+        ? "How this console remembers the project."
+        : app.settingsPane === "server"
+          ? "What the server reports about itself."
+          : "The key this machine signs in with."}
+    </p>
+  </header>
+
+  <div class="min-h-0 flex-1 overflow-y-auto p-6">
+    {#if app.settingsPane === "project"}
+      <form
+        class="card flex max-w-[520px] flex-col gap-4 p-5"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <label class="flex flex-col gap-1.5">
+          <span class="label">Name</span>
+          <input class="input" bind:value={name} autocomplete="off" />
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="label">Admin URL</span>
+          <input class="input input-mono" bind:value={url} spellcheck="false" autocomplete="off" />
+          <span class="hint">Changing the URL sends you back through connect.</span>
+        </label>
+        {#if error}
+          <p class="rounded-md bg-danger-soft px-3 py-2 text-[12px] text-danger">{error}</p>
+        {/if}
+        <div class="flex justify-end">
+          <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save project"}</Button>
+        </div>
+      </form>
+    {:else if app.settingsPane === "server"}
+      <div class="card max-w-[520px] p-5">
+        <dl class="flex flex-col divide-y divide-border">
+          <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+            <dt class="flex items-center gap-2 text-[13px] text-muted"><Server size={14} /> Version</dt>
+            <dd class="font-mono text-[12px]">{app.health?.version ?? "—"}</dd>
+          </div>
+          <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+            <dt class="text-[13px] text-muted">Initial setup</dt>
+            <dd class="badge {app.health?.configured ? 'badge-accent' : ''}">
+              {app.health?.configured ? "Enrolled" : "Waiting for first device"}
+            </dd>
+          </div>
+          <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+            <dt class="text-[13px] text-muted">Endpoint</dt>
+            <dd class="max-w-[280px] truncate font-mono text-[12px]">{app.project?.url}</dd>
+          </div>
+        </dl>
+        <div class="mt-4 flex justify-end">
+          <Button variant="outline" onclick={() => void checkHealth()}>
+            <RefreshCw size={13} /> Check again
+          </Button>
+        </div>
+      </div>
+    {:else}
+      <div class="card max-w-[520px] p-5">
+        {#if app.device}
+          <div class="flex items-start gap-3">
+            <span class="flex size-9 items-center justify-center rounded-lg bg-accent-soft text-accent">
+              <KeyRound size={17} />
+            </span>
+            <div class="min-w-0 flex-1">
+              <p class="text-[13px] font-medium">{app.device.deviceName}</p>
+              <p class="mt-0.5 font-mono text-[11px] text-muted">device {app.device.deviceId.slice(0, 12)}…</p>
+            </div>
+            <span class="badge badge-accent"><Check size={11} /> enrolled</span>
+          </div>
+
+          <div class="mt-5">
+            <p class="label">Public key</p>
+            <div class="mt-1.5 flex items-center gap-2 rounded-md border border-border bg-panel2 px-3 py-2">
+              <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">{app.device.publicKey}</code>
+              <button class="icon-btn" aria-label="Copy public key" onclick={() => void copyKey()}>
+                <Copy size={13} />
+              </button>
+            </div>
+            <p class="mt-1.5 text-[11px] leading-4 text-muted-2">
+              The secret half stays in this app's data directory with owner-only permissions.
+            </p>
+          </div>
+
+          <div class="mt-5 flex justify-end">
+            <Button variant="outline" onclick={() => void app.forgetDevice()}>
+              <Trash2 size={13} /> Forget this device
+            </Button>
+          </div>
+        {:else}
+          <p class="text-[13px] text-muted">This machine is not enrolled with this project.</p>
+          <div class="mt-4 flex justify-end">
+            <Button variant="outline" onclick={() => void app.check()}>Enroll</Button>
+          </div>
+        {/if}
+        {#if app.error}
+          <p class="mt-3 rounded-md bg-danger-soft px-3 py-2 text-[12px] text-danger">{app.error}</p>
+        {/if}
+      </div>
+    {/if}
+  </div>
+</section>
