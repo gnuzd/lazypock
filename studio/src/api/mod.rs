@@ -49,21 +49,26 @@ struct Reply {
 }
 
 impl Reply {
-    /// An HTTP answer under the API's envelope.
+    /// An HTTP answer: the API's `{code,message,data}` envelope, or a route that
+    /// answers its payload bare (`/api/collections`).
     fn http(status: u16, body: &str) -> Reply {
-        #[derive(serde::Deserialize)]
-        struct Envelope {
-            #[serde(default)]
-            message: String,
-            #[serde(default)]
-            data: Value,
-        }
-        match serde_json::from_str::<Envelope>(body) {
-            Ok(envelope) => Reply {
+        match serde_json::from_str::<Value>(body) {
+            Ok(Value::Object(mut map)) if map.contains_key("code") => Reply {
                 status,
                 envelope: true,
-                message: envelope.message,
-                data: envelope.data,
+                message: map
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                data: map.remove("data").unwrap_or(Value::Null),
+            },
+            // Not enveloped: the whole body is the payload.
+            Ok(data) => Reply {
+                status,
+                envelope: false,
+                message: String::new(),
+                data,
             },
             Err(_) => Reply {
                 status,
@@ -83,12 +88,12 @@ impl Reply {
     }
 
     fn refusal(self) -> ApiError {
-        if !self.envelope {
+        if !self.envelope && self.data.is_null() {
             ApiError::Decode(format!(
                 "The server answered {} and its body was not JSON.",
                 self.status
             ))
-        } else if self.message.is_empty() {
+        } else if !self.envelope || self.message.is_empty() {
             ApiError::Status {
                 code: self.status,
                 message: format!("The server answered {}.", self.status),
@@ -155,7 +160,8 @@ impl Conn {
 
     /// Exchanges a signed nonce for a short session.
     pub async fn session(&self, request: &SessionRequest) -> Result<Session, ApiError> {
-        let body = serde_json::to_value(request).map_err(|why| ApiError::Decode(why.to_string()))?;
+        let body =
+            serde_json::to_value(request).map_err(|why| ApiError::Decode(why.to_string()))?;
         self.data("/admin/auth/token", Some(body)).await
     }
 
@@ -186,10 +192,12 @@ impl Conn {
             ),
             None => HttpRequest::get(url),
         };
-        let request = match &self.token {
+        let mut request = match &self.token {
             Some(token) => request.header("authorization", format!("Bearer {token}")),
             None => request,
         };
+
+        request = request.header("content-type", "application/json");
 
         let response = fetch(request).await.map_err(ApiError::Network)?;
         Reply::http(response.status(), &response.text()).data()
@@ -231,6 +239,18 @@ mod tests {
     fn a_missing_field_is_a_decode_error() {
         let reply = Reply::http(200, r#"{"code":200,"message":"OK","data":{"version":"1"}}"#);
         assert!(matches!(reply.data::<Health>(), Err(ApiError::Decode(_))));
+    }
+
+    #[test]
+    fn a_bare_page_is_not_mistaken_for_an_empty_envelope() {
+        let reply = Reply::http(
+            200,
+            r#"{"page":1,"perPage":1,"totalItems":1,"items":[{"name":"notes","fields":[]}]}"#,
+        );
+        let list = reply
+            .data::<types::CollectionList>()
+            .expect("the page decodes");
+        assert_eq!(list.items[0].name, "notes");
     }
 
     #[test]

@@ -1,19 +1,19 @@
 //! Collections: the schemas the connected server serves.
 
-use nsh_core::prelude::*;
 use nsh_base::button;
+use nsh_core::prelude::*;
 
 use crate::{
     api::{
-        types::{Collection, CollectionList, Field},
         ApiError,
+        types::{Collection, CollectionList, Field},
     },
     components::{
         button::ButtonExt,
         layout::{muted, page_header},
     },
     state::{reauthenticate, session},
-    theme::{theme, ThemeRounded},
+    theme::{ThemeRounded, theme},
 };
 
 /// The list the whole Collections section reads: the rail's submenu and the
@@ -47,9 +47,13 @@ pub fn chosen(list: CollectionListResource) -> Option<Collection> {
 /// otherwise the first one.
 fn pick(all: &[Collection], name: Option<&str>) -> Option<Collection> {
     match name {
-        Some(name) => all.iter().find(|collection| collection.name == name).cloned(),
+        Some(name) => all
+            .iter()
+            .find(|collection| collection.name == name)
+            .cloned(),
         None => all.first().cloned(),
-    }}
+    }
+}
 
 /// The Collections section: the schema of the collection the submenu names.
 pub fn collections(list: CollectionListResource) -> impl IntoElement {
@@ -62,45 +66,67 @@ pub fn collections(list: CollectionListResource) -> impl IntoElement {
             move || list.loading() && list.get().is_none(),
             || muted("Loading…"),
         ))
-        .child(when(move || list.error().is_some(), move || {
-            view()
-                .flex_col()
-                .gap_2()
-                .child(
-                    text(list.error().map(|error| error.to_string()).unwrap_or_default())
+        .child(when(
+            move || list.error().is_some(),
+            move || {
+                view()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        text(
+                            list.error()
+                                .map(|error| error.to_string())
+                                .unwrap_or_default(),
+                        )
                         .text_sm()
                         .text_color(move || theme().error),
-                )
-                .child(
-                    button()
-                        .btn()
-                        .btn_secondary()
-                        .text("Try again")
-                        .on_press(move || list.refetch()),
-                )
-        }))
+                    )
+                    .child(
+                        button()
+                            .btn()
+                            .btn_secondary()
+                            .text("Try again")
+                            .on_press(move || list.refetch()),
+                    )
+            },
+        ))
         .child(when(
             move || list.get().is_some_and(|all| all.items.is_empty()),
             || muted("No collections yet."),
         ))
-        .child(when(move || current().is_some(), move || {
-            view()
-                .flex_col()
-                .gap_4()
-                .child(page_header(
-                    move || current().map(|collection| collection.name).unwrap_or_default(),
-                    move || current().map(|collection| format!("{} fields", collection.fields.len())).unwrap_or_default(),
-                ))
-                .child(when(
-                    move || current().is_some_and(|collection| collection.fields.is_empty()),
-                    || muted("This collection has no fields yet."),
-                ))
-                .child(each(
-                    move || current().map(|collection| collection.fields).unwrap_or_default(),
-                    |field| field.name.clone(),
-                    |field, _| field_row(field),
-                ))
-        }))
+        .child(when(
+            move || current().is_some(),
+            move || {
+                view()
+                    .flex_col()
+                    .gap_4()
+                    .child(page_header(
+                        move || {
+                            current()
+                                .map(|collection| collection.name)
+                                .unwrap_or_default()
+                        },
+                        move || {
+                            current()
+                                .map(|collection| format!("{} fields", collection.fields.len()))
+                                .unwrap_or_default()
+                        },
+                    ))
+                    .child(when(
+                        move || current().is_some_and(|collection| collection.fields.is_empty()),
+                        || muted("This collection has no fields yet."),
+                    ))
+                    .child(each(
+                        move || {
+                            current()
+                                .map(|collection| collection.fields)
+                                .unwrap_or_default()
+                        },
+                        |field| field.name.clone(),
+                        |field, _| field_row(field),
+                    ))
+            },
+        ))
 }
 
 fn field_row(field: ReadSignal<Field>) -> impl IntoElement {
@@ -135,8 +161,8 @@ fn field_row(field: ReadSignal<Field>) -> impl IntoElement {
                     "optional".to_owned()
                 }
             }))
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            .text_xs()
+            .text_color(move || theme().muted_foreground),
         )
 }
 
@@ -147,9 +173,18 @@ mod tests {
     #[test]
     fn the_first_collection_stands_in_for_no_choice() {
         let all = vec![collection("users"), collection("orders")];
-        assert_eq!(pick(&all, None).map(|collection| collection.name), Some("users".to_owned()));
-        assert_eq!(pick(&all, Some("orders")).map(|collection| collection.name), Some("orders".to_owned()));
-        assert!(pick(&all, Some("gone")).is_none(), "a name the server dropped selects nothing, not the first");
+        assert_eq!(
+            pick(&all, None).map(|collection| collection.name),
+            Some("users".to_owned())
+        );
+        assert_eq!(
+            pick(&all, Some("orders")).map(|collection| collection.name),
+            Some("orders".to_owned())
+        );
+        assert!(
+            pick(&all, Some("gone")).is_none(),
+            "a name the server dropped selects nothing, not the first"
+        );
     }
 
     fn collection(name: &str) -> Collection {

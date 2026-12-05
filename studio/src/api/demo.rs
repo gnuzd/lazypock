@@ -1,6 +1,6 @@
 //! Sample answers so the flow can be walked through without a server.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::ApiError;
 
@@ -41,24 +41,31 @@ fn field(id: &str, name: &str, ty: &str, required: bool) -> Value {
 
 /// `id`, `created` and `updated`, which every collection table has.
 fn system_fields() -> Vec<Value> {
-    [("id", "text"), ("created", "autodate"), ("updated", "autodate")]
-        .iter()
-        .map(|(name, ty)| {
-            json!({
-                "id": format!("system_{name}"), "name": name, "type": ty,
-                "required": true, "system": true, "hidden": false,
-            })
+    [
+        ("id", "text"),
+        ("created", "autodate"),
+        ("updated", "autodate"),
+    ]
+    .iter()
+    .map(|(name, ty)| {
+        json!({
+            "id": format!("system_{name}"), "name": name, "type": ty,
+            "required": true, "system": true, "hidden": false,
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn sample_collection(name: &str, fields: &[(&str, &str, bool)]) -> Value {
     let mut all = system_fields();
-    all.extend(
-        fields
-            .iter()
-            .map(|(field_name, ty, required)| field(&format!("demo_{name}_{field_name}"), field_name, ty, *required)),
-    );
+    all.extend(fields.iter().map(|(field_name, ty, required)| {
+        field(
+            &format!("demo_{name}_{field_name}"),
+            field_name,
+            ty,
+            *required,
+        )
+    }));
     json!({ "id": format!("demo_{name}"), "name": name, "type": "base", "fields": all })
 }
 
@@ -73,7 +80,10 @@ fn sample_collections() -> Value {
                 ("published", "bool", false),
             ],
         ),
-        sample_collection("profiles", &[("name", "text", true), ("bio", "text", false)]),
+        sample_collection(
+            "profiles",
+            &[("name", "text", true), ("bio", "text", false)],
+        ),
         sample_collection("events", &[("name", "text", true), ("at", "date", false)]),
     ];
     let total = items.len();
