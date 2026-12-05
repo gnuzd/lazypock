@@ -20,6 +20,7 @@ fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
+/// The app root: the route on screen and the toast outlet.
 #[component]
 pub fn App() -> impl IntoElement {
     let session = session();
