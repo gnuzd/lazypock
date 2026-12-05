@@ -8,9 +8,11 @@ use crate::{
     theme::{ThemeRounded, theme},
 };
 
-/// A select over `choices` (value, title); the trigger shows the chosen title.
+/// A select over `choices` (value, title); the trigger shows the chosen title,
+/// after `prefix` when one is given (`"Type: "`).
 pub fn select_field(
     label: &'static str,
+    prefix: &'static str,
     value: Signal<String>,
     choices: &'static [(&'static str, &'static str)],
 ) -> impl IntoElement {
@@ -50,8 +52,16 @@ pub fn select_field(
                 .btn()
                 .btn_secondary()
                 .w_full()
-                .text(move || title(&value.get(), choices)),
+                .text(move || titled(prefix, &value.get(), choices)),
         )
+}
+
+fn titled(
+    prefix: &'static str,
+    value: &str,
+    choices: &'static [(&'static str, &'static str)],
+) -> SharedString {
+    SharedString::from(format!("{prefix}{}", title(value, choices)))
 }
 
 fn title(value: &str, choices: &'static [(&'static str, &'static str)]) -> SharedString {

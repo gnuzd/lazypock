@@ -8,6 +8,8 @@ use crate::theme::{ThemeRounded, theme};
 
 pub trait InputExt: Sized {
     fn input(self) -> Self;
+    /// Frameless, for a field that sits inside a row card of its own.
+    fn input_bare(self) -> Self;
     fn input_primary(self) -> Self;
 
     fn input_xs(self) -> Self;
@@ -22,6 +24,10 @@ pub trait InputExt: Sized {
 impl InputExt for Input {
     fn input(self) -> Self {
         look(self)
+    }
+
+    fn input_bare(self) -> Self {
+        bare(self)
     }
 
     fn input_primary(self) -> Self {
@@ -53,6 +59,19 @@ impl InputExt for Input {
     fn input_lg(self) -> Self {
         self.input_size(sizes::LG)
     }
+}
+
+// No frame: the row card around the field draws the only border.
+fn bare(input: Input) -> Input {
+    input
+        .bg(|| color(transparent_black()))
+        .text_color(move || theme().base_content)
+        .placeholder_color(|| color(theme().muted_foreground))
+        .caret_color(|| color(theme().primary))
+        .rounded_field()
+        .border_1()
+        .border_color(|| color(transparent_black()))
+        .focus(|s| s.border_color(move || theme().primary))
 }
 
 // The look every input has: background, text, border, focus ring. Kept in one

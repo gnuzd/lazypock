@@ -76,6 +76,10 @@ pub struct NewField {
     pub required: bool,
     #[serde(rename = "unique")]
     pub is_unique: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    pub options: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `POST /api/collections`: the collection to create.
