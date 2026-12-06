@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Plus, Trash, X } from "@lucide/svelte";
+  import Button from "$lib/components/ui/Button.svelte";
+  import Input from "$lib/components/ui/Input.svelte";
   import type { DraftField } from "$lib/fieldDraft";
 
   let {
@@ -19,7 +21,7 @@
 
   const card = "flex flex-col gap-1 rounded-md border border-base-300/60 bg-base-100 p-2";
   const label = "text-[11px] font-medium text-base-content/80";
-  const input = "input h-7 text-[11px]";
+  const input = "h-7 text-[11px]";
 </script>
 
 <div class="flex flex-col gap-2">
@@ -31,7 +33,7 @@
     <div class="grid grid-cols-2 gap-2">
       <label class={card}>
         <span class={label}>Min length</span>
-        <input
+        <Input
           class={input}
           type="number"
           min="0"
@@ -42,7 +44,7 @@
       </label>
       <label class={card}>
         <span class={label}>Max length</span>
-        <input
+        <Input
           class={input}
           type="number"
           min="0"
@@ -53,7 +55,7 @@
       </label>
       <label class={card}>
         <span class={label}>Validation pattern</span>
-        <input
+        <Input
           class="{input} font-mono"
           bind:value={field.pattern}
           disabled={locked}
@@ -63,7 +65,7 @@
       </label>
       <label class={card}>
         <span class={label}>Autogenerate pattern</span>
-        <input
+        <Input
           class="{input} font-mono"
           bind:value={field.autogenerate}
           disabled={locked}
@@ -76,7 +78,7 @@
     <div class="grid grid-cols-2 gap-2">
       <label class={card}>
         <span class={label}>Min</span>
-        <input
+        <Input
           class={input}
           type="number"
           bind:value={field.min}
@@ -86,7 +88,7 @@
       </label>
       <label class={card}>
         <span class={label}>Max</span>
-        <input
+        <Input
           class={input}
           type="number"
           bind:value={field.max}
@@ -103,7 +105,7 @@
     <div class="grid grid-cols-2 gap-2">
       <label class={card}>
         <span class={label}>Except domains</span>
-        <input
+        <Input
           class={input}
           bind:value={field.exceptDomains}
           disabled={locked || field.onlyDomains.trim() !== ""}
@@ -114,7 +116,7 @@
       </label>
       <label class={card}>
         <span class={label}>Only domains</span>
-        <input
+        <Input
           class={input}
           bind:value={field.onlyDomains}
           disabled={locked || field.exceptDomains.trim() !== ""}
@@ -128,11 +130,11 @@
     <div class="grid grid-cols-2 gap-2">
       <label class={card}>
         <span class={label}>Min date</span>
-        <input class={input} type="datetime-local" step="1" bind:value={field.min} disabled={locked} />
+        <Input class={input} type="datetime-local" step="1" bind:value={field.min} disabled={locked} />
       </label>
       <label class={card}>
         <span class={label}>Max date</span>
-        <input class={input} type="datetime-local" step="1" bind:value={field.max} disabled={locked} />
+        <Input class={input} type="datetime-local" step="1" bind:value={field.max} disabled={locked} />
       </label>
     </div>
   {:else if field.type === "select"}
@@ -141,38 +143,40 @@
       <div class="flex flex-col gap-1">
         {#each field.values as value, i (i)}
           <div class="flex items-center gap-1">
-            <input
+            <Input
               class="{input} flex-1"
               bind:value={field.values[i]}
               disabled={locked}
               placeholder="option"
               spellcheck="false"
             />
-            <button
-              type="button"
-              class="grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-300 hover:text-base-content"
+            <Button
+              variant="ghost"
+              size="sm"
+              class="size-[26px] px-0 text-muted"
               aria-label={`Remove option ${i + 1}`}
               disabled={locked}
               onclick={() => (field.values = field.values.filter((_, j) => j !== i))}
             >
               <X size={12} />
-            </button>
+            </Button>
           </div>
         {/each}
-        <button
-          type="button"
-          class="inline-flex h-6 w-fit items-center gap-1 rounded-field px-1 text-[11px] font-medium text-base-content/80 transition-colors hover:bg-base-300 hover:text-base-content"
+        <Button
+          variant="ghost"
+          size="sm"
+          class="h-6 w-fit px-1 text-[11px]"
           disabled={locked}
           onclick={() => (field.values = [...field.values, ""])}
         >
           <Plus size={11} /> Add option
-        </button>
+        </Button>
       </div>
     </div>
     {#if field.multiselect === "multi"}
       <label class={card}>
         <span class={label}>Max select</span>
-        <input
+        <Input
           class={input}
           type="number"
           min="2"
@@ -185,7 +189,7 @@
   {:else if field.type === "json"}
     <label class={card}>
       <span class={label}>Max size (bytes)</span>
-      <input
+      <Input
         class={input}
         type="number"
         min="0"
@@ -198,7 +202,7 @@
 
   <label class={card}>
     <span class={label}>Help text</span>
-    <input class={input} bind:value={field.help} disabled={locked} placeholder="Shown next to the input" />
+    <Input class={input} bind:value={field.help} disabled={locked} placeholder="Shown next to the input" />
   </label>
 
   {#if locked}
@@ -245,15 +249,16 @@
       Hidden
     </label>
     {#if !locked}
-      <button
-        type="button"
-        class="ml-auto grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-300 hover:text-error"
+      <Button
+        variant="ghost"
+        size="sm"
+        class="ml-auto size-[26px] px-0 text-muted hover:text-error"
         aria-label={`Remove ${field.name}`}
         title="Remove field"
         onclick={onremove}
       >
         <Trash size={13} />
-      </button>
+      </Button>
     {/if}
   </div>
 </div>

@@ -7,10 +7,11 @@
   import { drawer } from "$lib/utils/drawer.svelte";
 
   function edit(name: string | null) {
-    const collection = name ? (app.collections.find((entry) => entry.name === name) ?? null) : null;
+    const collection = name
+      ? (app.collections.find((entry) => entry.name === name) ?? null)
+      : null;
     drawer.open(CollectionEditor, {
-      size: "md
-      ",
+      size: "lg",
       title: collection ? `Edit ${collection.name}` : "New collection",
       flush: true,
       props: { collection },
@@ -20,7 +21,9 @@
   function ruleSummary(collection: Collection) {
     const values = Object.values(collection.rules) as (string | null)[];
     const open = values.filter((value) => value === "").length;
-    return open === 0 ? "All rules locked" : `${open} public ${open === 1 ? "rule" : "rules"}`;
+    return open === 0
+      ? "All rules locked"
+      : `${open} public ${open === 1 ? "rule" : "rules"}`;
   }
 </script>
 

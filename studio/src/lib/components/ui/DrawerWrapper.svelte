@@ -81,17 +81,29 @@
     aria-label={title}
   >
     {#if title}
-      <header class="flex shrink-0 items-center justify-between border-b border-base-300 px-4 py-2.5">
+      <header
+        class="flex shrink-0 items-center justify-between border-b border-base-300 px-4 py-2.5"
+      >
         <h2 class="text-[13px] font-semibold">{title}</h2>
         {#if dismissible}
-          <Button variant="ghost" size="sm" class="size-[26px] px-0" onclick={onclose} aria-label="Close">
+          <Button
+            variant="ghost"
+            size="sm"
+            class="size-[26px] px-0"
+            onclick={onclose}
+          >
             <X size={15} />
           </Button>
         {/if}
       </header>
     {/if}
 
-    <div class={cn("min-h-0 flex-1", flush ? "overflow-hidden" : "overflow-y-auto px-5 py-4")}>
+    <div
+      class={cn(
+        "min-h-0 flex-1",
+        flush ? "overflow-hidden" : "overflow-y-auto px-5 py-4",
+      )}
+    >
       {@render children()}
     </div>
   </div>

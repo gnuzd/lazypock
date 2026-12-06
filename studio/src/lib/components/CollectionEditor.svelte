@@ -107,40 +107,53 @@
 
   let listEl: HTMLDivElement | undefined = $state();
   let draggingKey = $state<string | null>(null);
+  /** Insertion slot under the pointer, 0…fields.length. */
+  let slot = $state<number | null>(null);
 
   // Reorder by pointer so the handle works without the browser's drag gesture
   // (a `draggable` flag set from state only takes effect on the next mousedown).
+  // The list is not touched while dragging: a line marks where the row lands.
   function startDrag(event: PointerEvent, field: DraftField) {
     if (event.button !== 0 || !listEl) return;
     const handle = event.currentTarget as HTMLElement;
+    const from = fields.findIndex((entry) => entry.key === field.key);
+    if (from < 0) return;
+    event.preventDefault();
     handle.setPointerCapture(event.pointerId);
     draggingKey = field.key;
-    // Row midpoints at drag start: they set the target, so rows moving under the
-    // pointer cannot feed back into the calculation.
-    const middles = [...listEl.children].map((row) => {
+    slot = from;
+    // Row bounds at drag start: they set the slot, so rows cannot feed back into
+    // the calculation while the pointer moves.
+    const bounds = [...listEl.querySelectorAll<HTMLElement>("[data-row]")].map((row) => {
       const rect = row.getBoundingClientRect();
-      return rect.top + rect.height / 2;
+      return { top: rect.top, middle: rect.top + rect.height / 2 };
     });
 
     const move = (event: PointerEvent) => {
-      const from = fields.findIndex((entry) => entry.key === draggingKey);
-      if (from < 0) return;
-      let to = middles.findIndex((middle) => event.clientY < middle);
-      if (to < 0) to = middles.length - 1;
-      if (to === from) return;
-      const [moved] = fields.splice(from, 1);
-      fields.splice(to, 0, moved);
+      const next = bounds.filter((bound) => event.clientY >= bound.middle).length;
+      slot = Math.min(bounds.length, Math.max(0, next));
     };
     const end = () => {
-      draggingKey = null;
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", end);
       handle.removeEventListener("pointercancel", end);
       if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      if (slot !== null) reorder(from, slot);
+      draggingKey = null;
+      slot = null;
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
+  }
+
+  function reorder(from: number, target: number) {
+    const to = target > from ? target - 1 : target;
+    if (to === from) return;
+    const next = [...fields];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    fields = next;
   }
 
   const slug = (value: string) =>
@@ -219,8 +232,8 @@
     <div class="flex min-w-0 flex-1 items-end gap-2">
       <label class="flex min-w-0 flex-1 flex-col gap-1">
         <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Name</span>
-        <input
-          class="h-8 w-full rounded-field border border-base-300 bg-base-100 px-2.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none"
+        <Input
+          mono
           bind:value={name}
           oninput={(event) => (name = slug(event.currentTarget.value))}
           placeholder="posts"
@@ -230,62 +243,70 @@
       </label>
       <label class="flex w-[132px] flex-col gap-1">
         <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Type</span>
-        <select
-          class="h-8 w-full rounded-field border border-base-300 bg-base-100 px-2 text-[12px] text-base-content focus:border-primary focus:outline-none disabled:opacity-50"
+        <Dropdown
+          options={[
+            { value: "base", label: "base" },
+            { value: "auth", label: "auth" },
+          ]}
           bind:value={type}
+          clearable={false}
           disabled={collection !== null}
-          title={collection ? "A collection's type is fixed once it exists." : ""}
-        >
-          <option value="base">base</option>
-          <option value="auth">auth</option>
-        </select>
+          aria-label="Collection type"
+        />
       </label>
     </div>
   </header>
 
   <nav class="flex shrink-0 gap-1 border-b border-base-300 px-3" aria-label="Sections">
     {#each [["fields", "Fields"], ["rules", "API rules"]] as [value, label] (value)}
-      <button
-        type="button"
-        class="-mb-px border-b-2 px-3 py-2 text-[12px] font-medium transition-colors {tab === value
-          ? 'border-primary text-primary'
-          : 'border-transparent text-base-content/80 hover:text-base-content'}"
+      <Button
+        variant="ghost"
+        size="sm"
+        class="-mb-px h-auto rounded-none border-b-2 px-3 py-2 hover:bg-transparent {tab === value
+          ? 'border-primary text-primary hover:text-primary'
+          : 'border-transparent'}"
         aria-current={tab === value}
         onclick={() => (tab = value as "fields" | "rules")}
       >
         {label}
         {#if value === "fields" && fields.length}
-          <span class="ml-1 text-muted">{fields.length}</span>
+          <span class="text-muted">{fields.length}</span>
         {/if}
-      </button>
+      </Button>
     {/each}
   </nav>
 
   <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
     {#if tab === "fields"}
       <div class="flex flex-col gap-1.5" bind:this={listEl}>
-        {#each fields as field (field.key)}
+        {#each fields as field, index (field.key)}
           {@const Icon = typeIcon(field.type)}
           {@const locked = stored(field)}
+          {#if draggingKey && slot === index}
+            <div class="mx-1 h-0.5 rounded-full bg-primary"></div>
+          {/if}
           <div
-            class="rounded-md border bg-base-300 {draggingKey === field.key
-              ? 'border-primary opacity-70'
+            data-row
+            class="rounded-md border bg-base-300 transition-opacity {draggingKey === field.key
+              ? 'border-primary opacity-40'
               : 'border-base-300'}"
             role="listitem"
           >
             <div class="flex items-center gap-2 px-2 py-1.5">
-              <button
-                type="button"
-                class="cursor-grab text-muted-2 hover:text-base-content active:cursor-grabbing"
-                title="Drag to reorder"
+              <Button
+                variant="ghost"
+                size="sm"
+                class="size-[22px] cursor-grab px-0 text-muted-2 hover:bg-transparent hover:text-base-content active:cursor-grabbing"
                 aria-label={`Reorder ${field.name}`}
+                title="Drag to reorder"
                 onpointerdown={(event) => startDrag(event, field)}
               >
                 <GripVertical size={13} />
-              </button>
+              </Button>
               <Icon size={14} class="shrink-0 text-muted" />
-              <input
-                class="h-7 min-w-0 flex-1 rounded-field border border-transparent bg-transparent px-1.5 font-mono text-[12px] text-base-content placeholder:text-muted-2 hover:border-base-300 focus:border-primary focus:outline-none"
+              <Input
+                mono
+                class="h-7 w-auto flex-1 border-transparent bg-transparent px-1.5 hover:border-base-300"
                 bind:value={field.name}
                 oninput={(event) => (field.name = fieldName(event.currentTarget.value))}
                 placeholder="field_name"
@@ -306,10 +327,11 @@
                   />
                 </div>
               {/if}
-              <button
-                type="button"
-                class="grid size-[26px] place-items-center rounded-field transition-colors hover:bg-base-300 hover:text-base-content {field.open
-                  ? 'bg-base-300 text-primary'
+              <Button
+                variant="ghost"
+                size="sm"
+                class="size-[26px] px-0 {field.open
+                  ? 'bg-base-300 text-primary hover:text-primary'
                   : 'text-muted'}"
                 aria-label={`Settings for ${field.name}`}
                 aria-expanded={field.open}
@@ -317,7 +339,7 @@
                 onclick={() => (field.open = !field.open)}
               >
                 <Settings2 size={13} />
-              </button>
+              </Button>
             </div>
 
             {#if field.open}
@@ -331,6 +353,9 @@
             {/if}
           </div>
         {/each}
+        {#if draggingKey && slot === fields.length}
+          <div class="mx-1 h-0.5 rounded-full bg-primary"></div>
+        {/if}
       </div>
 
       {#if fields.length === 0}
@@ -378,6 +403,9 @@
             {/if}
           </div>
         {/each}
+        {#if draggingKey && slot === fields.length}
+          <div class="mx-1 h-0.5 rounded-full bg-primary"></div>
+        {/if}
       </div>
       <p class="mt-3 text-[11px] leading-4 text-muted-2">
         Locked keeps everyone out, public lets anyone through, custom takes a filter expression.

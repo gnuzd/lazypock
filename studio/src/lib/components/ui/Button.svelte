@@ -1,14 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import type { HTMLButtonAttributes } from "svelte/elements";
   import { cn } from "$lib/utils/cn";
 
-  type Props = {
+  type Props = Omit<HTMLButtonAttributes, "type" | "onclick"> & {
     variant?: "primary" | "outline" | "ghost" | "danger";
     size?: "md" | "sm";
     type?: "button" | "submit";
-    disabled?: boolean;
     onclick?: (event: MouseEvent) => void;
-    "aria-label"?: string;
     class?: string;
     children: Snippet;
   };
@@ -17,11 +16,10 @@
     variant = "primary",
     size = "md",
     type = "button",
-    disabled = false,
     onclick,
-    "aria-label": label,
     class: cls = "",
     children,
+    ...rest
   }: Props = $props();
 
   const VARIANTS = {
@@ -35,9 +33,8 @@
 
 <button
   {type}
-  {disabled}
   {onclick}
-  aria-label={label}
+  {...rest}
   class={cn(
     "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-field font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-45",
     VARIANTS[variant],

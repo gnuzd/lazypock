@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Braces, Calendar, ChevronDown, FileCode, Hash, Link, List, Mail, Plus, ToggleLeft, Type } from "@lucide/svelte";
+  import Button from "$lib/components/ui/Button.svelte";
 
   let { onadd }: { onadd: (type: string) => void } = $props();
 
@@ -76,15 +77,16 @@
   >
     {#each TYPES as entry (entry.type)}
       {@const Icon = entry.icon}
-      <button
-        type="button"
-        class="flex items-center gap-1.5 rounded-field px-1.5 py-1.5 text-left text-[12px] text-base-content/80 hover:bg-base-300 hover:text-base-content"
+      <Button
+        variant="ghost"
+        size="sm"
+        class="justify-start gap-1.5 px-1.5 py-1.5 text-[12px]"
         role="menuitem"
         onclick={() => pick(entry.type)}
       >
         <Icon size={13} class="shrink-0 text-muted" />
         <span class="truncate">{entry.label}</span>
-      </button>
+      </Button>
     {/each}
   </div>
 {/if}
