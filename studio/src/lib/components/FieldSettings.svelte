@@ -17,8 +17,8 @@
   // PocketBase's panel shows Required for the types that can be empty.
   const needsRequired = () => ["text", "editor", "email", "url", "select"].includes(field.type);
 
-  const card = "flex flex-col gap-1 rounded-md border border-border/60 bg-panel p-2";
-  const label = "text-[11px] font-medium text-fg-secondary";
+  const card = "flex flex-col gap-1 rounded-md border border-base-300/60 bg-base-100 p-2";
+  const label = "text-[11px] font-medium text-base-content/80";
   const input = "input h-7 text-[11px]";
 </script>
 
@@ -26,7 +26,7 @@
   {#if field.type === "text" || field.type === "editor"}
     <label class="{card} flex-row items-center gap-2">
       <input type="checkbox" bind:checked={field.multiline} disabled={locked} />
-      <span class="text-[11px] text-fg-secondary">Multiline (textarea)</span>
+      <span class="text-[11px] text-base-content/80">Multiline (textarea)</span>
     </label>
     <div class="grid grid-cols-2 gap-2">
       <label class={card}>
@@ -54,7 +54,7 @@
       <label class={card}>
         <span class={label}>Validation pattern</span>
         <input
-          class="{input} input-mono"
+          class="{input} font-mono"
           bind:value={field.pattern}
           disabled={locked}
           placeholder="e.g. ^[a-z0-9]+$"
@@ -64,7 +64,7 @@
       <label class={card}>
         <span class={label}>Autogenerate pattern</span>
         <input
-          class="{input} input-mono"
+          class="{input} font-mono"
           bind:value={field.autogenerate}
           disabled={locked}
           placeholder="e.g. [a-z0-9]{30}"
@@ -97,7 +97,7 @@
     </div>
     <label class="{card} flex-row items-center gap-2">
       <input type="checkbox" bind:checked={field.onlyInt} disabled={locked} />
-      <span class="text-[11px] text-fg-secondary">Integers only</span>
+      <span class="text-[11px] text-base-content/80">Integers only</span>
     </label>
   {:else if field.type === "email" || field.type === "url"}
     <div class="grid grid-cols-2 gap-2">
@@ -150,7 +150,7 @@
             />
             <button
               type="button"
-              class="icon-btn"
+              class="grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-300 hover:text-base-content"
               aria-label={`Remove option ${i + 1}`}
               disabled={locked}
               onclick={() => (field.values = field.values.filter((_, j) => j !== i))}
@@ -161,7 +161,7 @@
         {/each}
         <button
           type="button"
-          class="btn btn-ghost btn-sm w-fit px-1 text-[11px]"
+          class="inline-flex h-6 w-fit items-center gap-1 rounded-field px-1 text-[11px] font-medium text-base-content/80 transition-colors hover:bg-base-300 hover:text-base-content"
           disabled={locked}
           onclick={() => (field.values = [...field.values, ""])}
         >
@@ -207,7 +207,7 @@
     </p>
   {/if}
 
-  <div class="mt-1 flex flex-wrap items-center gap-3 border-t border-border/60 pt-2 text-[11px] text-fg-secondary">
+  <div class="mt-1 flex flex-wrap items-center gap-3 border-t border-base-300/60 pt-2 text-[11px] text-base-content/80">
     {#if needsRequired()}
       <label class="flex items-center gap-1.5">
         <input type="checkbox" bind:checked={field.required} disabled={locked} />
@@ -247,7 +247,7 @@
     {#if !locked}
       <button
         type="button"
-        class="icon-btn ml-auto text-muted hover:text-danger"
+        class="ml-auto grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-300 hover:text-error"
         aria-label={`Remove ${field.name}`}
         title="Remove field"
         onclick={onremove}

@@ -5,7 +5,8 @@
   import { api, type Collection, type NewField, type RuleSet } from "$lib/api";
   import { app, type RuleKey } from "$lib/state.svelte";
   import { draftField, fieldOptions, type DraftField } from "$lib/fieldDraft";
-  import Button from "$lib/components/Button.svelte";
+  import Button from "$lib/components/ui/Button.svelte";
+  import Input from "$lib/components/ui/Input.svelte";
   import FieldSettings from "$lib/components/FieldSettings.svelte";
   import NewFieldButton from "$lib/components/NewFieldButton.svelte";
 
@@ -220,16 +221,16 @@
 />
 
 <aside
-  class="fixed inset-y-3 right-3 z-50 flex w-[620px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-[var(--shadow)]"
+  class="fixed inset-y-3 right-3 z-50 flex w-[620px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100 shadow-xl"
   aria-label={collection ? `Edit ${collection.name}` : "New collection"}
   transition:fly={{ x: 28, duration: 200 }}
 >
-  <header class="flex items-start gap-3 border-b border-border px-5 py-4">
+  <header class="flex items-start gap-3 border-b border-base-300 px-5 py-4">
     <div class="flex min-w-0 flex-1 items-end gap-2">
       <label class="flex min-w-0 flex-1 flex-col gap-1">
-        <span class="label">Name</span>
+        <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Name</span>
         <input
-          class="input"
+          class="h-8 w-full rounded-field border border-base-300 bg-base-100 px-2.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none"
           bind:value={name}
           oninput={(event) => (name = slug(event.currentTarget.value))}
           placeholder="posts"
@@ -238,9 +239,9 @@
         />
       </label>
       <label class="flex w-[132px] flex-col gap-1">
-        <span class="label">Type</span>
+        <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Type</span>
         <select
-          class="input disabled:opacity-60"
+          class="h-8 w-full rounded-field border border-base-300 bg-base-100 px-2 text-[12px] text-base-content focus:border-primary focus:outline-none disabled:opacity-50"
           bind:value={type}
           disabled={collection !== null}
           title={collection ? "A collection's type is fixed once it exists." : ""}
@@ -250,18 +251,23 @@
         </select>
       </label>
     </div>
-    <button class="icon-btn mt-4" aria-label="Close" onclick={onclose}>
+    <button
+      type="button"
+      class="mt-4 grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-300 hover:text-base-content"
+      aria-label="Close"
+      onclick={onclose}
+    >
       <X size={15} />
     </button>
   </header>
 
-  <nav class="flex shrink-0 gap-1 border-b border-border px-3" aria-label="Sections">
+  <nav class="flex shrink-0 gap-1 border-b border-base-300 px-3" aria-label="Sections">
     {#each [["fields", "Fields"], ["rules", "API rules"]] as [value, label] (value)}
       <button
         type="button"
         class="-mb-px border-b-2 px-3 py-2 text-[12px] font-medium transition-colors {tab === value
-          ? 'border-accent text-accent'
-          : 'border-transparent text-fg-secondary hover:text-fg'}"
+          ? 'border-primary text-primary'
+          : 'border-transparent text-base-content/80 hover:text-base-content'}"
         aria-current={tab === value}
         onclick={() => (tab = value as "fields" | "rules")}
       >
@@ -280,15 +286,15 @@
           {@const Icon = typeIcon(field.type)}
           {@const locked = stored(field)}
           <div
-            class="rounded-md border bg-panel2 {draggingKey === field.key
-              ? 'border-accent opacity-70'
-              : 'border-border'}"
+            class="rounded-md border bg-base-300 {draggingKey === field.key
+              ? 'border-primary opacity-70'
+              : 'border-base-300'}"
             role="listitem"
           >
             <div class="flex items-center gap-2 px-2 py-1.5">
               <button
                 type="button"
-                class="cursor-grab text-muted-2 hover:text-fg active:cursor-grabbing"
+                class="cursor-grab text-muted-2 hover:text-base-content active:cursor-grabbing"
                 title="Drag to reorder"
                 aria-label={`Reorder ${field.name}`}
                 onpointerdown={(event) => startDrag(event, field)}
@@ -297,7 +303,7 @@
               </button>
               <Icon size={14} class="shrink-0 text-muted" />
               <input
-                class="input h-7 min-w-0 flex-1 border-transparent bg-transparent font-mono text-[12px] hover:border-border"
+                class="h-7 min-w-0 flex-1 rounded-field border border-transparent bg-transparent px-1.5 font-mono text-[12px] text-base-content placeholder:text-muted-2 hover:border-base-300 focus:border-primary focus:outline-none"
                 bind:value={field.name}
                 oninput={(event) => (field.name = fieldName(event.currentTarget.value))}
                 placeholder="field_name"
@@ -305,7 +311,7 @@
               />
               {#if field.type === "select"}
                 <select
-                  class="input h-7 w-[76px] bg-panel text-[11px] disabled:bg-transparent disabled:opacity-70"
+                  class="h-7 w-[76px] rounded-field border border-base-300 bg-base-100 px-1 text-[11px] text-base-content focus:border-primary focus:outline-none disabled:border-transparent disabled:bg-transparent disabled:opacity-60"
                   bind:value={field.multiselect}
                   disabled={locked}
                   title="Single value or a list"
@@ -316,7 +322,9 @@
               {/if}
               <button
                 type="button"
-                class="icon-btn {field.open ? 'text-accent' : ''}"
+                class="grid size-[26px] place-items-center rounded-field transition-colors hover:bg-base-300 hover:text-base-content {field.open
+                  ? 'bg-base-300 text-primary'
+                  : 'text-muted'}"
                 aria-label={`Settings for ${field.name}`}
                 aria-expanded={field.open}
                 title="Field settings"
@@ -327,7 +335,7 @@
             </div>
 
             {#if field.open}
-              <div class="border-t border-border p-2" transition:slide={{ duration: 150 }}>
+              <div class="border-t border-base-300 p-2" transition:slide={{ duration: 150 }}>
                 <FieldSettings
                   {field}
                   {locked}
@@ -340,7 +348,7 @@
       </div>
 
       {#if fields.length === 0}
-        <p class="rounded-md border border-dashed border-border px-3 py-5 text-center text-[11px] text-muted">
+        <p class="rounded-md border border-dashed border-base-300 px-3 py-5 text-center text-[11px] text-muted">
           No fields yet.
         </p>
       {/if}
@@ -354,18 +362,20 @@
         order; the order is saved with the collection.
       </p>
     {:else}
-      <div class="flex flex-col divide-y divide-border rounded-md border border-border">
+      <div class="flex flex-col divide-y divide-base-300 rounded-md border border-base-300">
         {#each RULES as rule (rule.key)}
           <div class="grid grid-cols-[64px_96px_1fr] items-center gap-2 px-3 py-2">
             <span class="text-[12px] font-medium">{rule.label}</span>
-            <select class="input h-7 text-[11px]" bind:value={rules[rule.key].mode}>
+            <select class="h-7 w-full rounded-field border border-base-300 bg-base-100 px-1.5 text-[11px] text-base-content focus:border-primary focus:outline-none"
+            bind:value={rules[rule.key].mode}>
               <option value="locked">Locked</option>
               <option value="public">Public</option>
               <option value="custom">Custom</option>
             </select>
             {#if rules[rule.key].mode === "custom"}
-              <input
-                class="input input-mono h-7 text-[11px]"
+              <Input
+                class="h-7 text-[11px]"
+                mono
                 bind:value={rules[rule.key].value}
                 placeholder="id = @request.auth.id"
                 spellcheck="false"
@@ -385,12 +395,12 @@
   </div>
 
   {#if error}
-    <p class="shrink-0 border-t border-border bg-danger-soft px-5 py-2 text-[11px] leading-4 text-danger">
+    <p class="shrink-0 border-t border-base-300 bg-error/10 px-5 py-2 text-[11px] leading-4 text-error">
       {error}
     </p>
   {/if}
 
-  <footer class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
+  <footer class="flex shrink-0 items-center justify-end gap-2 border-t border-base-300 px-5 py-3">
     <Button variant="ghost" onclick={onclose}>Close</Button>
     <Button disabled={busy} onclick={() => void save()}>
       {busy ? "Saving…" : collection ? "Save" : "Create collection"}

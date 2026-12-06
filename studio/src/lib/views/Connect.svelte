@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { ArrowLeft, KeyRound, LoaderCircle, ShieldCheck, TriangleAlert } from "@lucide/svelte";
   import { app } from "$lib/state.svelte";
-  import Button from "$lib/components/Button.svelte";
+  import Button from "$lib/components/ui/Button.svelte";
+  import Input from "$lib/components/ui/Input.svelte";
 
   let setupToken = $state("");
   let deviceName = $state("Studio on this device");
@@ -29,17 +30,14 @@
   }
 </script>
 
-<main class="relative flex h-screen items-center justify-center bg-bg p-8">
-  <button
-    class="btn btn-ghost absolute top-4 left-4"
-    onclick={() => app.backToWelcome()}
-  >
+<main class="relative flex h-screen items-center justify-center bg-base-200 p-8">
+  <Button variant="ghost" class="absolute top-4 left-4" onclick={() => app.backToWelcome()}>
     <ArrowLeft size={14} /> Projects
-  </button>
+  </Button>
 
-  <div class="card w-full max-w-[460px] p-7 shadow-[var(--shadow)]">
+  <div class="rounded-box border border-base-300 bg-base-100 w-full max-w-[460px] p-7 shadow-xl">
     <div class="flex items-center gap-3">
-      <span class="flex size-9 items-center justify-center rounded-lg bg-accent-soft text-accent">
+      <span class="flex size-9 items-center justify-center rounded-box bg-primary/15 text-primary">
         <ShieldCheck size={18} />
       </span>
       <div class="min-w-0">
@@ -52,31 +50,31 @@
 
     <ol class="mt-6 flex items-center gap-2 text-[11px] text-muted-2">
       <li class="flex items-center gap-1.5">
-        <span class="size-1.5 rounded-full bg-ok"></span> Reach server
+        <span class="size-1.5 rounded-full bg-success"></span> Reach server
       </li>
       <li class="h-px flex-1 bg-border"></li>
       <li class="flex items-center gap-1.5" aria-current={app.step !== "enroll" ? "step" : undefined}>
-        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-ok'}"></span>
+        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-success'}"></span>
         Verify device
       </li>
       <li class="h-px flex-1 bg-border"></li>
       <li class="flex items-center gap-1.5">
-        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-ok'}"></span>
+        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-success'}"></span>
         Enter
       </li>
     </ol>
 
     {#if app.step === "checking" && !app.error}
-      <div class="mt-7 flex items-center gap-3 rounded-md border border-border bg-panel2 px-4 py-5">
-        <LoaderCircle size={18} class="animate-spin text-accent" />
+      <div class="mt-7 flex items-center gap-3 rounded-field border border-base-300 bg-base-300 px-4 py-5">
+        <LoaderCircle size={18} class="animate-spin text-primary" />
         <div>
           <p class="text-[13px] font-medium">Checking the server…</p>
           <p class="mt-0.5 text-[12px] text-muted">Health, then device key.</p>
         </div>
       </div>
     {:else if app.step === "signing"}
-      <div class="mt-7 flex items-center gap-3 rounded-md border border-border bg-panel2 px-4 py-5">
-        <LoaderCircle size={18} class="animate-spin text-accent" />
+      <div class="mt-7 flex items-center gap-3 rounded-field border border-base-300 bg-base-300 px-4 py-5">
+        <LoaderCircle size={18} class="animate-spin text-primary" />
         <div>
           <p class="text-[13px] font-medium">Signing in with this device…</p>
           <p class="mt-0.5 text-[12px] text-muted">
@@ -92,9 +90,9 @@
           void enroll();
         }}
       >
-        <div class="rounded-md border border-border bg-panel2 px-3 py-2.5">
+        <div class="rounded-md border border-base-300 bg-base-300 px-3 py-2.5">
           <p class="flex items-center gap-2 text-[12px] font-medium">
-            <KeyRound size={14} class="text-accent" /> Enroll this device
+            <KeyRound size={14} class="text-primary" /> Enroll this device
           </p>
           <p class="mt-1 text-[11px] leading-4 text-muted">
             The server printed a one-time setup token when it first started.
@@ -103,8 +101,8 @@
 
         <label class="flex flex-col gap-1.5">
           <span class="text-[13px] font-medium">Setup token</span>
-          <input
-            class="input input-mono"
+          <Input
+            mono
             bind:value={setupToken}
             placeholder="paste the token"
             spellcheck="false"
@@ -114,12 +112,7 @@
 
         <label class="flex flex-col gap-1.5">
           <span class="text-[13px] font-medium">Device name</span>
-          <input
-            class="input"
-            bind:value={deviceName}
-            placeholder="Studio on this device"
-            autocomplete="off"
-          />
+          <Input bind:value={deviceName} placeholder="Studio on this device" autocomplete="off" />
         </label>
 
         <Button type="submit" disabled={app.busy} class="w-full">
@@ -129,13 +122,13 @@
     {/if}
 
     {#if shownError}
-      <div class="mt-4 rounded-md border border-danger/30 bg-danger-soft px-3 py-2.5">
-        <p class="flex items-start gap-2 text-[12px] leading-4 text-danger">
+      <div class="mt-4 rounded-md border border-error/30 bg-error/10 px-3 py-2.5">
+        <p class="flex items-start gap-2 text-[12px] leading-4 text-error">
           <TriangleAlert size={14} class="mt-px shrink-0" />
           <span>{shownError}</span>
         </p>
         {#if clockHint}
-          <p class="mt-1.5 pl-6 text-[11px] leading-4 text-danger/80">
+          <p class="mt-1.5 pl-6 text-[11px] leading-4 text-error/80">
             This usually means the server and this machine disagree about the time. Check both clocks, then try again.
           </p>
         {/if}

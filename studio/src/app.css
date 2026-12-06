@@ -1,102 +1,42 @@
 @import "tailwindcss";
 
-:root {
-  --bg: #f7f5f0;
-  --panel: #fffdf8;
-  --panel-2: #f1eee8;
-  --sidebar: #e9e5dc;
-  --rail: #efece4;
-  --border: #d8d2c6;
-  --border-strong: #bcb4a4;
-  --fg: #17150f;
-  --fg-secondary: #3b372e;
-  --muted: #777064;
-  --muted-2: #9b9488;
-  --accent: #b45309;
-  --accent-hover: #92400e;
-  --accent-soft: #fef3c7;
-  --accent-fg: #ffffff;
-  --danger: #b91c1c;
-  --danger-soft: #fee2e2;
-  --ok: #15803d;
-  --warn: #a16207;
-  --info: #1d4ed8;
-  --selected: #fde8c8;
-  --overlay: rgb(23 21 15 / 0.45);
-  --shadow: 0 24px 60px rgb(23 21 15 / 0.18);
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 10px;
-  --r-xl: 16px;
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 24px;
-  --sp-6: 32px;
-  --sp-7: 48px;
-  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+/* The only source of colors and metrics: the daisyUI dark palette. Everything
+   else in the app is Tailwind utilities over these tokens. */
+@theme {
+  --color-base-100: oklch(20.768% 0.039 265.754);
+  --color-base-200: oklch(19.314% 0.037 265.754);
+  --color-base-300: oklch(17.86% 0.034 265.754);
+  --color-base-content: oklch(84.153% 0.007 265.754);
+  --color-primary: oklch(75.351% 0.138 232.661);
+  --color-primary-content: oklch(15.07% 0.027 232.661);
+  --color-secondary: oklch(68.011% 0.158 276.934);
+  --color-secondary-content: oklch(13.602% 0.031 276.934);
+  --color-accent: oklch(72.36% 0.176 350.048);
+  --color-accent-content: oklch(14.472% 0.035 350.048);
+  --color-neutral: oklch(27.949% 0.036 260.03);
+  --color-neutral-content: oklch(85.589% 0.007 260.03);
+  --color-info: oklch(68.455% 0.148 237.251);
+  --color-info-content: oklch(0% 0 0);
+  --color-success: oklch(78.452% 0.132 181.911);
+  --color-success-content: oklch(15.69% 0.026 181.911);
+  --color-warning: oklch(83.242% 0.139 82.95);
+  --color-warning-content: oklch(16.648% 0.027 82.95);
+  --color-error: oklch(71.785% 0.17 13.118);
+  --color-error-content: oklch(14.357% 0.034 13.118);
+
+  /* Muted text is base-content at reduced strength, never a second hue. */
+  --color-muted: color-mix(in oklab, var(--color-base-content) 62%, transparent);
+  --color-muted-2: color-mix(in oklab, var(--color-base-content) 42%, transparent);
+
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0c0c0d;
-    --panel: #121214;
-    --panel-2: #17171a;
-    --sidebar: #101012;
-    --rail: #141416;
-    --border: #26262b;
-    --border-strong: #3a3a42;
-    --fg: #f4f1ea;
-    --fg-secondary: #c8c3b8;
-    --muted: #8a8a92;
-    --muted-2: #6b6b73;
-    --accent: #eda43a;
-    --accent-hover: #f6b654;
-    --accent-soft: #2a2113;
-    --accent-fg: #1a1206;
-    --danger: #ff6b6b;
-    --danger-soft: #2e1414;
-    --ok: #6ccf8e;
-    --warn: #e0b341;
-    --info: #8ab4ff;
-    --selected: #231b10;
-    --overlay: rgb(0 0 0 / 0.6);
-    --shadow: 0 24px 60px rgb(0 0 0 / 0.5);
-    color-scheme: dark;
-  }
-}
-
-@theme inline {
-  --color-bg: var(--bg);
-  --color-panel: var(--panel);
-  --color-panel2: var(--panel-2);
-  --color-sidebar: var(--sidebar);
-  --color-rail: var(--rail);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-  --color-fg: var(--fg);
-  --color-fg-secondary: var(--fg-secondary);
-  --color-muted: var(--muted);
-  --color-muted-2: var(--muted-2);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-accent-soft: var(--accent-soft);
-  --color-accent-fg: var(--accent-fg);
-  --color-danger: var(--danger);
-  --color-danger-soft: var(--danger-soft);
-  --color-ok: var(--ok);
-  --color-warn: var(--warn);
-  --color-info: var(--info);
-  --color-selected: var(--selected);
-  --font-ui: var(--font-ui);
-  --font-mono: var(--font-mono);
-  --radius-sm: var(--r-sm);
-  --radius-md: var(--r-md);
-  --radius-lg: var(--r-lg);
-  --radius-xl: var(--r-xl);
 }
 
 @layer base {
@@ -106,236 +46,53 @@
   }
 
   body {
-    margin: 0;
     overflow: hidden;
-    background: var(--bg);
-    color: var(--fg);
-    font-family: var(--font-ui);
-    font-size: 14px;
-    -webkit-font-smoothing: antialiased;
+    background: var(--color-base-200);
+    color: var(--color-base-content);
+    font-family: var(--font-sans);
     user-select: none;
   }
 
   input,
-  textarea {
+  textarea,
+  select,
+  code,
+  pre {
     user-select: text;
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
   }
 
   ::selection {
-    background: var(--accent-soft);
-    color: var(--fg);
+    background: color-mix(in oklab, var(--color-primary) 40%, transparent);
+  }
+
+  * {
+    scrollbar-color: color-mix(in oklab, var(--color-base-content) 22%, transparent) transparent;
+    scrollbar-width: thin;
   }
 
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
   }
+
   ::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
     border: 3px solid transparent;
-    background-clip: padding-box;
-    border-radius: 999px;
+    border-radius: 9999px;
+    background-clip: content-box;
+    background-color: color-mix(in oklab, var(--color-base-content) 22%, transparent);
   }
-  ::-webkit-scrollbar-track {
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--color-base-content) 35%, transparent);
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
     background: transparent;
-  }
-}
-
-@layer components {
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--sp-2);
-    height: 32px;
-    padding: 0 var(--sp-3);
-    border: 1px solid transparent;
-    border-radius: var(--r-md);
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: 550;
-    white-space: nowrap;
-    cursor: pointer;
-    transition:
-      background 120ms ease,
-      border-color 120ms ease,
-      color 120ms ease;
-  }
-
-  .btn:disabled {
-    opacity: 0.45;
-    pointer-events: none;
-  }
-
-  .btn-primary {
-    background: var(--accent);
-    color: var(--accent-fg);
-  }
-  .btn-primary:hover {
-    background: var(--accent-hover);
-  }
-
-  .btn-outline {
-    border-color: var(--border-strong);
-    background: var(--panel);
-    color: var(--fg);
-  }
-  .btn-outline:hover {
-    background: var(--panel-2);
-  }
-
-  .btn-ghost {
-    background: transparent;
-    color: var(--fg-secondary);
-  }
-  .btn-ghost:hover {
-    background: var(--panel-2);
-    color: var(--fg);
-  }
-
-  .btn-danger {
-    background: var(--danger);
-    color: #fff;
-  }
-
-  .btn-sm {
-    height: 26px;
-    padding: 0 var(--sp-2);
-    font-size: 12px;
-  }
-
-  .input {
-    width: 100%;
-    height: 32px;
-    padding: 0 var(--sp-3);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    background: var(--panel);
-    color: var(--fg);
-    font-family: inherit;
-    font-size: 13px;
-    outline: none;
-    transition:
-      border-color 120ms ease,
-      box-shadow 120ms ease;
-  }
-
-  .input::placeholder {
-    color: var(--muted-2);
-  }
-
-  .input:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent);
-  }
-
-  .input-mono {
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-
-  .label {
-    font-size: 11px;
-    font-weight: 650;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  .hint {
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--muted);
-  }
-
-  .card {
-    border: 1px solid var(--border);
-    border-radius: var(--r-lg);
-    background: var(--panel);
-  }
-
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sp-1);
-    height: 20px;
-    padding: 0 6px;
-    border-radius: var(--r-sm);
-    background: var(--panel-2);
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .badge-accent {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .chip {
-    height: 24px;
-    padding: 0 9px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .chip[aria-pressed="true"] {
-    border-color: var(--border-strong);
-    background: var(--panel-2);
-    color: var(--fg);
-  }
-
-  .rail-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
-    border: 0;
-    border-radius: var(--r-md);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    transition:
-      background 120ms ease,
-      color 120ms ease;
-  }
-
-  .rail-btn:hover {
-    background: var(--panel-2);
-    color: var(--fg);
-  }
-
-  .rail-btn[aria-current="true"] {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .icon-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    border: 0;
-    border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-  }
-
-  .icon-btn:hover {
-    background: var(--panel-2);
-    color: var(--fg);
   }
 }

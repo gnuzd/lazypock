@@ -2,7 +2,8 @@
   import BgWelcome from "$lib/assets/bg-welcome.jpg";
   import { Server, X } from "@lucide/svelte";
   import { app } from "$lib/state.svelte";
-  import Button from "$lib/components/Button.svelte";
+  import Button from "$lib/components/ui/Button.svelte";
+  import Input from "$lib/components/ui/Input.svelte";
 
   let name = $state("");
   let url = $state("");
@@ -54,21 +55,21 @@
   }
 </script>
 
-<main class="relative flex h-screen items-center justify-center bg-bg p-8">
+<main class="relative flex h-screen items-center justify-center bg-base-200 p-8">
   <div
     class="fixed inset-0 bg-cover saturate-50"
     style="background-image: url({BgWelcome});"
   ></div>
   <div
-    class="card flex h-[500px] w-full max-w-[880px] overflow-hidden shadow-[var(--shadow)] z-10"
+    class="rounded-box border border-base-300 bg-base-100 flex h-[500px] w-full max-w-[880px] overflow-hidden shadow-xl z-10"
   >
     <section
-      class="flex w-[360px] shrink-0 flex-col justify-between border-r border-border bg-panel2 p-6"
+      class="flex w-[360px] shrink-0 flex-col justify-between border-r border-base-300 bg-base-300 p-6"
     >
       <div>
         <div class="flex items-center gap-2">
           <span
-            class="flex size-7 items-center justify-center rounded-md bg-accent text-accent-fg"
+            class="flex size-7 items-center justify-center rounded-md bg-primary text-primary-content"
           >
             <Server size={16} strokeWidth={2} />
           </span>
@@ -85,20 +86,15 @@
             void add();
           }}
         >
-          <h2 class="label">Add a project</h2>
+          <h2 class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Add a project</h2>
           <label class="flex flex-col gap-1.5">
             <span class="text-[13px] font-medium">Name</span>
-            <input
-              class="input"
-              bind:value={name}
-              placeholder="Production"
-              autocomplete="off"
-            />
+            <Input bind:value={name} placeholder="Production" autocomplete="off" />
           </label>
           <label class="flex flex-col gap-1.5">
             <span class="text-[13px] font-medium">Admin URL</span>
-            <input
-              class="input input-mono"
+            <Input
+              mono
               bind:value={url}
               placeholder="https://lazypock.example.com:7700"
               spellcheck="false"
@@ -107,7 +103,7 @@
           </label>
           {#if error}
             <p
-              class="rounded-md bg-danger-soft px-3 py-2 text-[12px] leading-4 text-danger"
+              class="rounded-md bg-error/10 px-3 py-2 text-[12px] leading-4 text-error"
             >
               {error}
             </p>
@@ -125,11 +121,11 @@
     </section>
 
     <section class="flex min-w-0 flex-1 flex-col">
-      <header class="flex items-center gap-3 border-b border-border px-6 py-4">
+      <header class="flex items-center gap-3 border-b border-base-300 px-6 py-4">
         <h2 class="text-[13px] font-semibold">Recent servers</h2>
-        <span class="badge">{app.projects.length}</span>
-        <input
-          class="input ml-auto h-7 w-[180px] text-[12px]"
+        <span class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted">{app.projects.length}</span>
+        <Input
+          class="ml-auto h-7 w-[180px] text-[12px]"
           bind:value={filter}
           placeholder="Filter projects…"
           aria-label="Filter projects"
@@ -145,7 +141,7 @@
           </div>
         {:else if matching.length === 0}
           <div
-            class="flex h-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border p-8 text-center"
+            class="flex h-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-base-300 p-8 text-center"
           >
             <Server size={26} class="text-muted-2" />
             <div>
@@ -165,11 +161,9 @@
         {:else}
           <ul class="flex flex-col gap-1">
             {#each matching as project (project.url)}
-              <li
-                class="group flex items-center gap-3 rounded-md px-3 py-2.5 hover:bg-panel2"
-              >
+              <li class="group flex items-center gap-3 rounded-field px-3 py-2.5 hover:bg-base-300">
                 <span
-                  class="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-[12px] font-semibold text-accent"
+                  class="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-[12px] font-semibold text-primary"
                 >
                   {project.name.slice(0, 1).toUpperCase()}
                 </span>
@@ -185,7 +179,7 @@
                   onclick={() => void app.open(project)}>Open</Button
                 >
                 <button
-                  class="icon-btn opacity-0 group-hover:opacity-100"
+                  class="grid size-[26px] place-items-center rounded-field text-muted opacity-0 transition-colors group-hover:opacity-100 hover:bg-base-300 hover:text-base-content"
                   title={`Remove ${project.name}`}
                   aria-label={`Remove ${project.name}`}
                   onclick={() => void app.removeProject(project.url)}
@@ -199,9 +193,9 @@
       </div>
 
       <footer
-        class="flex h-7 items-center gap-2 border-t border-border px-4 text-[11px] text-muted"
+        class="flex h-7 items-center gap-2 border-t border-base-300 px-4 text-[11px] text-muted"
       >
-        <span class="size-1.5 rounded-full bg-ok"></span>
+        <span class="size-1.5 rounded-full bg-success"></span>
         {app.projects.length === 0
           ? "No projects yet — ready for initial setup"
           : "Ready — workspace active"}

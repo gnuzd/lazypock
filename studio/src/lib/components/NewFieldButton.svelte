@@ -59,7 +59,7 @@
 <button
   type="button"
   bind:this={trigger}
-  class="flex h-9 w-full items-center justify-center gap-2 rounded-md border border-dashed border-border-strong bg-transparent text-[12px] font-medium text-fg-secondary hover:border-accent hover:bg-accent-soft hover:text-accent"
+  class="flex h-9 w-full items-center justify-center gap-2 rounded-field border border-dashed border-base-content/25 bg-transparent text-[12px] font-medium text-base-content/80 hover:border-primary hover:bg-primary/15 hover:text-primary"
   aria-expanded={open}
   onclick={toggle}
 >
@@ -70,7 +70,7 @@
 
 {#if open}
   <div
-    class="fixed z-50 grid grid-cols-3 gap-0.5 rounded-lg border border-border bg-panel p-1.5 shadow-[var(--shadow)]"
+    class="fixed z-50 grid grid-cols-3 gap-0.5 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-xl"
     style="left: {place.left}px; top: {place.top}px; width: {place.width}px;"
     role="menu"
   >
@@ -78,7 +78,7 @@
       {@const Icon = entry.icon}
       <button
         type="button"
-        class="flex items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[12px] text-fg-secondary hover:bg-panel2 hover:text-fg"
+        class="flex items-center gap-1.5 rounded-field px-1.5 py-1.5 text-left text-[12px] text-base-content/80 hover:bg-base-300 hover:text-base-content"
         role="menuitem"
         onclick={() => pick(entry.type)}
       >
