@@ -1,10 +1,13 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lazypock_api::AppState;
 use lazypock_core::Error;
-use lazypock_db::{Collection, Ident, Rules, normalize_collection_input};
+use lazypock_db::{
+    Collection, Field, Ident, Rules, normalize_collection_input, normalize_field_input,
+};
 use serde_json::{Map, Value, json};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -199,7 +202,6 @@ impl Studio for StudioSvc {
         .await
     }
 
-    // shortcut: rename + rules only; field add/drop/edit RPCs wait until the UI needs them.
     async fn update_collection(
         &self,
         request: Request<pb::UpdateCollectionRequest>,
@@ -208,6 +210,11 @@ impl Studio for StudioSvc {
             self.authorize(&request)?;
             let req = request.into_inner();
             let from = Ident::new(&req.name).map_err(map_err)?;
+
+            // Fields first, then rules: rules are compiled against the new columns.
+            if let Some(list) = &req.fields {
+                sync_fields(&self.state, &from, &list.items).await?;
+            }
 
             if let Some(rules) = &req.rules {
                 self.state
@@ -254,6 +261,86 @@ impl Studio for StudioSvc {
         })
         .await
     }
+}
+
+/// Bring a collection's user fields in line with `items`.
+///
+/// Each db call is its own transaction, so a failure halfway leaves the fields
+/// changed so far in place; the error names the field that failed.
+async fn sync_fields(
+    state: &AppState,
+    collection: &Ident,
+    items: &[pb::Field],
+) -> Result<(), Status> {
+    let current = state
+        .schemas
+        .get(collection.as_str())
+        .ok_or_else(|| Status::not_found(format!("collection {collection:?} does not exist")))?;
+    let existing: Vec<pb::Field> = collection_to_pb(&current)
+        .fields
+        .into_iter()
+        .filter(|f| !f.system)
+        .collect();
+
+    let kept: HashSet<&str> = items
+        .iter()
+        .map(|f| f.id.as_str())
+        .filter(|id| !id.is_empty())
+        .collect();
+
+    for field in &existing {
+        if !kept.contains(field.id.as_str()) {
+            let ident = Ident::new(&field.name).map_err(map_err)?;
+            state
+                .schemas
+                .drop_field(collection, &ident)
+                .await
+                .map_err(map_err)?;
+        }
+    }
+
+    for field in &existing {
+        let Some(item) = items.iter().find(|i| i.id == field.id) else {
+            continue;
+        };
+        if item.name != field.name {
+            let from = Ident::new(&field.name).map_err(map_err)?;
+            let to = Ident::new(&item.name).map_err(map_err)?;
+            state
+                .schemas
+                .rename_field(collection, &from, &to)
+                .await
+                .map_err(map_err)?;
+        }
+    }
+
+    // The list order is the display order, so every id the client kept goes back
+    // in the sequence it arrived in.
+    let mut order: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        if item.id.is_empty() {
+            let mut value = field_json(item)?;
+            normalize_field_input(&mut value).map_err(map_err)?;
+            let field: Field = serde_json::from_value(value)
+                .map_err(|e| Status::invalid_argument(format!("invalid field: {e}")))?;
+            order.push(
+                state
+                    .schemas
+                    .add_field(collection, &field)
+                    .await
+                    .map_err(map_err)?
+                    .id,
+            );
+        } else {
+            order.push(item.id.clone());
+        }
+    }
+
+    state
+        .schemas
+        .set_field_positions(collection, &order)
+        .await
+        .map_err(map_err)
 }
 
 fn map_err(err: Error) -> Status {

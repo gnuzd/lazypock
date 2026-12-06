@@ -71,15 +71,20 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     // ---- collections: create, change a field, then load the cache -------------
     let store = SchemaStore::new(db.clone());
 
+    // A multi select is an array column; single select stays text.
+    let mut tags = field("tags", FieldType::Select, false);
+    tags.options = json!({"values": ["a", "b"], "maxSelect": 3});
+
     let mut notes = Collection::new("notes", CollectionType::Base).unwrap();
     notes.fields = vec![
         field("title", FieldType::Text, true),
         field("author", FieldType::Text, false),
         field("meta", FieldType::Json, false),
+        tags,
     ];
     let created = store.create(&notes).await.unwrap();
     assert_eq!(created.name, Ident::new("notes").unwrap());
-    assert_eq!(created.fields.len(), 3);
+    assert_eq!(created.fields.len(), 4);
 
     store
         .add_field(
@@ -109,8 +114,39 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     // The schema cache is reloaded by every change above.
     let schema = store.cache().snapshot();
     let notes = schema.get("notes").unwrap();
-    assert_eq!(notes.fields.len(), 4, "the added field is in the cache");
+    assert_eq!(notes.fields.len(), 5, "the added field is in the cache");
     assert!(notes.column_kind("score").is_some());
+    // The studio sends the whole list; its order is the display order.
+    let ids = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|n| {
+                notes
+                    .fields
+                    .iter()
+                    .find(|f| f.name.as_str() == *n)
+                    .unwrap()
+                    .id
+                    .clone()
+            })
+            .collect()
+    };
+    store
+        .set_field_positions(
+            &Ident::new("notes").unwrap(),
+            &ids(&["score", "tags", "meta", "author", "title"]),
+        )
+        .await
+        .unwrap();
+    let reordered = store.cache().get("notes").unwrap();
+    let seen: Vec<&str> = reordered
+        .fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .filter(|n| ["score", "tags", "meta", "author", "title"].contains(n))
+        .collect();
+    assert_eq!(seen, ["score", "tags", "meta", "author", "title"]);
+
     let admin = notes.to_admin_json();
     assert_eq!(admin["fields"][0]["name"], json!("id"));
     assert_eq!(admin["rules"]["listRule"], json!("@request.auth.id != '' || author = 'me'"));
@@ -121,7 +157,7 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         &db,
         notes,
         &owner,
-        &json!({"title": "mine", "author": "me", "meta": {"a": [1, 2]}}),
+        &json!({"title": "mine", "author": "me", "meta": {"a": [1, 2]}, "tags": ["a", "b"]}),
         &[],
     )
     .await
@@ -137,6 +173,19 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     .unwrap();
     assert_eq!(mine["title"], json!("mine"));
     assert_eq!(mine["meta"], json!({"a": [1, 2]}), "jsonb round trip");
+    assert_eq!(mine["tags"], json!(["a", "b"]), "text[] round trip");
+    assert!(
+        records::create_as(
+            &db,
+            notes,
+            &owner,
+            &json!({"title": "x", "tags": ["nope"]}),
+            &[]
+        )
+        .await
+        .is_err(),
+        "a value outside values is refused"
+    );
     let all = records::list_as(&db, notes, &owner, &ListParams::default())
         .await
         .unwrap();

@@ -194,6 +194,7 @@ fn cast_for(f: &Field) -> &'static str {
         "boolean" => "boolean",
         "timestamptz" => "timestamptz",
         "jsonb" => "jsonb",
+        "text[]" => "text[]",
         _ => "text",
     }
 }
@@ -214,6 +215,138 @@ fn valid_email(s: &str) -> bool {
         })
 }
 
+/// A select value must be one of `options.values`, when that list exists.
+fn allowed_value(f: &Field, name: &str, value: &str) -> Result<()> {
+    if let Some(allowed) = f.options.get("values").and_then(Value::as_array) {
+        if !allowed.iter().any(|a| a.as_str() == Some(value)) {
+            return Err(bad(format!("{name} is not one of the allowed values")));
+        }
+    }
+    Ok(())
+}
+
+fn option_string<'a>(f: &'a Field, key: &str) -> Option<&'a str> {
+    f.options.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+fn option_list<'a>(f: &'a Field, key: &str) -> Vec<&'a str> {
+    f.options
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// `host` against `exceptDomains` / `onlyDomains`; `onlyDomains` wins.
+fn domain_allowed(f: &Field, host: &str) -> bool {
+    let listed = |entries: &[&str]| {
+        entries.iter().any(|domain| {
+            host == *domain || host.ends_with(&format!(".{domain}"))
+        })
+    };
+    let only = option_list(f, "onlyDomains");
+    if !only.is_empty() {
+        return listed(&only);
+    }
+    !listed(&option_list(f, "exceptDomains"))
+}
+
+fn check_domains(f: &Field, name: &str, host: Option<&str>) -> Result<()> {
+    match host {
+        Some(host) if !domain_allowed(f, host) => {
+            Err(bad(format!("{name} must be a domain that is not excluded")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Compile `options.pattern` and require a match.
+fn check_pattern(f: &Field, name: &str, value: &str) -> Result<()> {
+    let Some(pattern) = option_string(f, "pattern") else {
+        return Ok(());
+    };
+    let re = regex::Regex::new(pattern)
+        .map_err(|e| bad(format!("{name} has an invalid pattern: {e}")))?;
+    if !re.is_match(value) {
+        return Err(bad(format!("{name} does not match its pattern")));
+    }
+    Ok(())
+}
+
+/// A value generated from `options.autogeneratePattern`, e.g. `[a-z0-9]{30}`.
+pub fn generate(pattern: &str) -> String {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    // A cheap xorshift seeded from the clock: good enough for generated ids.
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1);
+    while i < chars.len() {
+        if chars[i] != '[' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let Some(end) = chars[start..].iter().position(|c| *c == ']').map(|p| p + start) else {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        };
+        let class: String = chars[start..end].iter().collect();
+        let pool = expand_class(&class);
+        i = end + 1;
+        let mut count = 1;
+        if chars.get(i) == Some(&'{') {
+            let mut digits = String::new();
+            let mut j = i + 1;
+            while let Some(c) = chars.get(j) {
+                if *c == '}' {
+                    break;
+                }
+                digits.push(*c);
+                j += 1;
+            }
+            count = digits.parse().unwrap_or(1);
+            i = j + 1;
+        }
+        if pool.is_empty() {
+            continue;
+        }
+        for _ in 0..count {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            out.push(pool[(seed % pool.len() as u64) as usize]);
+        }
+    }
+    out
+}
+
+fn expand_class(class: &str) -> Vec<char> {
+    let chars: Vec<char> = class.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let is_range = chars.get(i + 1) == Some(&'-') && i + 2 < chars.len();
+        if is_range {
+            let (from, to) = (chars[i] as u32, chars[i + 2] as u32);
+            for c in from..=to {
+                if let Some(c) = char::from_u32(c) {
+                    out.push(c);
+                }
+            }
+            i += 3;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The text to bind for one field, `None` for SQL NULL.
 fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
     let name = f.name.as_str();
@@ -231,6 +364,18 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
             if f.required && s.is_empty() {
                 return Err(bad(format!("{name} is required")));
             }
+            let length = s.chars().count() as u64;
+            if let Some(min) = f.options.get("min").and_then(Value::as_u64) {
+                if length < min {
+                    return Err(bad(format!("{name} must be at least {min} characters")));
+                }
+            }
+            if let Some(max) = f.options.get("max").and_then(Value::as_u64) {
+                if length > max {
+                    return Err(bad(format!("{name} must be at most {max} characters")));
+                }
+            }
+            check_pattern(f, name, s)?;
             s.to_string()
         }
         FieldType::Email => {
@@ -241,6 +386,7 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
             if !valid_email(s) {
                 return Err(bad(format!("{name} must be a valid email address")));
             }
+            check_domains(f, name, s.rsplit_once('@').map(|(_, domain)| domain))?;
             s.to_string()
         }
         FieldType::Url => {
@@ -256,19 +402,59 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
             }) {
                 return Err(bad(format!("{name} must be an http(s) URL")));
             }
+            check_domains(
+                f,
+                name,
+                host.map(|h| h.split(['/', ':', '?', '#']).next().unwrap_or(h)),
+            )?;
             s.to_string()
+        }
+        FieldType::Select if crate::types::is_multiple(&f.options) => {
+            let items = v.as_array().ok_or_else(|| wrong("a list of strings"))?;
+            if f.required && items.is_empty() {
+                return Err(bad(format!("{name} is required")));
+            }
+            let max_select = f
+                .options
+                .get("maxSelect")
+                .and_then(Value::as_u64)
+                .unwrap_or(u64::MAX);
+            if items.len() as u64 > max_select {
+                return Err(bad(format!("{name} allows at most {max_select} values")));
+            }
+            // Bound as text and cast to `text[]`: a Postgres array literal.
+            let mut out = String::from("{");
+            for (i, item) in items.iter().enumerate() {
+                let s = item.as_str().ok_or_else(|| wrong("a list of strings"))?;
+                allowed_value(f, name, s)?;
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('"');
+                out.push_str(&s.replace('\\', "\\\\").replace('"', "\\\""));
+                out.push('"');
+            }
+            out.push('}');
+            out
         }
         FieldType::Select => {
             let s = v.as_str().ok_or_else(|| wrong("a string"))?;
-            if let Some(allowed) = f.options.get("values").and_then(Value::as_array) {
-                if !allowed.iter().any(|a| a.as_str() == Some(s)) {
-                    return Err(bad(format!("{name} is not one of the allowed values")));
-                }
-            }
+            allowed_value(f, name, s)?;
             s.to_string()
         }
         FieldType::Number => {
             let n = v.as_number().ok_or_else(|| wrong("a number"))?;
+            let as_f64 = n.as_f64().unwrap_or(0.0);
+            if let Some(min) = f.options.get("min").and_then(Value::as_f64) {
+                if as_f64 < min {
+                    return Err(bad(format!("{name} must be at least {min}")));
+                }
+            }
+            if let Some(max) = f.options.get("max").and_then(Value::as_f64) {
+                if as_f64 > max {
+                    return Err(bad(format!("{name} must be at most {max}")));
+                }
+            }
             if crate::types::option_bool(&f.options, "onlyInt") {
                 match n.as_i64() {
                     Some(i) => i.to_string(),
@@ -290,9 +476,29 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
             if s.is_empty() && !f.required {
                 return Ok(None);
             }
+            // ISO-8601 prefixes sort lexicographically, so no date parser is needed.
+            let at = |value: &str| value.chars().take(19).collect::<String>();
+            if let Some(min) = option_string(f, "min") {
+                if at(s) < at(min) {
+                    return Err(bad(format!("{name} must be on or after {min}")));
+                }
+            }
+            if let Some(max) = option_string(f, "max") {
+                if at(s) > at(max) {
+                    return Err(bad(format!("{name} must be on or before {max}")));
+                }
+            }
             s.to_string()
         }
-        FieldType::Json => v.to_string(),
+        FieldType::Json => {
+            let s = v.to_string();
+            if let Some(max) = f.options.get("maxSize").and_then(Value::as_u64) {
+                if s.len() as u64 > max {
+                    return Err(bad(format!("{name} must be at most {max} bytes")));
+                }
+            }
+            s
+        }
         _ => return Err(bad(format!("{name} cannot be written"))),
     }))
 }
@@ -402,6 +608,16 @@ pub async fn create(
     for (f, v) in given {
         cols.push(f.name.quoted());
         push_value(&mut marks, &mut params, field_text(f, v)?, cast_for(f));
+    }
+    for f in writable(c) {
+        let Some(pattern) = option_string(f, "autogeneratePattern") else {
+            continue;
+        };
+        if body.get(f.name.as_str()).is_some_and(|v| !v.is_null()) {
+            continue;
+        }
+        cols.push(f.name.quoted());
+        push_value(&mut marks, &mut params, Some(generate(pattern)), cast_for(f));
     }
     for (name, value) in extra {
         cols.push(format!("\"{}\"", name.replace('"', "")));
@@ -615,6 +831,18 @@ mod write_tests {
                 false,
                 json!({"values": ["a", "b"]}),
             ),
+            field("code", FieldType::Text, false, json!({"min": 2, "max": 4})),
+            field("tag", FieldType::Text, false, json!({"pattern": "^[a-z]+$"})),
+            field("home", FieldType::Url, false, json!({"onlyDomains": ["example.com"]})),
+            field("nums", FieldType::Number, false, json!({"min": 1, "max": 9})),
+            field("blob", FieldType::Json, false, json!({"maxSize": 20})),
+            field("when", FieldType::Date, false, json!({"min": "2024-01-01", "max": "2024-12-31"})),
+            field(
+                "many",
+                FieldType::Select,
+                false,
+                json!({"values": ["a", "b"], "maxSelect": 2}),
+            ),
             field("meta", FieldType::Json, false, json!({})),
             field("ok", FieldType::Bool, false, json!({})),
         ];
@@ -638,6 +866,26 @@ mod write_tests {
         assert!(text("title", json!(5)).is_err());
         assert_eq!(text("views", json!(7)).unwrap().as_deref(), Some("7"));
         assert_eq!(text("views", json!(7.0)).unwrap().as_deref(), Some("7"));
+        assert_eq!(text("code", json!("abc")).unwrap().as_deref(), Some("abc"));
+        assert!(text("code", json!("a")).is_err(), "below min");
+        assert!(text("code", json!("abcde")).is_err(), "above max");
+        assert!(text("tag", json!("abc")).is_ok());
+        assert!(text("tag", json!("aBc")).is_err(), "pattern must match");
+        assert!(text("home", json!("https://example.com/x")).is_ok());
+        assert!(text("home", json!("https://evil.test/x")).is_err());
+        assert!(text("nums", json!(5)).is_ok());
+        assert!(text("nums", json!(0)).is_err());
+        assert!(text("nums", json!(10)).is_err());
+        assert!(text("blob", json!({"a": 1})).is_ok());
+        assert!(text("blob", json!({"a": "0123456789012345"})).is_err());
+        assert!(text("when", json!("2024-06-01T00:00:00Z")).is_ok());
+        assert!(text("when", json!("2023-06-01T00:00:00Z")).is_err());
+        assert!(text("when", json!("2025-06-01T00:00:00Z")).is_err());
+        assert!(text("many", json!(["a", "b"])).is_ok());
+        assert!(text("many", json!(["a", "b", "a"])).is_err(), "maxSelect");
+        assert_eq!(generate("[a-z]{4}").len(), 4);
+        assert!(generate("[a-z]{4}").chars().all(|c| c.is_ascii_lowercase()));
+        assert_eq!(generate("tag-[0-9]{3}").len(), 7);
         assert!(text("views", json!(7.5)).is_err());
         assert!(text("views", json!("7")).is_err());
         assert_eq!(text("score", json!(1.5)).unwrap().as_deref(), Some("1.5"));

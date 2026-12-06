@@ -2465,6 +2465,7 @@ dependencies = [
  "lazypock-core",
  "pest",
  "pest_derive",
+ "regex",
  "rustls",
  "sea-query",
  "serde",

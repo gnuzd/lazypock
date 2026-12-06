@@ -34,6 +34,8 @@ export type Collection = {
 };
 
 export type NewField = {
+  /** Empty for a field the collection does not have yet. */
+  id: string;
   name: string;
   type: string;
   required: boolean;
@@ -81,7 +83,8 @@ export const api = {
     name: string,
     newName: string | null,
     rules: RuleSet,
-  ) => invoke<Collection>("update_collection", { url, name, newName, rules }),
+    fields: NewField[],
+  ) => invoke<Collection>("update_collection", { url, name, newName, rules, fields }),
 
   watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
     const channel = new Channel<LogEntry>();

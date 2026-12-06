@@ -11,7 +11,7 @@
 use crate::ident::Ident;
 use crate::schema::{Collection, Field};
 use crate::types::{FieldType, option_bool};
-use sea_query::{Alias, ColumnDef, Expr, PostgresQueryBuilder, Table};
+use sea_query::{Alias, ColumnDef, ColumnType, Expr, PostgresQueryBuilder, Table};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -39,6 +39,7 @@ fn typed_column(name: Alias, ty: FieldType, options: &Value) -> Result<ColumnDef
         "double precision" => c.double(),
         "boolean" => c.boolean(),
         "timestamptz" => c.timestamp_with_time_zone(),
+        "text[]" => c.array(ColumnType::Text),
         _ => c.json_binary(),
     };
     Ok(c)
@@ -163,6 +164,7 @@ pub fn add_column(table: &Ident, f: &Field) -> Result<Vec<String>> {
             FieldType::Bool => "false",
             FieldType::Date => "now()",
             FieldType::Json => "'{}'::jsonb",
+            FieldType::Select if crate::types::is_multiple(&f.options) => "'{}'::text[]",
             _ => "''",
         };
         col.not_null().default(Expr::cust(zero));
@@ -188,7 +190,14 @@ pub fn add_column(table: &Ident, f: &Field) -> Result<Vec<String>> {
     if f.is_unique {
         out.push(create_unique_index(table, &f.name));
     }
-    let _ = option_bool; // (kept for options-driven DDL later)
+    if option_bool(&f.options, "indexed") {
+        out.push(format!(
+            "create index if not exists \"{}\" on {} ({})",
+            index_name(table.as_str(), &format!("{}_idx", f.name.as_str())),
+            table.quoted(),
+            f.name.quoted()
+        ));
+    }
     Ok(out)
 }
 

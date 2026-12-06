@@ -83,6 +83,12 @@ impl SchemaStore {
         Ok(())
     }
 
+    pub async fn set_field_positions(&self, collection: &Ident, order: &[String]) -> Result<()> {
+        collections::set_field_positions(&self.db, collection, order).await?;
+        self.refresh().await;
+        Ok(())
+    }
+
     pub async fn set_rules(&self, collection: &Ident, rules: &Rules) -> Result<()> {
         collections::set_rules(&self.db, collection, rules).await?;
         self.refresh().await;

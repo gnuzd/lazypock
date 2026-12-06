@@ -87,7 +87,7 @@ pub(crate) fn option_bool(options: &Value, key: &str) -> bool {
     options.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn is_multiple(options: &Value) -> bool {
+pub(crate) fn is_multiple(options: &Value) -> bool {
     options
         .get("maxSelect")
         .and_then(Value::as_i64)
@@ -151,7 +151,7 @@ impl FieldType {
             Self::Number => "double precision",
             Self::Bool => "boolean",
             Self::Date => "timestamptz",
-            Self::Select if is_multiple(options) => return unsupported("multiple select"),
+            Self::Select if is_multiple(options) => "text[]",
             Self::Select => "text",
             Self::Json => "jsonb",
             Self::File => return unsupported("file"),
@@ -230,10 +230,16 @@ mod tests {
             Some(Kind::Int)
         );
         assert!(FieldType::Relation.column_type(&json!({})).is_err());
-        assert!(
+        assert_eq!(
             FieldType::Select
                 .column_type(&json!({"maxSelect": 3}))
-                .is_err()
+                .unwrap(),
+            "text[]"
+        );
+        assert_eq!(
+            FieldType::Select.kind(&json!({"maxSelect": 3})),
+            None,
+            "an array cannot be compared in a filter yet"
         );
         assert_eq!(FieldType::Select.column_type(&json!({})).unwrap(), "text");
         assert_eq!(FieldType::Password.kind(&json!({})), None);

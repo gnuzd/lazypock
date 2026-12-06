@@ -76,6 +76,9 @@ pub struct RuleSet {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewField {
+    /// Empty for a field the collection does not have yet.
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     #[serde(rename = "type")]
     pub ty: String,
@@ -292,13 +295,30 @@ pub async fn update_collection(
     name: String,
     new_name: Option<String>,
     rules: RuleSet,
+    fields: Vec<NewField>,
 ) -> Result<CollectionOut, String> {
     let url = normalize_url(&url)?;
     let (mut grpc, token) = authed(&client, &url).await?;
+    let fields = fields
+        .iter()
+        .enumerate()
+        .map(|(position, field)| pb::Field {
+            id: field.id.clone(),
+            name: field.name.trim().to_owned(),
+            r#type: field.ty.clone(),
+            required: field.required,
+            unique: field.unique,
+            system: false,
+            hidden: field.hidden,
+            options_json: serde_json::to_string(&field.options).unwrap_or_else(|_| "{}".into()),
+            position: position as i32,
+        })
+        .collect();
     let mut request = Request::new(pb::UpdateCollectionRequest {
         name,
         new_name: new_name.filter(|n| !n.trim().is_empty()),
         rules: Some(rules_pb(&rules)),
+        fields: Some(pb::FieldList { items: fields }),
     });
     attach(&mut request, &token)?;
     let reply = grpc

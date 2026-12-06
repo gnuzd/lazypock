@@ -236,6 +236,29 @@ pub async fn rename_field(db: &Db, collection: &Ident, from: &Ident, to: &Ident)
     finish(tx).await
 }
 
+/// Store the studio's field order. `order` holds field ids, first to last; ids
+/// the collection does not have are ignored.
+pub async fn set_field_positions(db: &Db, collection: &Ident, order: &[String]) -> Result<()> {
+    if order.is_empty() {
+        return Ok(());
+    }
+    let ids = order.to_vec();
+    let mut conn = db.conn().await?;
+    let tx = rls::begin_owner(&mut conn).await?;
+    let c = load(&tx, collection, true).await?;
+    ensure_editable(&c)?;
+    tx.query_typed(
+        "update _fields set position = (o.pos - 1)::int, updated = now() \
+         from unnest($2::text[]) with ordinality as o(id, pos) \
+         where _fields.collection_id = $1 and _fields.id = o.id",
+        &[typed!(c.id, TEXT), typed!(ids, TEXT_ARRAY)],
+    )
+    .await
+    .pg()?;
+    touch(&tx, &c.id).await?;
+    finish(tx).await
+}
+
 pub async fn set_rules(db: &Db, collection: &Ident, rules: &Rules) -> Result<()> {
     let mut conn = db.conn().await?;
     let tx = rls::begin_owner(&mut conn).await?;
