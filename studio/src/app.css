@@ -1,33 +1,73 @@
 @import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
-/* The only source of colors and metrics: the daisyUI dark palette. Everything
-   else in the app is Tailwind utilities over these tokens. */
-@theme {
-  --color-base-100: oklch(20.768% 0.039 265.754);
-  --color-base-200: oklch(19.314% 0.037 265.754);
-  --color-base-300: oklch(17.86% 0.034 265.754);
-  --color-base-content: oklch(84.153% 0.007 265.754);
-  --color-primary: oklch(75.351% 0.138 232.661);
-  --color-primary-content: oklch(15.07% 0.027 232.661);
-  --color-secondary: oklch(68.011% 0.158 276.934);
-  --color-secondary-content: oklch(13.602% 0.031 276.934);
-  --color-accent: oklch(72.36% 0.176 350.048);
-  --color-accent-content: oklch(14.472% 0.035 350.048);
-  --color-neutral: oklch(27.949% 0.036 260.03);
-  --color-neutral-content: oklch(85.589% 0.007 260.03);
-  --color-info: oklch(68.455% 0.148 237.251);
-  --color-info-content: oklch(0% 0 0);
-  --color-success: oklch(78.452% 0.132 181.911);
-  --color-success-content: oklch(15.69% 0.026 181.911);
-  --color-warning: oklch(83.242% 0.139 82.95);
-  --color-warning-content: oklch(16.648% 0.027 82.95);
-  --color-error: oklch(71.785% 0.17 13.118);
-  --color-error-content: oklch(14.357% 0.034 13.118);
+/* Palette: light by default, dark follows the OS. Every token below is oklch,
+   converted 1:1 from the hex values the design specifies. */
+:root {
+  color-scheme: light;
+
+  --base-100: oklch(100% 0 0); /* #ffffff */
+  --base-200: oklch(96.3% 0.0053 106.5); /* #f3f3ef */
+  --base-300: oklch(91.11% 0.0081 106.56); /* #e2e2dc */
+  --base-content: oklch(20.48% 0.0061 271.11); /* #16171a */
+  --primary: oklch(55.19% 0.1537 133.68); /* #4a840a */
+  --primary-content: oklch(100% 0 0); /* #ffffff */
+  --success: oklch(62.71% 0.1699 149.21); /* #16a34a */
+  --success-content: oklch(100% 0 0); /* #ffffff */
+  --warning: oklch(59.09% 0.1325 65.12); /* #b26a00 */
+  --warning-content: oklch(100% 0 0); /* #ffffff */
+  --error: oklch(58.3% 0.1897 19.87); /* #d43a4a */
+  --error-content: oklch(100% 0 0); /* #ffffff */
+  --info: oklch(53.42% 0.1753 266.18); /* #3d63d1 */
+  --info-content: oklch(100% 0 0); /* #ffffff */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --base-100: oklch(21.36% 0.0061 271.12); /* #18191c */
+    --base-200: oklch(17.74% 0.0044 264.46); /* #101113 */
+    --base-300: oklch(30.12% 0.0094 268.36); /* #2c2e33 */
+    --base-content: oklch(94.84% 0.0046 258.32); /* #eceef1 */
+    --primary: oklch(90.47% 0.1667 124.3); /* #c8f26d */
+    --primary-content: oklch(19.34% 0.0197 121.82); /* #13160c */
+    --success: oklch(80.03% 0.1821 151.71); /* #4ade80 */
+    --success-content: oklch(26.64% 0.0628 152.93); /* #052e16 */
+    --warning: oklch(82.45% 0.1486 73.35); /* #ffb547 */
+    --warning-content: oklch(22.53% 0.0488 70.03); /* #2a1700 */
+    --error: oklch(70.03% 0.192 18.01); /* #ff6170 */
+    --error-content: oklch(19.82% 0.0658 19.22); /* #2d0509 */
+    --info: oklch(73.77% 0.1348 263.82); /* #7ea8ff */
+    --info-content: oklch(23.72% 0.0871 265.33); /* #0a1a47 */
+  }
+}
+
+/* Utilities read the palette through these aliases, so switching the `:root`
+   values above switches the whole app. */
+@theme inline {
+  --color-base-100: var(--base-100);
+  --color-base-200: var(--base-200);
+  --color-base-300: var(--base-300);
+  --color-base-content: var(--base-content);
+  --color-primary: var(--primary);
+  --color-primary-content: var(--primary-content);
+  --color-success: var(--success);
+  --color-success-content: var(--success-content);
+  --color-warning: var(--warning);
+  --color-warning-content: var(--warning-content);
+  --color-error: var(--error);
+  --color-error-content: var(--error-content);
+  --color-info: var(--info);
+  --color-info-content: var(--info-content);
 
   /* Muted text is base-content at reduced strength, never a second hue. */
-  --color-muted: color-mix(in oklab, var(--color-base-content) 62%, transparent);
-  --color-muted-2: color-mix(in oklab, var(--color-base-content) 42%, transparent);
+  --color-muted: color-mix(in oklab, var(--base-content) 62%, transparent);
+  --color-muted-2: color-mix(in oklab, var(--base-content) 42%, transparent);
+}
 
+@theme {
   --radius-selector: 1rem;
   --radius-field: 0.5rem;
   --radius-box: 1rem;
@@ -35,8 +75,8 @@
   --size-field: 0.25rem;
   --border: 1px;
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @layer base {
