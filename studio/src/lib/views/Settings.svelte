@@ -1,43 +1,41 @@
 <script lang="ts">
+  import { z } from "zod";
   import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
   import { api } from "$lib/api";
   import { app } from "$lib/state.svelte";
+  import { toast } from "$lib/utils/toast.svelte";
+  import { createForm } from "$lib/utils/form.svelte";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
 
-  let name = $state(app.project?.name ?? "");
-  let url = $state(app.project?.url ?? "");
-  let error = $state("");
-  let busy = $state(false);
-
-  async function save() {
-    error = "";
-    if (!name.trim()) {
-      error = "Give the project a name.";
-      return;
-    }
-    busy = true;
-    try {
-      await app.saveProject(name, /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);
-    } finally {
-      busy = false;
-    }
-  }
+  const form = createForm(
+    z.object({
+      name: z.string().trim().min(1, "Give the project a name."),
+      url: z.string().trim().min(1, "Give the server an admin URL."),
+    }),
+    { name: app.project?.name ?? "", url: app.project?.url ?? "" },
+    {
+      onSubmit: async (values) => {
+        const url = /^https?:\/\//i.test(values.url) ? values.url : `https://${values.url}`;
+        await app.saveProject(values.name, url);
+      },
+    },
+  );
 
   async function checkHealth() {
     if (!app.project) return;
     try {
       app.health = await api.health(app.project.url);
-      app.toast("Server is reachable.");
+      toast.success("Server is reachable.");
     } catch (cause) {
-      app.toast(String(cause), "error");
+      toast.error(String(cause));
     }
   }
 
   async function copyKey() {
     if (!app.device) return;
     await navigator.clipboard.writeText(app.device.publicKey);
-    app.toast("Public key copied.");
+    toast.success("Public key copied.");
   }
 </script>
 
@@ -59,25 +57,30 @@
     {#if app.settingsPane === "project"}
       <form
         class="rounded-box border border-base-300 bg-base-100 flex max-w-[520px] flex-col gap-4 p-5"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
+        use:form.enhance
       >
         <label class="flex flex-col gap-1.5">
           <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Name</span>
-          <Input bind:value={name} autocomplete="off" />
+          <Input bind:value={form.form.name} autocomplete="off" />
+          {#if form.errors.name}
+            <span class="text-[11px] leading-4 text-error">{form.errors.name}</span>
+          {/if}
         </label>
         <label class="flex flex-col gap-1.5">
           <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Admin URL</span>
-          <Input mono bind:value={url} spellcheck="false" autocomplete="off" />
+          <Input mono bind:value={form.form.url} spellcheck="false" autocomplete="off" />
+          {#if form.errors.url}
+            <span class="text-[11px] leading-4 text-error">{form.errors.url}</span>
+          {/if}
           <span class="text-[11px] leading-4 text-muted-2">Changing the URL sends you back through connect.</span>
         </label>
-        {#if error}
-          <p class="rounded-md bg-error/10 px-3 py-2 text-[12px] text-error">{error}</p>
+        {#if form.errors._form}
+          <p class="rounded-md bg-error/10 px-3 py-2 text-[12px] text-error">{form.errors._form}</p>
         {/if}
         <div class="flex justify-end">
-          <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save project"}</Button>
+          <Button type="submit" disabled={form.submitting}>
+            {form.submitting ? "Saving…" : "Save project"}
+          </Button>
         </div>
       </form>
     {:else if app.settingsPane === "server"}

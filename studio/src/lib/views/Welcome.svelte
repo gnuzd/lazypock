@@ -1,15 +1,35 @@
 <script lang="ts">
+  import { z } from "zod";
   import BgWelcome from "$lib/assets/bg-welcome.jpg";
   import { Server, X } from "@lucide/svelte";
   import { app } from "$lib/state.svelte";
+  import { createForm } from "$lib/utils/form.svelte";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
 
-  let name = $state("");
-  let url = $state("");
   let filter = $state("");
-  let error = $state("");
-  let busy = $state(false);
+
+  const form = createForm(
+    z.object({
+      name: z.string().trim().min(1, "Give the project a name."),
+      url: z.string().trim().min(1, "Give the server an admin URL."),
+    }),
+    { name: "", url: "" },
+    {
+      onSubmit: async (values) => {
+        if (app.projects.some((project) => project.name.toLowerCase() === values.name.toLowerCase()))
+          return { success: false, errors: { name: `A project named ${values.name} is already here.` } };
+        try {
+          const project = await app.addProject(values.name, serverUrl(values.url));
+          form.reset();
+          await app.open(project);
+          return;
+        } catch (cause) {
+          return { success: false, errors: { _form: String(cause) } };
+        }
+      },
+    },
+  );
 
   const matching = $derived(
     app.projects.filter((project) => {
@@ -23,35 +43,7 @@
   );
 
   function serverUrl(value: string) {
-    const trimmed = value.trim();
-    if (!trimmed) throw new Error("Give the server an admin URL.");
-    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  }
-
-  async function add() {
-    error = "";
-    if (!name.trim()) {
-      error = "Give the project a name.";
-      return;
-    }
-    const duplicate = app.projects.some(
-      (project) => project.name.toLowerCase() === name.trim().toLowerCase(),
-    );
-    if (duplicate) {
-      error = `A project named ${name.trim()} is already here.`;
-      return;
-    }
-    busy = true;
-    try {
-      const project = await app.addProject(name, serverUrl(url));
-      name = "";
-      url = "";
-      await app.open(project);
-    } catch (cause) {
-      error = String(cause);
-    } finally {
-      busy = false;
-    }
+    return /^https?:\/\//i.test(value) ? value : `https://${value}`;
   }
 </script>
 
@@ -79,37 +71,35 @@
           The superuser console for your lazypock servers.
         </p>
 
-        <form
-          class="mt-7 flex flex-col gap-4"
-          onsubmit={(event) => {
-            event.preventDefault();
-            void add();
-          }}
-        >
+        <form class="mt-7 flex flex-col gap-4" use:form.enhance>
           <h2 class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Add a project</h2>
           <label class="flex flex-col gap-1.5">
             <span class="text-[13px] font-medium">Name</span>
-            <Input bind:value={name} placeholder="Production" autocomplete="off" />
+            <Input bind:value={form.form.name} placeholder="Production" autocomplete="off" />
+            {#if form.errors.name}
+              <span class="text-[11px] leading-4 text-error">{form.errors.name}</span>
+            {/if}
           </label>
           <label class="flex flex-col gap-1.5">
             <span class="text-[13px] font-medium">Admin URL</span>
             <Input
               mono
-              bind:value={url}
+              bind:value={form.form.url}
               placeholder="https://lazypock.example.com:7700"
               spellcheck="false"
               autocomplete="off"
             />
+            {#if form.errors.url}
+              <span class="text-[11px] leading-4 text-error">{form.errors.url}</span>
+            {/if}
           </label>
-          {#if error}
-            <p
-              class="rounded-md bg-error/10 px-3 py-2 text-[12px] leading-4 text-error"
-            >
-              {error}
+          {#if form.errors._form}
+            <p class="rounded-md bg-error/10 px-3 py-2 text-[12px] leading-4 text-error">
+              {form.errors._form}
             </p>
           {/if}
-          <Button type="submit" disabled={busy} class="mt-1 w-full">
-            {busy ? "Adding…" : "Add project"}
+          <Button type="submit" disabled={form.submitting} class="mt-1 w-full">
+            {form.submitting ? "Adding…" : "Add project"}
           </Button>
         </form>
       </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { cn } from "$lib/utils/cn";
 
   type Props = {
     variant?: "primary" | "outline" | "ghost" | "danger";
@@ -7,6 +8,7 @@
     type?: "button" | "submit";
     disabled?: boolean;
     onclick?: (event: MouseEvent) => void;
+    "aria-label"?: string;
     class?: string;
     children: Snippet;
   };
@@ -17,6 +19,7 @@
     type = "button",
     disabled = false,
     onclick,
+    "aria-label": label,
     class: cls = "",
     children,
   }: Props = $props();
@@ -34,9 +37,13 @@
   {type}
   {disabled}
   {onclick}
-  class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-field font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-45 {VARIANTS[
-    variant
-  ]} {SIZES[size]} {cls}"
+  aria-label={label}
+  class={cn(
+    "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-field font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-45",
+    VARIANTS[variant],
+    SIZES[size],
+    cls,
+  )}
 >
   {@render children()}
 </button>

@@ -1,16 +1,20 @@
 <script lang="ts">
   import { Database, Pencil, Plus } from "@lucide/svelte";
-  import { fade } from "svelte/transition";
   import type { Collection } from "$lib/api";
   import { app } from "$lib/state.svelte";
   import Button from "$lib/components/ui/Button.svelte";
   import CollectionEditor from "$lib/components/CollectionEditor.svelte";
+  import { drawer } from "$lib/utils/drawer.svelte";
 
-  // Which collection the editor pane is open on; "new" for the create form.
-  let target = $state<string | "new" | null>(null);
-  const editing = $derived(
-    target && target !== "new" ? (app.collections.find((c) => c.name === target) ?? null) : null,
-  );
+  function edit(name: string | null) {
+    const collection = name ? (app.collections.find((entry) => entry.name === name) ?? null) : null;
+    drawer.open(CollectionEditor, {
+      size: "xl",
+      title: collection ? `Edit ${collection.name}` : "New collection",
+      flush: true,
+      props: { collection },
+    });
+  }
 
   function ruleSummary(collection: Collection) {
     const values = Object.values(collection.rules) as (string | null)[];
@@ -28,7 +32,7 @@
         {app.collections.length === 1 ? "collection" : "collections"} on this server
       </p>
     </div>
-    <Button class="ml-auto" onclick={() => (target = "new")}>
+    <Button class="ml-auto" onclick={() => edit(null)}>
       <Plus size={14} /> New collection
     </Button>
   </header>
@@ -43,7 +47,7 @@
           <p class="text-[13px] font-medium">No collections yet</p>
           <p class="mt-1 text-[12px] text-muted">Create the first table for this project.</p>
         </div>
-        <Button variant="outline" size="sm" onclick={() => (target = "new")}>
+        <Button variant="outline" size="sm" onclick={() => edit(null)}>
           <Plus size={13} /> New collection
         </Button>
       </div>
@@ -66,7 +70,7 @@
                 class="grid size-[26px] place-items-center rounded-field text-muted opacity-0 transition-colors group-hover:opacity-100 hover:bg-base-300 hover:text-base-content"
                 title={`Edit ${collection.name}`}
                 aria-label={`Edit ${collection.name}`}
-                onclick={() => (target = collection.name)}
+                onclick={() => edit(collection.name)}
               >
                 <Pencil size={13} />
               </button>
@@ -97,17 +101,3 @@
     {/if}
   </div>
 </section>
-
-{#if target}
-  <div
-    class="fixed inset-0 z-40 bg-black/50"
-    role="presentation"
-    transition:fade={{ duration: 160 }}
-    onclick={() => (target = null)}
-  ></div>
-  <CollectionEditor
-    collection={editing}
-    onclose={() => (target = null)}
-    onsaved={() => (target = null)}
-  />
-{/if}

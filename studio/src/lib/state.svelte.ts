@@ -1,3 +1,4 @@
+import { toast } from "./utils/toast.svelte";
 import { api, type Collection, type DeviceInfo, type HealthInfo, type LogEntry, type Project, type RuleSet, type SessionInfo } from "./api";
 
 export type Route = "welcome" | "connect" | "main";
@@ -27,7 +28,6 @@ class Studio {
   collections = $state<Collection[]>([]);
   collectionsLoaded = $state(false);
   logs = $state<LogEntry[]>([]);
-  toasts = $state<Toast[]>([]);
 
   constructor() {
     void this.boot();
@@ -46,28 +46,18 @@ class Studio {
     this.loaded = true;
   }
 
-  toast(message: string, kind: "info" | "error" = "info") {
-    const id = ++nextToast;
-    this.toasts = [...this.toasts, { id, message, kind }];
-    setTimeout(() => this.dismiss(id), 3800);
-  }
-
-  dismiss(id: number) {
-    this.toasts = this.toasts.filter((toast) => toast.id !== id);
-  }
-
   async addProject(name: string, url: string): Promise<Project> {
     this.projects = await api.addProject(name, url);
     const added = this.projects.find((project) => project.name === name.trim());
     if (!added) throw new Error("The project was saved but could not be read back.");
-    this.toast(`${added.name} added.`);
+    toast.success(`${added.name} added.`);
     return added;
   }
 
   async removeProject(url: string) {
     const name = this.projects.find((project) => project.url === url)?.name ?? "Project";
     this.projects = await api.removeProject(url);
-    this.toast(`${name} removed.`);
+    toast.success(`${name} removed.`);
   }
 
   async open(project: Project) {
@@ -131,7 +121,7 @@ class Studio {
     try {
       this.session = await api.enroll(project.url, setupToken, deviceName);
       this.device = await api.projectDevice(project.url);
-      this.toast(`This device is enrolled as ${this.session.deviceName}.`);
+      toast.success(`This device is enrolled as ${this.session.deviceName}.`);
       this.enterMain();
     } catch (error) {
       this.error = String(error);
@@ -177,7 +167,7 @@ class Studio {
         this.logs = [...this.logs.slice(-499), entry];
       });
     } catch (error) {
-      this.toast(String(error), "error");
+      toast.error(String(error));
     }
   }
 
@@ -188,7 +178,7 @@ class Studio {
       const saved = this.projects.find((project) => project.name === name.trim());
       if (!saved) throw new Error("The project was saved but could not be read back.");
       this.project = saved;
-      this.toast("Project saved.");
+      toast.success("Project saved.");
       if (!previous || previous.url !== saved.url) {
         this.route = "connect";
         await this.check();
@@ -205,7 +195,7 @@ class Studio {
       await api.forgetDevice(project.url);
       this.device = null;
       this.session = null;
-      this.toast("The device key was removed.");
+      toast.success("The device key was removed.");
     } catch (error) {
       this.error = String(error);
     }

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { Braces, Calendar, File as FileIcon, FileCode, GitBranch, GripVertical, Hash, Link, List, Mail, MapPin, Settings2, ToggleLeft, Type, X } from "@lucide/svelte";
+  import { Braces, Calendar, File as FileIcon, FileCode, GitBranch, GripVertical, Hash, Link, List, Mail, MapPin, Settings2, ToggleLeft, Type } from "@lucide/svelte";
   import { untrack } from "svelte";
-  import { fly, slide } from "svelte/transition";
+  import { slide } from "svelte/transition";
   import { api, type Collection, type NewField, type RuleSet } from "$lib/api";
   import { app, type RuleKey } from "$lib/state.svelte";
+  import { toast } from "$lib/utils/toast.svelte";
   import { draftField, fieldOptions, type DraftField } from "$lib/fieldDraft";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
@@ -12,13 +13,11 @@
 
   let {
     collection,
-    onclose,
-    onsaved,
+    onClose,
   }: {
     /** The collection being edited, or null when creating one. */
     collection: Collection | null;
-    onclose: () => void;
-    onsaved: () => void;
+    onClose: () => void;
   } = $props();
 
   const RULES: { key: RuleKey; label: string }[] = [
@@ -204,8 +203,8 @@
           });
       await app.loadCollections();
       app.collection = saved.name;
-      app.toast(`${saved.name} ${collection ? "saved" : "created"}.`);
-      onsaved();
+      toast.success(`${saved.name} ${collection ? "saved" : "created"}.`);
+      onClose();
     } catch (cause) {
       error = String(cause);
     } finally {
@@ -214,17 +213,7 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === "Escape" && !busy) onclose();
-  }}
-/>
-
-<aside
-  class="fixed inset-y-3 right-3 z-50 flex w-[620px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-xl border border-base-300 bg-base-100 shadow-xl"
-  aria-label={collection ? `Edit ${collection.name}` : "New collection"}
-  transition:fly={{ x: 28, duration: 200 }}
->
+<div class="flex h-full flex-col" aria-label={collection ? `Edit ${collection.name}` : "New collection"}>
   <header class="flex items-start gap-3 border-b border-base-300 px-5 py-4">
     <div class="flex min-w-0 flex-1 items-end gap-2">
       <label class="flex min-w-0 flex-1 flex-col gap-1">
@@ -251,14 +240,6 @@
         </select>
       </label>
     </div>
-    <button
-      type="button"
-      class="mt-4 grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-300 hover:text-base-content"
-      aria-label="Close"
-      onclick={onclose}
-    >
-      <X size={15} />
-    </button>
   </header>
 
   <nav class="flex shrink-0 gap-1 border-b border-base-300 px-3" aria-label="Sections">
@@ -401,9 +382,9 @@
   {/if}
 
   <footer class="flex shrink-0 items-center justify-end gap-2 border-t border-base-300 px-5 py-3">
-    <Button variant="ghost" onclick={onclose}>Close</Button>
+    <Button variant="ghost" onclick={onClose}>Close</Button>
     <Button disabled={busy} onclick={() => void save()}>
       {busy ? "Saving…" : collection ? "Save" : "Create collection"}
     </Button>
   </footer>
-</aside>
+</div>

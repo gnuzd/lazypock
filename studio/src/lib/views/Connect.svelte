@@ -1,33 +1,37 @@
 <script lang="ts">
+  import { z } from "zod";
   import { onMount } from "svelte";
   import { ArrowLeft, KeyRound, LoaderCircle, ShieldCheck, TriangleAlert } from "@lucide/svelte";
   import { app } from "$lib/state.svelte";
+  import { createForm } from "$lib/utils/form.svelte";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
 
-  let setupToken = $state("");
-  let deviceName = $state("Studio on this device");
-  let localError = $state("");
+  const form = createForm(
+    z.object({
+      setupToken: z
+        .string()
+        .trim()
+        .min(1, "Paste the setup token the server printed at its first start."),
+      deviceName: z
+        .string()
+        .trim()
+        .min(1, "Give this device a name, so the server can tell its devices apart."),
+    }),
+    { setupToken: "", deviceName: "Studio on this device" },
+    {
+      onSubmit: async (values) => {
+        await app.enroll(values.setupToken, values.deviceName);
+      },
+    },
+  );
 
   onMount(() => {
     if (app.step === "checking" && !app.health && !app.error) void app.check();
   });
 
   const clockHint = $derived(/timestamp|clock/i.test(app.error));
-  const shownError = $derived(localError || app.error);
-
-  async function enroll() {
-    localError = "";
-    if (!setupToken.trim()) {
-      localError = "Paste the setup token the server printed at its first start.";
-      return;
-    }
-    if (!deviceName.trim()) {
-      localError = "Give this device a name, so the server can tell its devices apart.";
-      return;
-    }
-    await app.enroll(setupToken, deviceName);
-  }
+  const shownError = $derived(app.error);
 </script>
 
 <main class="relative flex h-screen items-center justify-center bg-base-200 p-8">
@@ -52,14 +56,14 @@
       <li class="flex items-center gap-1.5">
         <span class="size-1.5 rounded-full bg-success"></span> Reach server
       </li>
-      <li class="h-px flex-1 bg-border"></li>
+      <li class="h-px flex-1 bg-base-content/25"></li>
       <li class="flex items-center gap-1.5" aria-current={app.step !== "enroll" ? "step" : undefined}>
-        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-success'}"></span>
+        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-base-content/25' : 'bg-success'}"></span>
         Verify device
       </li>
-      <li class="h-px flex-1 bg-border"></li>
+      <li class="h-px flex-1 bg-base-content/25"></li>
       <li class="flex items-center gap-1.5">
-        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-border-strong' : 'bg-success'}"></span>
+        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-base-content/25' : 'bg-success'}"></span>
         Enter
       </li>
     </ol>
@@ -83,13 +87,7 @@
         </div>
       </div>
     {:else if app.step === "enroll"}
-      <form
-        class="mt-7 flex flex-col gap-4"
-        onsubmit={(event) => {
-          event.preventDefault();
-          void enroll();
-        }}
-      >
+      <form class="mt-7 flex flex-col gap-4" use:form.enhance>
         <div class="rounded-md border border-base-300 bg-base-300 px-3 py-2.5">
           <p class="flex items-center gap-2 text-[12px] font-medium">
             <KeyRound size={14} class="text-primary" /> Enroll this device
@@ -103,20 +101,30 @@
           <span class="text-[13px] font-medium">Setup token</span>
           <Input
             mono
-            bind:value={setupToken}
+            bind:value={form.form.setupToken}
             placeholder="paste the token"
             spellcheck="false"
             autocomplete="off"
           />
+          {#if form.errors.setupToken}
+            <span class="text-[11px] leading-4 text-error">{form.errors.setupToken}</span>
+          {/if}
         </label>
 
         <label class="flex flex-col gap-1.5">
           <span class="text-[13px] font-medium">Device name</span>
-          <Input bind:value={deviceName} placeholder="Studio on this device" autocomplete="off" />
+          <Input
+            bind:value={form.form.deviceName}
+            placeholder="Studio on this device"
+            autocomplete="off"
+          />
+          {#if form.errors.deviceName}
+            <span class="text-[11px] leading-4 text-error">{form.errors.deviceName}</span>
+          {/if}
         </label>
 
-        <Button type="submit" disabled={app.busy} class="w-full">
-          {app.busy ? "Enrolling…" : "Enroll and sign in"}
+        <Button type="submit" disabled={form.submitting || app.busy} class="w-full">
+          {form.submitting || app.busy ? "Enrolling…" : "Enroll and sign in"}
         </Button>
       </form>
     {/if}
