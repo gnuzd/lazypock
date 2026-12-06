@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Braces, Calendar, ChevronDown, FileCode, Hash, Link, List, Mail, Plus, ToggleLeft, Type } from "@lucide/svelte";
+  import { Braces, Calendar, FileCode, Hash, Link, List, Mail, Plus, ToggleLeft, Type } from "@lucide/svelte";
   import Button from "$lib/components/ui/Button.svelte";
 
   let { onadd }: { onadd: (type: string) => void } = $props();
@@ -66,7 +66,6 @@
 >
   <Plus size={14} />
   <span>New field</span>
-  <ChevronDown size={13} class="text-muted" />
 </button>
 
 {#if open}

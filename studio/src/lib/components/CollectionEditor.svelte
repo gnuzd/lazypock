@@ -10,6 +10,7 @@
   import Input from "$lib/components/ui/Input.svelte";
   import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import FieldSettings from "$lib/components/FieldSettings.svelte";
+  import RuleField from "$lib/components/RuleField.svelte";
   import NewFieldButton from "$lib/components/NewFieldButton.svelte";
 
   let {
@@ -22,11 +23,11 @@
   } = $props();
 
   const RULES: { key: RuleKey; label: string }[] = [
-    { key: "listRule", label: "List" },
-    { key: "viewRule", label: "View" },
-    { key: "createRule", label: "Create" },
-    { key: "updateRule", label: "Update" },
-    { key: "deleteRule", label: "Delete" },
+    { key: "listRule", label: "List/Search rule" },
+    { key: "viewRule", label: "View rule" },
+    { key: "createRule", label: "Create rule" },
+    { key: "updateRule", label: "Update rule" },
+    { key: "deleteRule", label: "Delete rule" },
   ];
 
   // Only the types this server can create; the icons cover stored types too.
@@ -49,31 +50,6 @@
     return TYPES.find((entry) => entry.type === type)?.icon ?? Type;
   }
 
-  type RuleMode = "locked" | "public" | "custom";
-  type DraftRules = Record<RuleKey, { mode: RuleMode; value: string }>;
-  function draftRules(rules: RuleSet): DraftRules {
-    const draft = {} as DraftRules;
-    for (const { key } of RULES) {
-      const value = rules[key];
-      draft[key] =
-        value === null
-          ? { mode: "locked", value: "" }
-          : value === ""
-            ? { mode: "public", value: "" }
-            : { mode: "custom", value };
-    }
-    return draft;
-  }
-
-  function rulesFrom(draft: DraftRules): RuleSet {
-    const rules = {} as RuleSet;
-    for (const { key } of RULES) {
-      rules[key] =
-        draft[key].mode === "locked" ? null : draft[key].mode === "public" ? "" : draft[key].value;
-    }
-    return rules;
-  }
-
   let nextKey = 0;
 
   // The draft is seeded once and edited locally; save writes it back.
@@ -87,17 +63,17 @@
       .filter((field) => !field.system)
       .map((field) => draftField(field, `f${nextKey++}`)),
   );
-  let rules = $state(
-    draftRules(
-      initial?.rules ?? {
-        listRule: null,
-        viewRule: null,
-        createRule: null,
-        updateRule: null,
-        deleteRule: null,
-      },
-    ),
+  // null = superusers only, "" = public, anything else = the filter.
+  let rules = $state<RuleSet>(
+    initial?.rules ?? {
+      listRule: null,
+      viewRule: null,
+      createRule: null,
+      updateRule: null,
+      deleteRule: null,
+    },
   );
+  let showRulesInfo = $state(false);
   let tab = $state<"fields" | "rules">("fields");
   let error = $state("");
   let busy = $state(false);
@@ -206,14 +182,14 @@
             url,
             collection.name,
             next === collection.name ? null : next,
-            rulesFrom(rules),
+            rules,
             payload,
           )
         : await api.createCollection(url, {
             name: next,
             type,
             fields: payload,
-            rules: rulesFrom(rules),
+            rules: rules,
           });
       await app.loadCollections();
       app.collection = saved.name;
@@ -373,43 +349,54 @@
         order; the order is saved with the collection.
       </p>
     {:else}
-      <div class="flex flex-col divide-y divide-base-300 rounded-md border border-base-300">
-        {#each RULES as rule (rule.key)}
-          <div class="grid grid-cols-[64px_96px_1fr] items-center gap-2 px-3 py-2">
-            <span class="text-[12px] font-medium">{rule.label}</span>
-            <Dropdown
-              size="sm"
-              options={[
-                { value: "locked", label: "Locked" },
-                { value: "public", label: "Public" },
-                { value: "custom", label: "Custom" },
-              ]}
-              bind:value={rules[rule.key].mode}
-              clearable={false}
-              aria-label={`${rule.label} rule`}
-            />
-            {#if rules[rule.key].mode === "custom"}
-              <Input
-                class="h-7 text-[11px]"
-                mono
-                bind:value={rules[rule.key].value}
-                placeholder="id = @request.auth.id"
-                spellcheck="false"
-              />
-            {:else}
-              <span class="truncate text-[11px] text-muted-2">
-                {rules[rule.key].mode === "locked" ? "nobody" : "anybody"}
-              </span>
-            {/if}
+      <div class="flex flex-col gap-2">
+        <div class="flex items-start gap-2 text-[11px] leading-4 text-muted">
+          <span>
+            All rules follow the
+            <a
+              href="https://pocketbase.io/docs/api-rules-and-filters/"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-primary underline">PocketBase filter syntax and operators</a
+            >.
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="ml-auto h-auto px-1 text-[11px] hover:bg-transparent"
+            onclick={() => (showRulesInfo = !showRulesInfo)}
+          >
+            {showRulesInfo ? "Hide available fields" : "Show available fields"}
+          </Button>
+        </div>
+
+        {#if showRulesInfo}
+          <div class="flex flex-col gap-2 rounded-field border border-warning/30 bg-warning/10 p-3 text-[11px] leading-4">
+            <div>
+              <p>Record fields:</p>
+              <div class="mt-1 flex flex-wrap gap-1">
+                {#each fields.filter((field) => field.name.trim()) as field (field.key)}
+                  <code class="rounded-field bg-base-300 px-1 font-mono">{field.name}</code>
+                {/each}
+              </div>
+            </div>
+            <p>
+              Request fields: <code class="font-mono">@request.headers.*</code>,
+              <code class="font-mono">@request.query.*</code>,
+              <code class="font-mono">@request.body.*</code>,
+              <code class="font-mono">@request.auth.*</code>
+            </p>
+            <p>
+              Other collections: <code class="font-mono">@collection.NAME.*</code>
+            </p>
+            <p>Example: <code class="font-mono">@request.auth.id != ""</code></p>
           </div>
-        {/each}
-        {#if draggingKey && slot === fields.length}
-          <div class="mx-1 h-0.5 rounded-full bg-primary"></div>
         {/if}
+
+        {#each RULES as rule (rule.key)}
+          <RuleField label={rule.label} name={rule.key} bind:value={rules[rule.key]} />
+        {/each}
       </div>
-      <p class="mt-3 text-[11px] leading-4 text-muted-2">
-        Locked keeps everyone out, public lets anyone through, custom takes a filter expression.
-      </p>
     {/if}
   </div>
 

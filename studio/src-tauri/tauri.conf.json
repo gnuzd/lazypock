@@ -12,7 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "studio",
+        "title": "",
+        "titleBarStyle": "Overlay",
+        "transparent": true,
         "width": 800,
         "height": 600
       }
