@@ -17,10 +17,21 @@
     { name: "", url: "" },
     {
       onSubmit: async (values) => {
-        if (app.projects.some((project) => project.name.toLowerCase() === values.name.toLowerCase()))
-          return { success: false, errors: { name: `A project named ${values.name} is already here.` } };
+        if (
+          app.projects.some(
+            (project) =>
+              project.name.toLowerCase() === values.name.toLowerCase(),
+          )
+        )
+          return {
+            success: false,
+            errors: { name: `A project named ${values.name} is already here.` },
+          };
         try {
-          const project = await app.addProject(values.name, serverUrl(values.url));
+          const project = await app.addProject(
+            values.name,
+            serverUrl(values.url),
+          );
           form.reset();
           await app.open(project);
           return;
@@ -47,7 +58,9 @@
   }
 </script>
 
-<main class="relative flex h-screen items-center justify-center bg-base-200 p-8">
+<main
+  class="relative flex h-screen items-center justify-center bg-base-200 p-8"
+>
   <div
     class="fixed inset-0 bg-cover saturate-50"
     style="background-image: url({BgWelcome});"
@@ -72,12 +85,22 @@
         </p>
 
         <form class="mt-7 flex flex-col gap-4" use:form.enhance>
-          <h2 class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Add a project</h2>
+          <h2
+            class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
+          >
+            Add a project
+          </h2>
           <label class="flex flex-col gap-1.5">
             <span class="text-[13px] font-medium">Name</span>
-            <Input bind:value={form.form.name} placeholder="Production" autocomplete="off" />
+            <Input
+              bind:value={form.form.name}
+              placeholder="Production"
+              autocomplete="off"
+            />
             {#if form.errors.name}
-              <span class="text-[11px] leading-4 text-error">{form.errors.name}</span>
+              <span class="text-[11px] leading-4 text-error"
+                >{form.errors.name}</span
+              >
             {/if}
           </label>
           <label class="flex flex-col gap-1.5">
@@ -90,11 +113,15 @@
               autocomplete="off"
             />
             {#if form.errors.url}
-              <span class="text-[11px] leading-4 text-error">{form.errors.url}</span>
+              <span class="text-[11px] leading-4 text-error"
+                >{form.errors.url}</span
+              >
             {/if}
           </label>
           {#if form.errors._form}
-            <p class="rounded-md bg-error/10 px-3 py-2 text-[12px] leading-4 text-error">
+            <p
+              class="rounded-md bg-error/10 px-3 py-2 text-[12px] leading-4 text-error"
+            >
               {form.errors._form}
             </p>
           {/if}
@@ -111,9 +138,14 @@
     </section>
 
     <section class="flex min-w-0 flex-1 flex-col">
-      <header class="flex items-center gap-3 border-b border-base-300 px-6 py-4">
+      <header
+        class="flex items-center gap-3 border-b border-base-300 px-6 py-4"
+      >
         <h2 class="text-[13px] font-semibold">Recent servers</h2>
-        <span class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted">{app.projects.length}</span>
+        <span
+          class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted"
+          >{app.projects.length}</span
+        >
         <Input
           class="ml-auto h-7 w-[180px] text-[12px]"
           bind:value={filter}
@@ -151,7 +183,12 @@
         {:else}
           <ul class="flex flex-col gap-1">
             {#each matching as project (project.url)}
-              <li class="group flex items-center gap-3 rounded-field px-3 py-2.5 hover:bg-base-300">
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+              <li
+                class="group flex items-center gap-3 rounded-field px-3 py-2.5 hover:bg-base-200"
+                onclick={() => app.open(project)}
+              >
                 <span
                   class="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-[12px] font-semibold text-primary"
                 >
@@ -163,11 +200,6 @@
                     {project.url}
                   </p>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onclick={() => void app.open(project)}>Open</Button
-                >
                 <button
                   class="grid size-[26px] place-items-center rounded-field text-muted opacity-0 transition-colors group-hover:opacity-100 hover:bg-base-300 hover:text-base-content"
                   title={`Remove ${project.name}`}

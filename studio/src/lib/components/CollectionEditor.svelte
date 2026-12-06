@@ -8,6 +8,7 @@
   import { draftField, fieldOptions, type DraftField } from "$lib/fieldDraft";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
+  import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import FieldSettings from "$lib/components/FieldSettings.svelte";
   import NewFieldButton from "$lib/components/NewFieldButton.svelte";
 
@@ -291,15 +292,19 @@
                 spellcheck="false"
               />
               {#if field.type === "select"}
-                <select
-                  class="h-7 w-[76px] rounded-field border border-base-300 bg-base-100 px-1 text-[11px] text-base-content focus:border-primary focus:outline-none disabled:border-transparent disabled:bg-transparent disabled:opacity-60"
-                  bind:value={field.multiselect}
-                  disabled={locked}
-                  title="Single value or a list"
-                >
-                  <option value="single">single</option>
-                  <option value="multi">multi</option>
-                </select>
+                <div class="w-[86px] shrink-0">
+                  <Dropdown
+                    size="sm"
+                    options={[
+                      { value: "single", label: "single" },
+                      { value: "multi", label: "multi" },
+                    ]}
+                    bind:value={field.multiselect}
+                    clearable={false}
+                    disabled={locked}
+                    aria-label="Single value or a list"
+                  />
+                </div>
               {/if}
               <button
                 type="button"
@@ -347,12 +352,17 @@
         {#each RULES as rule (rule.key)}
           <div class="grid grid-cols-[64px_96px_1fr] items-center gap-2 px-3 py-2">
             <span class="text-[12px] font-medium">{rule.label}</span>
-            <select class="h-7 w-full rounded-field border border-base-300 bg-base-100 px-1.5 text-[11px] text-base-content focus:border-primary focus:outline-none"
-            bind:value={rules[rule.key].mode}>
-              <option value="locked">Locked</option>
-              <option value="public">Public</option>
-              <option value="custom">Custom</option>
-            </select>
+            <Dropdown
+              size="sm"
+              options={[
+                { value: "locked", label: "Locked" },
+                { value: "public", label: "Public" },
+                { value: "custom", label: "Custom" },
+              ]}
+              bind:value={rules[rule.key].mode}
+              clearable={false}
+              aria-label={`${rule.label} rule`}
+            />
             {#if rules[rule.key].mode === "custom"}
               <Input
                 class="h-7 text-[11px]"

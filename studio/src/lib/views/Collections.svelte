@@ -9,7 +9,8 @@
   function edit(name: string | null) {
     const collection = name ? (app.collections.find((entry) => entry.name === name) ?? null) : null;
     drawer.open(CollectionEditor, {
-      size: "xl",
+      size: "md
+      ",
       title: collection ? `Edit ${collection.name}` : "New collection",
       flush: true,
       props: { collection },
@@ -41,11 +42,15 @@
     {#if !app.collectionsLoaded}
       <p class="text-[13px] text-muted">Loading collections…</p>
     {:else if app.collections.length === 0}
-      <div class="flex h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-base-300 text-center">
+      <div
+        class="flex h-[320px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-base-300 text-center"
+      >
         <Database size={28} class="text-muted-2" />
         <div>
           <p class="text-[13px] font-medium">No collections yet</p>
-          <p class="mt-1 text-[12px] text-muted">Create the first table for this project.</p>
+          <p class="mt-1 text-[12px] text-muted">
+            Create the first table for this project.
+          </p>
         </div>
         <Button variant="outline" size="sm" onclick={() => edit(null)}>
           <Plus size={13} /> New collection
@@ -62,10 +67,17 @@
           >
             <div class="flex items-start gap-2">
               <div class="min-w-0 flex-1">
-                <h2 class="truncate text-[13px] font-semibold">{collection.name}</h2>
-                <p class="mt-0.5 text-[11px] text-muted">{ruleSummary(collection)}</p>
+                <h2 class="truncate text-[13px] font-semibold">
+                  {collection.name}
+                </h2>
+                <p class="mt-0.5 text-[11px] text-muted">
+                  {ruleSummary(collection)}
+                </p>
               </div>
-              <span class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted">{collection.type}</span>
+              <span
+                class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted"
+                >{collection.type}</span
+              >
               <button
                 class="grid size-[26px] place-items-center rounded-field text-muted opacity-0 transition-colors group-hover:opacity-100 hover:bg-base-300 hover:text-base-content"
                 title={`Edit ${collection.name}`}
@@ -79,17 +91,27 @@
             <dl class="mt-4 grid grid-cols-2 gap-2 text-[11px]">
               <div class="rounded-field bg-base-300 px-2.5 py-2">
                 <dt class="text-muted">Fields</dt>
-                <dd class="mt-0.5 font-mono text-[12px] text-base-content">{collection.fields.length}</dd>
+                <dd class="mt-0.5 font-mono text-[12px] text-base-content">
+                  {collection.fields.length}
+                </dd>
               </div>
               <div class="rounded-field bg-base-300 px-2.5 py-2">
                 <dt class="text-muted">Type</dt>
-                <dd class="mt-0.5 font-mono text-[12px] text-base-content">{collection.type}</dd>
+                <dd class="mt-0.5 font-mono text-[12px] text-base-content">
+                  {collection.type}
+                </dd>
               </div>
             </dl>
 
             <ul class="mt-3 flex flex-wrap gap-1">
-              {#each collection.fields.filter((field) => !field.system).slice(0, 5) as field (field.id)}
-                <li class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted">{field.name}</li>
+              {#each collection.fields
+                .filter((field) => !field.system)
+                .slice(0, 5) as field (field.id)}
+                <li
+                  class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted"
+                >
+                  {field.name}
+                </li>
               {/each}
               {#if collection.fields.filter((field) => !field.system).length === 0}
                 <li class="text-[11px] text-muted-2">No custom fields</li>
