@@ -81,14 +81,16 @@
                 class="inline-flex h-5 items-center rounded-field bg-base-300 px-1.5 text-[11px] font-semibold text-muted"
                 >{collection.type}</span
               >
-              <button
-                class="grid size-[26px] place-items-center rounded-field text-muted opacity-0 transition-colors group-hover:opacity-100 hover:bg-base-300 hover:text-base-content"
+              <Button
+                variant="ghost"
+                size="sm"
+                class="size-[26px] px-0 text-muted opacity-0 group-hover:opacity-100"
                 title={`Edit ${collection.name}`}
                 aria-label={`Edit ${collection.name}`}
                 onclick={() => edit(collection.name)}
               >
                 <Pencil size={13} />
-              </button>
+              </Button>
             </div>
 
             <dl class="mt-4 grid grid-cols-2 gap-2 text-[11px]">
