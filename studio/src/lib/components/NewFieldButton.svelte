@@ -1,11 +1,23 @@
 <script lang="ts">
-  import { Braces, Calendar, FileCode, Hash, Link, List, Mail, Plus, ToggleLeft, Type } from "@lucide/svelte";
+  import {
+    Braces,
+    Calendar,
+    FileCode,
+    File as FileIcon,
+    GitBranch,
+    Hash,
+    Link,
+    List,
+    Mail,
+    MapPin,
+    Plus,
+    ToggleLeft,
+    Type,
+  } from "@lucide/svelte";
   import Button from "$lib/components/ui/Button.svelte";
 
   let { onadd }: { onadd: (type: string) => void } = $props();
 
-  // Only the types this server can create: file, relation and geoPoint are
-  // rejected by the db.
   const TYPES = [
     { type: "text", label: "Text", icon: Type },
     { type: "editor", label: "Editor", icon: FileCode },
@@ -16,9 +28,12 @@
     { type: "date", label: "Date", icon: Calendar },
     { type: "select", label: "Select", icon: List },
     { type: "json", label: "JSON", icon: Braces },
+    { type: "file", label: "File", icon: FileIcon },
+    { type: "relation", label: "Relation", icon: GitBranch },
+    { type: "geoPoint", label: "Geo point", icon: MapPin },
   ] as const;
 
-  const PALETTE = 124; // px: three rows of the grid plus its padding
+  const PALETTE = 136; // px: four rows of the grid plus its padding
 
   let open = $state(false);
   let place = $state({ left: 0, top: 0, width: 0 });

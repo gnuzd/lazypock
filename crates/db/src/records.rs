@@ -167,7 +167,7 @@ use crate::params::typed;
 use crate::schema::{CREDENTIAL_COLUMNS, Field};
 use crate::types::FieldType;
 use lazypock_core::id::new_id;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use tokio_postgres::Transaction;
 
 /// A column the caller supplies directly (credentials the API prepared), as
@@ -490,6 +490,8 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
             }
             s.to_string()
         }
+        FieldType::Relation | FieldType::File => refs(f, v)?,
+        FieldType::GeoPoint => geo_point(name, v)?,
         FieldType::Json => {
             let s = v.to_string();
             if let Some(max) = f.options.get("maxSize").and_then(Value::as_u64) {
@@ -503,9 +505,147 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
     }))
 }
 
+/// A relation's record ids, or a file field's `_files` ids, as one text value.
+fn refs(f: &Field, v: &Value) -> Result<String> {
+    let name = f.name.as_str();
+    if crate::types::is_multiple(&f.options) {
+        let items = v
+            .as_array()
+            .ok_or_else(|| bad(format!("{name} must be a list of ids")))?;
+        if f.required && items.is_empty() {
+            return Err(bad(format!("{name} is required")));
+        }
+        let max = f
+            .options
+            .get("maxSelect")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::MAX);
+        if items.len() as u64 > max {
+            return Err(bad(format!("{name} allows at most {max} ids")));
+        }
+        let mut out = String::from("{");
+        for (i, item) in items.iter().enumerate() {
+            let s = item
+                .as_str()
+                .ok_or_else(|| bad(format!("{name} must be a list of ids")))?;
+            if i > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(&s.replace('\\', "\\\\").replace('"', "\\\""));
+            out.push('"');
+        }
+        out.push('}');
+        Ok(out)
+    } else {
+        let s = v
+            .as_str()
+            .ok_or_else(|| bad(format!("{name} must be an id")))?;
+        if f.required && s.is_empty() {
+            return Err(bad(format!("{name} is required")));
+        }
+        Ok(s.to_string())
+    }
+}
+
+/// A GeoJSON point, normalised so two equal points compare equal in filters.
+fn geo_point(name: &str, v: &Value) -> Result<String> {
+    let wrong = || {
+        bad(format!(
+            "{name} must be a GeoJSON point like {{\"type\":\"Point\",\"coordinates\":[lon,lat]}}"
+        ))
+    };
+    let point = v.as_object().ok_or_else(wrong)?;
+    if point.get("type").and_then(Value::as_str) != Some("Point") {
+        return Err(wrong());
+    }
+    let coords = point
+        .get("coordinates")
+        .and_then(Value::as_array)
+        .ok_or_else(wrong)?;
+    let (Some(lon), Some(lat)) = (coords.first().and_then(Value::as_f64), coords.get(1).and_then(Value::as_f64)) else {
+        return Err(wrong());
+    };
+    if coords.len() != 2 || !(-180.0..=180.0).contains(&lon) || !(-90.0..=90.0).contains(&lat) {
+        return Err(wrong());
+    }
+    // The coordinates are kept as sent, so `[1, 2]` does not come back as `[1.0, 2.0]`.
+    Ok(json!({"type": "Point", "coordinates": [&coords[0], &coords[1]]}).to_string())
+}
+
+/// `image/*` matches `image/png`; anything else is an exact match.
+fn mime_listed(pattern: &str, mime: &str) -> bool {
+    match pattern.split_once('/') {
+        Some((kind, "*")) => mime.starts_with(&format!("{kind}/")),
+        _ => pattern.eq_ignore_ascii_case(mime),
+    }
+}
+
 fn object(body: &Value) -> Result<&Map<String, Value>> {
     body.as_object()
         .ok_or_else(|| bad("the request body must be a JSON object"))
+}
+
+/// A relation id must name a live record in the collection its `collectionName`
+/// option names; a file id must name a live `_files` row, within `maxSize` and
+/// `mimeTypes`.
+///
+/// shortcut: these lookups run with the caller's RLS, so a record the caller cannot
+/// see counts as missing; switch to an owner-role lookup when relations must cross
+/// policies.
+async fn check_refs(tx: &Transaction<'_>, given: &[(&Field, &Value)]) -> Result<()> {
+    for (f, v) in given {
+        if !matches!(f.ty, FieldType::Relation | FieldType::File) {
+            continue;
+        }
+        let name = f.name.as_str();
+        let ids: Vec<&str> = match v {
+            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+            Value::String(s) => vec![s.as_str()],
+            _ => continue,
+        };
+        for id in ids.iter().filter(|s| !s.is_empty()) {
+            if f.ty == FieldType::File {
+                let rows = run(
+                    tx,
+                    "select \"mime_type\", \"size\" from \"_files\" where \"filename\" = $1::text",
+                    &[Some(id.to_string())],
+                )
+                .await?;
+                // Records hold the file name, as PocketBase does; the id stays internal.
+                let Some(row) = rows.first() else {
+                    return Err(bad(format!("{name}: no file {id:?}")));
+                };
+                let mime: String = row.get(0);
+                let size: i64 = row.get(1);
+                let max = f
+                    .options
+                    .get("maxSize")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(u64::MAX);
+                if size as u64 > max {
+                    return Err(bad(format!("{name}: {id:?} is larger than {max} bytes")));
+                }
+                let allowed = option_list(f, "mimeTypes");
+                if !allowed.is_empty() && !allowed.iter().any(|p| mime_listed(p, &mime)) {
+                    return Err(bad(format!("{name}: {mime} is not an allowed file type")));
+                }
+                continue;
+            }
+            let target = f
+                .options
+                .get("collectionName")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad(format!("{name} has no target collection")))?;
+            let table = crate::Ident::new(target)
+                .map_err(|_| bad(format!("{name} names a collection that is not valid")))?;
+            let sql = format!("select 1 from {} where \"id\" = $1::text", table.quoted());
+            if run(tx, &sql, &[Some(id.to_string())]).await?.is_empty() {
+                return Err(bad(format!("{name}: no record {id:?} in {target}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Check the body against the writable fields; unknown keys are an error, so a
@@ -587,6 +727,7 @@ pub async fn create(
     }
     let body = object(body)?;
     let given = checked(c, body, true)?;
+    check_refs(tx, &given).await?;
 
     let id = match body.get("id") {
         None => new_id(),
@@ -650,6 +791,7 @@ pub async fn update(
         return Err(bad("views are read-only"));
     }
     let given = checked(c, object(body)?, false)?;
+    check_refs(tx, &given).await?;
 
     let mut sets = vec!["\"updated\" = now()".to_string()];
     let mut marks = vec!["$1::text".to_string()];
@@ -808,7 +950,6 @@ pub async fn delete_as(db: &Db, c: &Collection, ctx: &RequestContext, id: &str) 
 mod write_tests {
     use super::*;
     use crate::types::CollectionType;
-    use serde_json::json;
 
     fn field(name: &str, ty: FieldType, required: bool, options: Value) -> Field {
         let mut f = Field::new(name, ty).unwrap();
@@ -911,6 +1052,44 @@ mod write_tests {
         assert_eq!(text("ok", json!(true)).unwrap().as_deref(), Some("true"));
         assert!(text("ok", json!("true")).is_err());
         assert_eq!(text("views", json!(null)).unwrap(), None);
+    }
+
+    #[test]
+    fn relation_file_and_point_values_are_converted() {
+        let with = |ty, options| {
+            let mut f = Field::new("x", ty).unwrap();
+            f.options = options;
+            f
+        };
+        let rel = with(FieldType::Relation, json!({"collectionName": "users"}));
+        assert_eq!(refs(&rel, &json!("abc")).unwrap(), "abc");
+        assert!(refs(&rel, &json!(5)).is_err(), "ids are strings");
+        let mut rel = rel;
+        rel.required = true;
+        assert!(refs(&rel, &json!("")).is_err(), "required means non-empty");
+        let many = with(
+            FieldType::Relation,
+            json!({"collectionName": "users", "maxSelect": 2}),
+        );
+        assert_eq!(refs(&many, &json!(["a", "b"])).unwrap(), r#"{"a","b"}"#);
+        assert!(refs(&many, &json!(["a", "b", "c"])).is_err(), "maxSelect");
+        let file = with(FieldType::File, json!({"maxSelect": 2}));
+        assert_eq!(refs(&file, &json!(["x.webp"])).unwrap(), r#"{"x.webp"}"#);
+
+        let point = |v: Value| serde_json::from_str::<Value>(&geo_point("p", &v).unwrap()).unwrap();
+        assert_eq!(
+            point(json!({"type": "Point", "coordinates": [1.5, -2]})),
+            json!({"type": "Point", "coordinates": [1.5, -2]})
+        );
+        assert!(geo_point("p", &json!({"type": "LineString", "coordinates": [0, 0]})).is_err());
+        assert!(geo_point("p", &json!({"type": "Point", "coordinates": [200, 0]})).is_err());
+        assert!(geo_point("p", &json!({"type": "Point", "coordinates": [1, 2, 3]})).is_err());
+        assert!(geo_point("p", &json!([1, 2])).is_err());
+
+        assert!(mime_listed("image/*", "image/png"));
+        assert!(mime_listed("application/pdf", "application/pdf"));
+        assert!(!mime_listed("image/*", "text/plain"));
+        assert!(!mime_listed("application/pdf", "image/png"));
     }
 
     #[test]

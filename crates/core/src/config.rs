@@ -23,6 +23,9 @@ pub struct Config {
     /// Where the enrolled device keys and the one-time setup token are kept.
     pub state_file: PathBuf,
 
+    /// Where uploaded files are stored (`/api/files`). Local disk only for now.
+    pub files_dir: PathBuf,
+
     pub log_level: LogLevel,
     pub log_format: LogFormat,
 }
@@ -45,6 +48,10 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("lazypock-state.json"));
 
+        let files_dir = env::var("LAZYPOCK_FILES_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("files"));
+
         let database_url = env::var("LAZYPOCK_DATABASE_URL")
             .map_err(|_| Error::Config("LAZYPOCK_DATABASE_URL is required".to_string()))?;
 
@@ -66,6 +73,7 @@ impl Config {
             database_url,
             pool_size,
             state_file,
+            files_dir,
             log_level,
             log_format,
         })

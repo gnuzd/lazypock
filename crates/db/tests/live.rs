@@ -251,10 +251,94 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     assert!(user.get("password_hash").is_none(), "{user}");
     store.delete(&Ident::new("users").unwrap()).await.unwrap();
 
+    // ---- relation, geoPoint and file fields ---------------------------------
+    let mut location = field("location", FieldType::GeoPoint, false);
+    location.options = json!({});
+    let mut rel = field("rel", FieldType::Relation, false);
+    rel.options = json!({"collectionName": "notes"});
+    let mut photo = field("photo", FieldType::File, false);
+    photo.options = json!({"maxSize": 1024, "mimeTypes": ["image/*"]});
+    let notes = Ident::new("notes").unwrap();
+    store.add_field(&notes, &location).await.unwrap();
+    store.add_field(&notes, &rel).await.unwrap();
+    store.add_field(&notes, &photo).await.unwrap();
+    let linked = store.cache().get("notes").unwrap();
+
+    let point = json!({"type": "Point", "coordinates": [10.5, -20]});
+    let with_rel = records::create_as(
+        &db,
+        &linked,
+        &owner,
+        &json!({"title": "linked", "location": point, "rel": mine["id"]}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(with_rel["location"], point, "GeoJSON round trip");
+
+    // A relation must name a live record in the target collection.
+    assert!(
+        records::create_as(
+            &db,
+            &linked,
+            &owner,
+            &json!({"title": "dangling", "rel": "aaaaaaaaaaaaaaa"}),
+            &[],
+        )
+        .await
+        .is_err(),
+        "a relation to a missing record is refused"
+    );
+
+    // A file field holds the name of a `_files` row, within its size and types.
+    let stored = "ab12cd34ef56ghi.webp";
+    lazypock_db::files::insert(
+        &db,
+        &lazypock_db::files::NewFile {
+            filename: stored,
+            extension: "webp",
+            mime_type: "image/webp",
+            size: 10,
+            storage_path: "notes/ab12cd34ef56ghi.webp",
+            collection_name: "notes",
+            record_id: &with_rel["id"].as_str().unwrap().to_string(),
+            field_name: "photo",
+            origin: "field",
+            width: Some(4),
+            height: Some(4),
+            uploaded_by: "",
+        },
+        &lazypock_db::files::next_id(),
+    )
+    .await
+    .unwrap();
+    let with_photo = records::create_as(
+        &db,
+        &linked,
+        &owner,
+        &json!({"title": "pictured", "photo": stored}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(with_photo["photo"], json!(stored));
+    assert!(
+        records::create_as(
+            &db,
+            &linked,
+            &owner,
+            &json!({"title": "nameless", "photo": "nope.webp"}),
+            &[],
+        )
+        .await
+        .is_err(),
+        "a file that does not exist is refused"
+    );
+
     // ---- delete a collection: the table goes with it -------------------------
     store.delete(&Ident::new("notes").unwrap()).await.unwrap();
     assert!(store.cache().snapshot().get("notes").is_none());
-    let gone = records::list_as(&db, notes, &owner, &ListParams::default()).await;
+    let gone = records::list_as(&db, &linked, &owner, &ListParams::default()).await;
     assert!(gone.is_err(), "the dropped table is gone for good");
 
     // The cache knows no collection is left.

@@ -1,6 +1,7 @@
 pub mod collections;
 pub mod ddl;
 pub mod error;
+pub mod files;
 pub mod filter;
 pub mod ident;
 pub mod migrate;

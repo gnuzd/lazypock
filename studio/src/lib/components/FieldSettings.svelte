@@ -3,6 +3,8 @@
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import type { DraftField } from "$lib/fieldDraft";
+  import { app } from "$lib/state.svelte";
+  import Dropdown from "$lib/components/ui/Dropdown.svelte";
 
   let {
     field,
@@ -17,7 +19,11 @@
   } = $props();
 
   // PocketBase's panel shows Required for the types that can be empty.
-  const needsRequired = () => ["text", "editor", "email", "url", "select"].includes(field.type);
+  const needsRequired = () =>
+    ["text", "editor", "email", "url", "select", "relation", "file"].includes(field.type);
+
+  // A relation may point at any collection; by name, which is how the db stores it.
+  const targets = $derived(app.collections.map((entry) => ({ value: entry.name, label: entry.name })));
 
   const card = "flex flex-col gap-1 rounded-md border border-base-300/60 bg-base-100 p-2";
   const label = "text-[11px] font-medium text-base-content/80";
@@ -198,6 +204,74 @@
         placeholder="No limit"
       />
     </label>
+  {:else if field.type === "relation"}
+    <div class="grid grid-cols-2 gap-2">
+      <label class="{card} col-span-2">
+        <span class={label}>Target collection</span>
+        <Dropdown
+          size="sm"
+          options={targets}
+          bind:value={field.collection}
+          clearable={false}
+          disabled={locked}
+          placeholder="Pick a collection"
+          aria-label="Target collection"
+        />
+      </label>
+      {#if field.multiselect === "multi"}
+        <label class={card}>
+          <span class={label}>Max select</span>
+          <Input
+            class={input}
+            type="number"
+            min="2"
+            bind:value={field.maxSelect}
+            disabled={locked}
+            placeholder="Unlimited"
+          />
+        </label>
+      {/if}
+    </div>
+  {:else if field.type === "file"}
+    <div class="grid grid-cols-2 gap-2">
+      <label class={card}>
+        <span class={label}>Max size (bytes)</span>
+        <Input
+          class={input}
+          type="number"
+          min="0"
+          bind:value={field.maxSize}
+          disabled={locked}
+          placeholder="No limit"
+        />
+      </label>
+      {#if field.multiselect === "multi"}
+        <label class={card}>
+          <span class={label}>Max files</span>
+          <Input
+            class={input}
+            type="number"
+            min="2"
+            bind:value={field.maxSelect}
+            disabled={locked}
+            placeholder="Unlimited"
+          />
+        </label>
+      {/if}
+      <label class="{card} col-span-2">
+        <span class={label}>Allowed types</span>
+        <Input
+          class="{input} font-mono"
+          bind:value={field.mimeTypes}
+          disabled={locked}
+          placeholder="image/*, application/pdf"
+        />
+      </label>
+    </div>
+  {:else if field.type === "geoPoint"}
+    <p class="text-[11px] leading-4 text-muted-2">
+      A GeoJSON Point object with two coordinates, longitude first.
+    </p>
   {/if}
 
   <label class={card}>

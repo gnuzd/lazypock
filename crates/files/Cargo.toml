@@ -1,0 +1,22 @@
+[package]
+name = "lazypock-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description.workspace = true
+
+[dependencies]
+lazypock-core = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+# Decoding and the WebP variants; no C library, so a static build stays one file.
+image = { version = "0.25", default-features = false, features = [
+    "jpeg",
+    "png",
+    "gif",
+    "webp",
+] }

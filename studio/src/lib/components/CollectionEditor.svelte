@@ -30,7 +30,7 @@
     { key: "deleteRule", label: "Delete rule" },
   ];
 
-  // Only the types this server can create; the icons cover stored types too.
+  // Every type the server can store; the palette only offers the creatable ones.
   const TYPES = [
     { type: "text", label: "Text", icon: Type },
     { type: "editor", label: "Editor", icon: FileCode },
@@ -288,7 +288,7 @@
                 placeholder="field_name"
                 spellcheck="false"
               />
-              {#if field.type === "select"}
+              {#if field.type === "select" || field.type === "relation" || field.type === "file"}
                 <div class="w-[86px] shrink-0">
                   <Dropdown
                     size="sm"

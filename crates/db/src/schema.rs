@@ -237,6 +237,22 @@ impl Collection {
                 return Err(error::invalid_schema(format!("duplicate field {name:?}")));
             }
             f.ty.column_type(&f.options)?;
+            if f.ty == FieldType::Relation {
+                let target = f.options.get("collectionName").and_then(Value::as_str);
+                match target.map(Ident::new) {
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => {
+                        return Err(error::invalid_schema(format!(
+                            "{name:?} names an invalid collection"
+                        )));
+                    }
+                    None => {
+                        return Err(error::invalid_schema(format!(
+                            "{name:?} needs a `collectionName` option"
+                        )));
+                    }
+                }
+            }
             if f.ty == FieldType::Password {
                 return Err(error::invalid_schema(
                     "password fields are reserved for auth collections",

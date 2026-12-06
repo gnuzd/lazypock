@@ -164,7 +164,11 @@ pub fn add_column(table: &Ident, f: &Field) -> Result<Vec<String>> {
             FieldType::Bool => "false",
             FieldType::Date => "now()",
             FieldType::Json => "'{}'::jsonb",
-            FieldType::Select if crate::types::is_multiple(&f.options) => "'{}'::text[]",
+            FieldType::Select | FieldType::Relation | FieldType::File
+                if crate::types::is_multiple(&f.options) =>
+            {
+                "'{}'::text[]"
+            }
             _ => "''",
         };
         col.not_null().default(Expr::cust(zero));
@@ -277,7 +281,7 @@ mod tests {
     #[test]
     fn unsupported_types_cannot_be_created() {
         let mut c = Collection::new("posts", CollectionType::Base).unwrap();
-        c.fields = vec![Field::new("r", FieldType::Relation).unwrap()];
+        c.fields = vec![Field::new("r", FieldType::Autodate).unwrap()];
         assert!(create_table(&c).is_err());
     }
 

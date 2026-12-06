@@ -154,9 +154,11 @@ impl FieldType {
             Self::Select if is_multiple(options) => "text[]",
             Self::Select => "text",
             Self::Json => "jsonb",
-            Self::File => return unsupported("file"),
-            Self::Relation => return unsupported("relation"),
-            Self::GeoPoint => return unsupported("geoPoint"),
+            Self::GeoPoint => "jsonb",
+            Self::Relation if is_multiple(options) => "text[]",
+            Self::Relation => "text",
+            Self::File if is_multiple(options) => "text[]",
+            Self::File => "text",
             Self::Autodate => return unsupported("autodate"),
         })
     }
@@ -171,6 +173,7 @@ impl FieldType {
             Self::Bool => Some(Kind::Bool),
             Self::Date | Self::Autodate => Some(Kind::Date),
             Self::Json | Self::GeoPoint => Some(Kind::Json),
+            Self::Relation | Self::File if !is_multiple(options) => Some(Kind::Text),
             Self::Select | Self::File | Self::Relation | Self::Password => None,
         }
     }
@@ -229,7 +232,25 @@ mod tests {
             FieldType::Number.kind(&json!({"onlyInt": true})),
             Some(Kind::Int)
         );
-        assert!(FieldType::Relation.column_type(&json!({})).is_err());
+        assert_eq!(
+            FieldType::Relation.column_type(&json!({"collectionName": "users"})).unwrap(),
+            "text"
+        );
+        assert_eq!(
+            FieldType::Relation
+                .column_type(&json!({"collectionName": "users", "maxSelect": 10}))
+                .unwrap(),
+            "text[]"
+        );
+        assert_eq!(
+            FieldType::File.column_type(&json!({})).unwrap(),
+            "text"
+        );
+        assert_eq!(
+            FieldType::File.column_type(&json!({"maxSelect": 5})).unwrap(),
+            "text[]"
+        );
+        assert!(FieldType::Autodate.column_type(&json!({})).is_err());
         assert_eq!(
             FieldType::Select
                 .column_type(&json!({"maxSelect": 3}))
