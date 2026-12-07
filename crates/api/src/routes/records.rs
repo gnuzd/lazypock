@@ -35,7 +35,7 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
     )
     .route(
         "/api/collections/{collection}/records/{id}",
-        patch(update).delete(remove),
+        get(find).patch(update).delete(remove),
     )
 }
 
@@ -93,6 +93,18 @@ async fn list(
         "totalItems": page.total_items,
         "items": page.items,
     })))
+}
+
+async fn find(
+    State(state): State<AppState>,
+    Path((collection, id)): Path<(String, String)>,
+) -> ApiResult<axum::Json<Value>> {
+    let schema = schema(&state, &collection)?;
+    // A row the view rule hides is not there at all, the same answer as a bad id.
+    records::view_as(&state.db, &schema, &context(), &id)
+        .await?
+        .map(ok)
+        .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())
 }
 
 async fn create(

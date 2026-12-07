@@ -89,7 +89,7 @@ async fn records_are_served_by_name_and_governed_by_rules() {
         )
         .await
         .unwrap();
-    records::create_as(
+    let locked_id = records::create_as(
         &db,
         &locked,
         &RequestContext::owner(),
@@ -97,7 +97,10 @@ async fn records_are_served_by_name_and_governed_by_rules() {
         &[],
     )
     .await
-    .unwrap();
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let dir = std::env::temp_dir().join(format!("lazypock-api-records-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -142,6 +145,10 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     assert_eq!(listed.1["data"]["items"][0]["title"], json!("one"));
 
     let path = format!("/api/collections/notes/records/{id}");
+    let found = call(&app, "GET", &path, None).await;
+    assert_eq!(found.0, StatusCode::OK);
+    assert_eq!(found.1["data"]["id"], json!(id));
+
     let updated = call(&app, "PATCH", &path, Some(json!({"title": "two"}))).await;
     assert_eq!(updated.0, StatusCode::OK);
     assert_eq!(updated.1["data"]["title"], json!("two"));
@@ -151,11 +158,23 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     assert_eq!(deleted.1["data"]["deleted"], json!(true));
     let again = call(&app, "DELETE", &path, None).await;
     assert_eq!(again.0, StatusCode::NOT_FOUND);
+    let gone = call(&app, "GET", &path, None).await;
+    assert_eq!(gone.0, StatusCode::NOT_FOUND);
 
     // Locked collection: the rule hides the row and refuses the insert.
     let hidden = call(&app, "GET", "/api/collections/locked/records", None).await;
     assert_eq!(hidden.0, StatusCode::OK);
     assert_eq!(hidden.1["data"]["totalItems"], json!(0));
+    // The row exists and its id is known, but a missing view rule hides it.
+    let hidden_by_id = call(
+        &app,
+        "GET",
+        &format!("/api/collections/locked/records/{locked_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(hidden_by_id.0, StatusCode::NOT_FOUND);
+
     let refused = call(
         &app,
         "POST",

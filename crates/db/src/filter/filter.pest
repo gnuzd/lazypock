@@ -1,4 +1,4 @@
-// Filter grammar (PocketBase-flavoured subset).
+// Filter grammar.
 //   title ~ 'rust' && (views > 10 || featured = true) && owner = @request.auth.id
 // `&&` binds tighter than `||`; that precedence is applied in mod.rs.
 

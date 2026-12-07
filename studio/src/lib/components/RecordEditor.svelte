@@ -49,7 +49,8 @@
       return Array.isArray(value) ? value.map(String) : [];
     }),
   );
-  let error = $state("");
+  /** A problem with one field's value, shown under that field. */
+  let problems = $state<Record<string, string>>({});
   let busy = $state(false);
   let confirming = $state(false);
 
@@ -71,6 +72,10 @@
       : [];
   }
 
+  /** What `convert` returns for a value the server would take as absent. */
+  const missing = (value: unknown) =>
+    value === null || value === "" || (Array.isArray(value) && value.length === 0);
+
   function blank(value: string): boolean {
     return value.trim() === "";
   }
@@ -87,7 +92,7 @@
     switch (field.type) {
       case "number": {
         const value = Number(text);
-        if (!Number.isFinite(value)) throw new Error(`${name} must be a number`);
+        if (!Number.isFinite(value)) throw new Error("Enter a number.");
         return value;
       }
       case "json":
@@ -95,7 +100,7 @@
         try {
           return JSON.parse(text);
         } catch {
-          throw new Error(`${name} must be valid JSON`);
+          throw new Error("Enter valid JSON.");
         }
       case "relation":
         return allows(field, "maxSelect") ? text.split(/[\s,]+/).filter(Boolean) : text;
@@ -104,20 +109,38 @@
     }
   }
 
-  async function save() {
+  $effect(() => {
+    // Read every draft value so any edit runs this; untrack keeps `problems` out.
+    for (const field of fields) void [texts[field.name], flags[field.name], lists[field.name]];
+    untrack(clear);
+  });
+
+  /** The draft as the server's JSON, or the messages to show under the fields. */
+  function build(): { body: RecordRow; problems: Record<string, string> } {
     const body: RecordRow = {};
-    try {
-      for (const field of fields) body[field.name] = convert(field);
-    } catch (cause) {
-      error = String(cause instanceof Error ? cause.message : cause);
-      return;
+    const problems: Record<string, string> = {};
+    for (const field of fields) {
+      try {
+        body[field.name] = convert(field);
+        if (field.required && missing(body[field.name])) {
+          problems[field.name] = "This field is required.";
+        }
+      } catch (cause) {
+        problems[field.name] = String(cause instanceof Error ? cause.message : cause);
+      }
     }
+    return { body, problems };
+  }
+
+  async function save() {
+    const { body, problems: found } = build();
+    problems = found;
+    if (Object.keys(found).length > 0) return;
 
     const url = app.project?.url;
     if (!url || busy) return;
 
     busy = true;
-    error = "";
     try {
       if (record) {
         await api.updateRecord(url, collection.name, String(record.id), body);
@@ -128,24 +151,28 @@
       onSaved();
       onClose();
     } catch (cause) {
-      error = String(cause);
+      toast.error(String(cause));
     } finally {
       busy = false;
     }
+  }
+
+  function clear() {
+    // An edit invalidates the messages from the last attempt.
+    if (Object.keys(problems).length > 0) problems = {};
   }
 
   async function remove() {
     const url = app.project?.url;
     if (!record || !url || busy) return;
     busy = true;
-    error = "";
     try {
       await api.deleteRecord(url, collection.name, String(record.id));
       toast.success("Record deleted.");
       onSaved();
       onClose();
     } catch (cause) {
-      error = String(cause);
+      toast.error(String(cause));
     } finally {
       busy = false;
     }
@@ -157,7 +184,11 @@
     <div class="flex flex-col gap-3">
       {#each fields as field (field.id || field.name)}
         <label class="flex flex-col gap-1">
-          <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">
+          <span
+            class="text-[11px] font-bold uppercase tracking-[0.04em] {problems[field.name]
+              ? 'text-error'
+              : 'text-muted'}"
+          >
             {field.name}
             {#if field.required}<span class="text-primary">*</span>{/if}
           </span>
@@ -165,7 +196,7 @@
           {#if field.type === "bool"}
             <input
               type="checkbox"
-              class="size-4 accent-primary"
+              class="size-4 accent-primary {problems[field.name] ? 'accent-error' : ''}"
               bind:checked={flags[field.name]}
               aria-label={field.name}
             />
@@ -178,6 +209,7 @@
                 onchange={(value) => (lists[field.name] = Array.isArray(value) ? value : [])}
                 placeholder="Select values…"
                 aria-label={field.name}
+                class={problems[field.name] ? "border-error" : ""}
               />
             {:else}
               <Dropdown
@@ -186,6 +218,7 @@
                 onchange={(value) => (texts[field.name] = typeof value === "string" ? value : "")}
                 placeholder="Select…"
                 aria-label={field.name}
+                class={problems[field.name] ? "border-error" : ""}
               />
             {/if}
           {:else if field.type === "editor"}
@@ -198,7 +231,11 @@
               placeholder={field.type === "geoPoint"
                 ? '{"type":"Point","coordinates":[13.4,52.5]}'
                 : "{}"}
-              class="w-full resize-y rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none"
+              class="w-full resize-y rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none {problems[
+                field.name
+              ]
+                ? 'border-error'
+                : ''}"
             ></textarea>
           {:else}
             <Input
@@ -218,7 +255,12 @@
                   : ""}
               spellcheck="false"
               autocomplete="off"
+              class={problems[field.name] ? "border-error" : ""}
             />
+          {/if}
+
+          {#if problems[field.name]}
+            <span class="text-[11px] leading-4 text-error">{problems[field.name]}</span>
           {/if}
         </label>
       {/each}
@@ -228,12 +270,6 @@
       {/if}
     </div>
   </div>
-
-  {#if error}
-    <p class="shrink-0 border-t bg-error/10 px-5 py-2 text-[11px] leading-4 text-error">
-      {error}
-    </p>
-  {/if}
 
   <footer class="flex shrink-0 items-center gap-2 border-t px-5 py-3">
     {#if record}

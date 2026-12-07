@@ -400,15 +400,9 @@
       <div class="flex flex-col gap-2">
         <div class="flex items-start gap-2 text-[11px] leading-4 text-muted">
           <span>
-            All rules follow the
-            <a
-              href="https://pocketbase.io/docs/api-rules-and-filters/"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="text-primary underline"
-            >
-              PocketBase filter syntax and operators
-            </a>.
+            A rule is a filter: <code class="font-mono">field = 'value'</code>, combined with
+            <code class="font-mono">&amp;&amp;</code> /
+            <code class="font-mono">||</code> and grouped with parentheses.
           </span>
           <Button
             variant="ghost"

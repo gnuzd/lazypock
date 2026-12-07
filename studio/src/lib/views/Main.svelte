@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    Database,
+    FileText,
     LayoutGrid,
     LogOut,
     ScrollText,
@@ -110,7 +110,7 @@
 
     {#if app.section !== "logs"}
       <aside
-        class="flex w-[232px] shrink-0 flex-col rounded-box border bg-base-100 p-3"
+        class="flex w-[232px] shrink-0 flex-col rounded-box shadow-xs bg-base-100 p-3"
       >
         {#if app.section === "collections"}
           <p
@@ -128,7 +128,7 @@
                   : ''}"
                 onclick={() => (app.collection = collection.name)}
               >
-                <Database size={13} class="shrink-0 text-muted" />
+                <FileText size={13} class="shrink-0 text-muted" />
                 <span class="truncate">{collection.name}</span>
               </Button>
             {/each}
