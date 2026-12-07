@@ -1,5 +1,6 @@
 pub mod files;
 pub mod health;
+pub mod records;
 
 use crate::error::not_found;
 use crate::state::AppState;
@@ -9,7 +10,7 @@ use tower_http::cors::CorsLayer;
 /// Each module adds its routes through a `config` (see `health.rs`), so a new
 /// group is a new file and one line here.
 type Config = fn(Router<AppState>) -> Router<AppState>;
-const CONFIGS: &[Config] = &[health::config, files::config];
+const CONFIGS: &[Config] = &[health::config, files::config, records::config];
 
 pub fn router() -> Router<AppState> {
     CONFIGS

@@ -1,0 +1,194 @@
+//! Live test for `/api/collections/{collection}/records`: the routes take the
+//! collection name from the path, and the collection rules — not the caller —
+//! decide what a request sees and writes.
+//!
+//! Needs a Postgres to play with and empties `public`, so point it at a scratch
+//! database:
+//!
+//! ```sh
+//! docker run -d --name lazypock-test-db -p 55432:5432 \
+//!   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=lazypock_test postgres:16-alpine
+//! cargo test -p lazypock-api --test records
+//! ```
+//!
+//! Without a reachable database the test reports and passes, so `cargo test`
+//! still works on a machine that has no Postgres.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use lazypock_api::auth::Auth;
+use lazypock_api::{AppState, router};
+use lazypock_core::Config;
+use lazypock_core::log::{LogFormat, LogLevel};
+use lazypock_db::pool::{Db, DbOptions};
+use lazypock_db::records;
+use lazypock_db::{
+    Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
+    migrate,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
+
+fn url() -> String {
+    std::env::var("LAZYPOCK_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string())
+}
+
+fn rules(text: Value) -> Rules {
+    serde_json::from_value(text).unwrap()
+}
+
+#[tokio::test]
+async fn records_are_served_by_name_and_governed_by_rules() {
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+
+    let schemas = SchemaStore::new(db.clone());
+    let mut notes = Collection::new("notes", CollectionType::Base).unwrap();
+    notes.fields = vec![Field::new("title", FieldType::Text).unwrap()];
+    schemas.create(&notes).await.unwrap();
+    // "" is the rule that lets everyone through; the public surface can be opened.
+    schemas
+        .set_rules(
+            &Ident::new("notes").unwrap(),
+            &rules(json!({
+                "listRule": "", "viewRule": "", "createRule": "", "updateRule": "", "deleteRule": "",
+            })),
+        )
+        .await
+        .unwrap();
+
+    // A collection nobody may read anonymously, holding one row that proves the
+    // rules filter instead of the route refusing outright.
+    let mut locked = Collection::new("locked", CollectionType::Base).unwrap();
+    locked.fields = vec![Field::new("title", FieldType::Text).unwrap()];
+    let locked = schemas.create(&locked).await.unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("locked").unwrap(),
+            &rules(json!({ "listRule": "@request.auth.id != ''" })),
+        )
+        .await
+        .unwrap();
+    records::create_as(
+        &db,
+        &locked,
+        &RequestContext::owner(),
+        &json!({"title": "hidden"}),
+        &[],
+    )
+    .await
+    .unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lazypock-api-records-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db,
+        schemas,
+    );
+    let app = router().with_state(state);
+
+    // The name is a path segment: an unknown one is a 404, not a new route.
+    let missing = call(&app, "GET", "/api/collections/nope/records", None).await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    assert!(missing.1["message"].as_str().unwrap().contains("nope"));
+
+    // Open collection: an anonymous caller creates, lists, changes and deletes.
+    let created = call(
+        &app,
+        "POST",
+        "/api/collections/notes/records",
+        Some(json!({"title": "one"})),
+    )
+    .await;
+    assert_eq!(created.0, StatusCode::OK);
+    let id = created.1["data"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created.1["data"]["title"], json!("one"));
+
+    let listed = call(&app, "GET", "/api/collections/notes/records", None).await;
+    assert_eq!(listed.0, StatusCode::OK);
+    assert_eq!(listed.1["data"]["totalItems"], json!(1));
+    assert_eq!(listed.1["data"]["perPage"], json!(30));
+    assert_eq!(listed.1["data"]["items"][0]["title"], json!("one"));
+
+    let path = format!("/api/collections/notes/records/{id}");
+    let updated = call(&app, "PATCH", &path, Some(json!({"title": "two"}))).await;
+    assert_eq!(updated.0, StatusCode::OK);
+    assert_eq!(updated.1["data"]["title"], json!("two"));
+
+    let deleted = call(&app, "DELETE", &path, None).await;
+    assert_eq!(deleted.0, StatusCode::OK);
+    assert_eq!(deleted.1["data"]["deleted"], json!(true));
+    let again = call(&app, "DELETE", &path, None).await;
+    assert_eq!(again.0, StatusCode::NOT_FOUND);
+
+    // Locked collection: the rule hides the row and refuses the insert.
+    let hidden = call(&app, "GET", "/api/collections/locked/records", None).await;
+    assert_eq!(hidden.0, StatusCode::OK);
+    assert_eq!(hidden.1["data"]["totalItems"], json!(0));
+    let refused = call(
+        &app,
+        "POST",
+        "/api/collections/locked/records",
+        Some(json!({"title": "mine"})),
+    )
+    .await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let request = match body {
+        Some(body) => Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())),
+        None => Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty()),
+    }
+    .unwrap();
+
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
