@@ -429,6 +429,31 @@ async fn sync_fields(
         }
     }
 
+    // Flags and options are settings the studio can change on a field that
+    // exists; the type is not (that would be a data migration).
+    for item in items.iter().filter(|i| !i.id.is_empty()) {
+        let Some(stored) = current.fields.iter().find(|f| f.id == item.id) else {
+            continue;
+        };
+        let mut value = field_json(item)?;
+        normalize_field_input(&mut value).map_err(map_err)?;
+        let mut next: Field = serde_json::from_value(value)
+            .map_err(|e| Status::invalid_argument(format!("invalid field: {e}")))?;
+        next.id = stored.id.clone();
+        next.position = stored.position;
+        if next.required == stored.required
+            && next.is_unique == stored.is_unique
+            && next.options == stored.options
+        {
+            continue;
+        }
+        state
+            .schemas
+            .update_field(collection, &next)
+            .await
+            .map_err(map_err)?;
+    }
+
     // The list order is the display order, so every id the client kept goes back
     // in the sequence it arrived in.
     let mut order: Vec<String> = Vec::with_capacity(items.len());

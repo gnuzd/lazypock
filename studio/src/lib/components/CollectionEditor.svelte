@@ -93,7 +93,7 @@
   let error = $state("");
   let busy = $state(false);
 
-  /** A field that already exists: the server ignores its type, flags and options. */
+  /** A field that already exists: its column type is what it is. */
   const stored = (field: DraftField) => field.id !== "";
 
   let listEl: HTMLDivElement | undefined = $state();
@@ -115,20 +115,25 @@
     slot = from;
     // Row bounds at drag start: they set the slot, so rows cannot feed back into
     // the calculation while the pointer moves.
-    const bounds = [...listEl.querySelectorAll<HTMLElement>("[data-row]")].map((row) => {
-      const rect = row.getBoundingClientRect();
-      return { top: rect.top, middle: rect.top + rect.height / 2 };
-    });
+    const bounds = [...listEl.querySelectorAll<HTMLElement>("[data-row]")].map(
+      (row) => {
+        const rect = row.getBoundingClientRect();
+        return { top: rect.top, middle: rect.top + rect.height / 2 };
+      },
+    );
 
     const move = (event: PointerEvent) => {
-      const next = bounds.filter((bound) => event.clientY >= bound.middle).length;
+      const next = bounds.filter(
+        (bound) => event.clientY >= bound.middle,
+      ).length;
       slot = Math.min(bounds.length, Math.max(0, next));
     };
     const end = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", end);
       handle.removeEventListener("pointercancel", end);
-      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      if (handle.hasPointerCapture(event.pointerId))
+        handle.releasePointerCapture(event.pointerId);
       if (slot !== null) reorder(from, slot);
       draggingKey = null;
       slot = null;
@@ -158,7 +163,8 @@
   function addField(fieldType: string) {
     const taken = new Set(fields.map((field) => field.name.toLowerCase()));
     let field = fieldType;
-    for (let n = 2; taken.has(field.toLowerCase()); n++) field = `${fieldType}${n}`;
+    for (let n = 2; taken.has(field.toLowerCase()); n++)
+      field = `${fieldType}${n}`;
     fields.push(
       draftField(
         {
@@ -233,7 +239,10 @@
   <header class="flex items-start gap-3 border-b px-5 py-4">
     <div class="flex min-w-0 flex-1 items-end gap-2">
       <label class="flex min-w-0 flex-1 flex-col gap-1">
-        <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Name</span>
+        <span
+          class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
+          >Name</span
+        >
         <Input
           mono
           bind:value={name}
@@ -244,7 +253,10 @@
         />
       </label>
       <label class="flex w-[132px] flex-col gap-1">
-        <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Type</span>
+        <span
+          class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
+          >Type</span
+        >
         <Dropdown
           options={[
             { value: "base", label: "base" },
@@ -264,7 +276,8 @@
       <Button
         variant="ghost"
         size="sm"
-        class="-mb-px h-auto rounded-none border-b-2 px-3 py-2 hover:bg-transparent {tab === value
+        class="-mb-px h-auto rounded-none border-b-2 px-3 py-2 hover:bg-transparent {tab ===
+        value
           ? 'border-primary text-primary hover:text-primary'
           : 'border-transparent'}"
         aria-current={tab === value}
@@ -283,13 +296,14 @@
       <div class="flex flex-col gap-1.5" bind:this={listEl}>
         {#each fields as field, index (field.key)}
           {@const Icon = typeIcon(field.type)}
-          {@const locked = stored(field)}
+          {@const fixedShape = stored(field)}
           {#if draggingKey && slot === index}
             <div class="mx-1 h-0.5 rounded-full bg-primary"></div>
           {/if}
           <div
             data-row
-            class="rounded-md border bg-base-300 transition-opacity {draggingKey === field.key
+            class="rounded-md border bg-base-300 transition-opacity {draggingKey ===
+            field.key
               ? 'border-primary opacity-40'
               : ''}"
             role="listitem"
@@ -310,12 +324,16 @@
                 mono
                 class="h-7 w-auto flex-1 border-transparent bg-transparent px-1.5 hover:border-base-content/25"
                 bind:value={field.name}
-                oninput={(event) => (field.name = fieldName(event.currentTarget.value))}
+                oninput={(event) =>
+                  (field.name = fieldName(event.currentTarget.value))}
                 placeholder="field_name"
                 spellcheck="false"
               />
               {#if field.type === "select" || field.type === "relation" || field.type === "file"}
-                <div class="w-[86px] shrink-0">
+                <div
+                  class="w-[86px] shrink-0"
+                  title={fixedShape ? "Single or multi is fixed once the column exists" : ""}
+                >
                   <Dropdown
                     size="sm"
                     options={[
@@ -324,7 +342,7 @@
                     ]}
                     bind:value={field.multiselect}
                     clearable={false}
-                    disabled={locked}
+                    disabled={fixedShape}
                     aria-label="Single value or a list"
                   />
                 </div>
@@ -348,8 +366,10 @@
               <div class="border-t p-2" transition:slide={{ duration: 150 }}>
                 <FieldSettings
                   {field}
-                  {locked}
-                  onremove={() => (fields = fields.filter((entry) => entry.key !== field.key))}
+                  onremove={() =>
+                    (fields = fields.filter(
+                      (entry) => entry.key !== field.key,
+                    ))}
                 />
               </div>
             {/if}
@@ -361,7 +381,9 @@
       </div>
 
       {#if fields.length === 0}
-        <p class="rounded-md border border-dashed px-3 py-5 text-center text-[11px] text-muted">
+        <p
+          class="rounded-md border border-dashed px-3 py-5 text-center text-[11px] text-muted"
+        >
           No fields yet.
         </p>
       {/if}
@@ -371,8 +393,8 @@
       </div>
 
       <p class="mt-3 text-[11px] leading-4 text-muted-2">
-        id, created and updated are added automatically. Drag a row by its handle to change the
-        order; the order is saved with the collection.
+        id, created and updated are added automatically. Drag a row by its
+        handle to change the order; the order is saved with the collection.
       </p>
     {:else}
       <div class="flex flex-col gap-2">
@@ -405,8 +427,10 @@
             <div>
               <p>Record fields:</p>
               <div class="mt-1 flex flex-wrap gap-1">
-                {#each fields.filter((field) => field.name.trim()) as field (field.key)}
-                  <code class="rounded-field bg-base-300 px-1 font-mono">{field.name}</code>
+                {#each fields.filter( (field) => field.name.trim(), ) as field (field.key)}
+                  <code class="rounded-field bg-base-300 px-1 font-mono"
+                    >{field.name}</code
+                  >
                 {/each}
               </div>
             </div>
@@ -417,26 +441,38 @@
               <code class="font-mono">@request.auth.*</code>
             </p>
             <p>
-              Other collections: <code class="font-mono">@collection.NAME.*</code>
+              Other collections: <code class="font-mono"
+                >@collection.NAME.*</code
+              >
             </p>
-            <p>Example: <code class="font-mono">@request.auth.id != ""</code></p>
+            <p>
+              Example: <code class="font-mono">@request.auth.id != ""</code>
+            </p>
           </div>
         {/if}
 
         {#each RULES as rule (rule.key)}
-          <RuleField label={rule.label} name={rule.key} bind:value={rules[rule.key]} />
+          <RuleField
+            label={rule.label}
+            name={rule.key}
+            bind:value={rules[rule.key]}
+          />
         {/each}
       </div>
     {/if}
   </div>
 
   {#if error}
-    <p class="shrink-0 border-t bg-error/10 px-5 py-2 text-[11px] leading-4 text-error">
+    <p
+      class="shrink-0 border-t bg-error/10 px-5 py-2 text-[11px] leading-4 text-error"
+    >
       {error}
     </p>
   {/if}
 
-  <footer class="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3">
+  <footer
+    class="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3"
+  >
     <Button variant="ghost" onclick={onClose}>Close</Button>
     <Button disabled={busy} onclick={() => void save()}>
       {busy ? "Saving…" : collection ? "Save" : "Create collection"}

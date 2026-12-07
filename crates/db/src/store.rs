@@ -77,6 +77,12 @@ impl SchemaStore {
         Ok(())
     }
 
+    pub async fn update_field(&self, collection: &Ident, field: &Field) -> Result<Field> {
+        let out = collections::update_field(&self.db, collection, field).await?;
+        self.refresh().await;
+        Ok(out)
+    }
+
     pub async fn rename_field(&self, collection: &Ident, from: &Ident, to: &Ident) -> Result<()> {
         collections::rename_field(&self.db, collection, from, to).await?;
         self.refresh().await;

@@ -18,6 +18,7 @@ use crate::rls;
 use crate::schema::{self, AUTH_COLUMNS, Collection, Field, Rules, auth_system_fields};
 use crate::types::{CollectionType, FieldType};
 use lazypock_core::id::new_id;
+use serde_json::Value;
 use tokio_postgres::Transaction;
 
 use lazypock_core::Result;
@@ -164,6 +165,102 @@ pub async fn add_field(db: &Db, collection: &Ident, field: &Field) -> Result<Fie
     touch(&tx, &c.id).await?;
     finish(tx).await?;
     Ok(f)
+}
+
+/// Change a field without touching its column type.
+///
+/// `required` and `unique` are constraints (DDL), everything else lives in
+/// `options` — help text, min/max, values, hidden, indexed — and is metadata.
+/// The type is fixed: a different column type, including single <-> multi for a
+/// select, relation or file, is a data migration rather than a setting.
+pub async fn update_field(db: &Db, collection: &Ident, field: &Field) -> Result<Field> {
+    let mut conn = db.conn().await?;
+    let tx = rls::begin_owner(&mut conn).await?;
+    let c = load(&tx, collection, true).await?;
+    ensure_editable(&c)?;
+
+    let Some(current) = c.fields.iter().find(|f| f.id == field.id).cloned() else {
+        return Err(error::not_found(format!("field {:?}", field.id)));
+    };
+    if is_system(&c, current.name.as_str()) {
+        return Err(error::invalid_schema(format!(
+            "{:?} is a system field",
+            current.name.as_str()
+        )));
+    }
+    let column_type = |f: &Field| f.ty.column_type(&f.options);
+    if current.ty != field.ty || column_type(&current)? != column_type(field)? {
+        return Err(error::invalid_schema(format!(
+            "field {:?} stores its values as {}; changing that is a data migration, \
+             remove and re-add the field instead",
+            current.name.as_str(),
+            column_type(&current)?
+        )));
+    }
+
+    // Renaming and reordering have their own calls; this one changes settings.
+    let mut next = field.clone();
+    next.name = current.name.clone();
+    next.position = current.position;
+    let mut with = declared_only(&c);
+    if let Some(slot) = with.fields.iter_mut().find(|f| f.id == next.id) {
+        *slot = next.clone();
+    }
+    with.validate()?; // options fit the type and every rule still compiles
+
+    if !current.required && next.required {
+        let sql = format!(
+            "select exists (select 1 from {} where {} is null)",
+            c.name.quoted(),
+            next.name.quoted()
+        );
+        if tx.query_typed(&sql, &[]).await.pg()?[0].get::<_, bool>(0) {
+            return Err(error::invalid_schema(format!(
+                "field {:?} still has rows without a value; fill them in before making it required",
+                next.name.as_str()
+            )));
+        }
+    }
+    if current.required != next.required {
+        tx.batch_execute(&ddl::set_not_null(&c.name, &next.name, next.required))
+            .await
+            .pg()?;
+    }
+    if current.is_unique && !next.is_unique {
+        tx.batch_execute(&ddl::drop_unique_index(&c.name, &next.name))
+            .await
+            .pg()?;
+    } else if !current.is_unique && next.is_unique {
+        tx.batch_execute(&ddl::create_unique_index(&c.name, &next.name))
+            .await
+            .pg()?;
+    }
+    let indexed = |f: &Field| f.options.get("indexed").and_then(Value::as_bool).unwrap_or(false);
+    if indexed(&current) != indexed(&next) {
+        let sql = if indexed(&next) {
+            ddl::create_field_index(&c.name, &next.name)
+        } else {
+            ddl::drop_field_index(&c.name, &next.name)
+        };
+        tx.batch_execute(&sql).await.pg()?;
+    }
+
+    let options = next.options.clone();
+    tx.query_typed(
+        "update _fields set required = $1, is_unique = $2, options = $3, updated = now() \
+         where id = $4",
+        &[
+            typed!(next.required, BOOL),
+            typed!(next.is_unique, BOOL),
+            typed!(options, JSONB),
+            typed!(next.id, TEXT),
+        ],
+    )
+    .await
+    .pg()?;
+    touch(&tx, &c.id).await?;
+    finish(tx).await?;
+    Ok(next)
 }
 
 pub async fn drop_field(db: &Db, collection: &Ident, field: &Ident) -> Result<()> {

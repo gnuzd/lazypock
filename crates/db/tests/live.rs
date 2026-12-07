@@ -107,7 +107,10 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     // A rule that does not parse is refused while the collection still works.
     let bad: Rules = serde_json::from_value(json!({"listRule": "author = "})).unwrap();
     assert!(
-        store.set_rules(&Ident::new("notes").unwrap(), &bad).await.is_err(),
+        store
+            .set_rules(&Ident::new("notes").unwrap(), &bad)
+            .await
+            .is_err(),
         "a filter that does not parse must not reach a policy"
     );
 
@@ -147,9 +150,97 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         .collect();
     assert_eq!(seen, ["score", "tags", "meta", "author", "title"]);
 
+    // ---- a field that exists: flags and options are settings, the type is not --
+    let notes_ident = Ident::new("notes").unwrap();
+    let stored = |name: &str| -> Field {
+        store
+            .cache()
+            .get("notes")
+            .unwrap()
+            .fields
+            .iter()
+            .find(|f| f.name.as_str() == name)
+            .unwrap()
+            .clone()
+    };
+
+    let mut author = stored("author");
+    author.required = true;
+    author.is_unique = true;
+    author.options = json!({"help": "who wrote it", "indexed": true});
+    let changed = store.update_field(&notes_ident, &author).await.unwrap();
+    assert_eq!(changed.required, true);
+    assert_eq!(changed.is_unique, true);
+
+    let conn = db.conn().await.unwrap();
+    let nullable: String = conn
+        .query_one(
+            "select is_nullable from information_schema.columns \
+             where table_name = 'notes' and column_name = 'author'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(nullable, "NO", "required became a not-null constraint");
+    let indexes: i64 = conn
+        .query_one(
+            "select count(*) from pg_indexes where tablename = 'notes' \
+             and indexname in ('idx_notes_author', 'idx_notes_author_idx')",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(indexes, 2, "unique and indexed both became real indexes");
+    drop(conn);
+
+    // The column type is a migration, not a setting: both are refused.
+    let mut wrong_type = stored("author");
+    wrong_type.ty = FieldType::Number;
+    assert!(
+        store.update_field(&notes_ident, &wrong_type).await.is_err(),
+        "a text column cannot become a number column"
+    );
+    let mut wrong_shape = stored("tags");
+    wrong_shape.options = json!({"values": ["a", "b"], "maxSelect": 1});
+    assert!(
+        store
+            .update_field(&notes_ident, &wrong_shape)
+            .await
+            .is_err(),
+        "a multi select column cannot become single"
+    );
+
+    // Back to optional, so the records created below can leave it empty.
+    let mut relaxed = stored("author");
+    relaxed.required = false;
+    relaxed.is_unique = false;
+    relaxed.options = json!({});
+    store.update_field(&notes_ident, &relaxed).await.unwrap();
+    let back: String = db
+        .conn()
+        .await
+        .unwrap()
+        .query_one(
+            "select is_nullable from information_schema.columns \
+             where table_name = 'notes' and column_name = 'author'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        back, "YES",
+        "dropping required drops the not-null constraint"
+    );
+
     let admin = notes.to_admin_json();
     assert_eq!(admin["fields"][0]["name"], json!("id"));
-    assert_eq!(admin["rules"]["listRule"], json!("@request.auth.id != '' || author = 'me'"));
+    assert_eq!(
+        admin["rules"]["listRule"],
+        json!("@request.auth.id != '' || author = 'me'")
+    );
 
     // ---- records, as the owner: rules do not apply ---------------------------
     let owner = RequestContext::owner();

@@ -126,6 +126,33 @@ pub fn create_auth_email_index(table: &Ident) -> String {
     )
 }
 
+/// A plain, non-unique index for `options.indexed`.
+pub fn create_field_index(table: &Ident, column: &Ident) -> String {
+    format!(
+        "create index if not exists \"{}\" on {} ({})",
+        index_name(table.as_str(), &format!("{}_idx", column.as_str())),
+        table.quoted(),
+        column.quoted()
+    )
+}
+
+pub fn drop_field_index(table: &Ident, column: &Ident) -> String {
+    format!(
+        "drop index if exists \"{}\"",
+        index_name(table.as_str(), &format!("{}_idx", column.as_str()))
+    )
+}
+
+/// `required` is a column constraint, so changing it on a live field is DDL.
+pub fn set_not_null(table: &Ident, column: &Ident, required: bool) -> String {
+    let action = if required { "set" } else { "drop" };
+    format!(
+        "alter table {} alter column {} {action} not null",
+        table.quoted(),
+        column.quoted()
+    )
+}
+
 pub fn drop_unique_index(table: &Ident, column: &Ident) -> String {
     format!(
         "drop index if exists \"{}\"",
@@ -195,12 +222,7 @@ pub fn add_column(table: &Ident, f: &Field) -> Result<Vec<String>> {
         out.push(create_unique_index(table, &f.name));
     }
     if option_bool(&f.options, "indexed") {
-        out.push(format!(
-            "create index if not exists \"{}\" on {} ({})",
-            index_name(table.as_str(), &format!("{}_idx", f.name.as_str())),
-            table.quoted(),
-            f.name.quoted()
-        ));
+        out.push(create_field_index(table, &f.name));
     }
     Ok(out)
 }
