@@ -38,7 +38,7 @@
   }
 </script>
 
-<div class="relative overflow-hidden rounded-field border border-base-300 bg-base-100">
+<div class="relative overflow-hidden rounded-field border bg-base-100">
   <label
     for={id}
     class="relative z-10 flex items-center gap-1 px-3 pt-2 pb-0.5 text-[11px] font-medium text-muted {locked
@@ -58,7 +58,9 @@
       {disabled}
       onclick={unlock}
     >
-      <span class="translate-x-1 opacity-0 transition-all duration-150 group-hover/rule:translate-x-0 group-hover/rule:opacity-100">
+      <span
+        class="translate-x-1 opacity-0 transition-all duration-150 group-hover/rule:translate-x-0 group-hover/rule:opacity-100"
+      >
         Unlock and set custom rule
       </span>
       <Unlock size={16} />
@@ -76,7 +78,7 @@
       />
       <Button
         variant="ghost"
-        class="h-auto gap-1 rounded-none border-l border-base-300 px-2.5 text-[11px] text-muted hover:text-success"
+        class="h-auto gap-1 rounded-none border-l px-2.5 text-[11px] text-muted hover:text-success"
         {disabled}
         onclick={lock}
       >

@@ -143,8 +143,8 @@ class Studio {
     if (!project) return;
     try {
       this.collections = await api.listCollections(project.url);
-      if (!this.collection || !this.collections.some((c) => c.name === this.collection)) {
-        this.collection = this.collections[0]?.name ?? null;
+      if (this.collection && !this.collections.some((c) => c.name === this.collection)) {
+        this.collection = null;
       }
     } catch (error) {
       this.error = String(error);
@@ -155,6 +155,8 @@ class Studio {
 
   show(section: Section) {
     this.section = section;
+    // The Collections rail button doubles as "back to the overview".
+    if (section === "collections") this.collection = null;
     if (section === "logs") void this.startLogs();
   }
 

@@ -34,12 +34,15 @@
   const shownError = $derived(app.error);
 </script>
 
-<main class="relative flex h-screen items-center justify-center bg-base-200 p-8">
+<main
+  class="relative flex h-screen items-center justify-center bg-base-200 p-8"
+  data-tauri-drag-region
+>
   <Button variant="ghost" class="absolute top-4 left-4" onclick={() => app.backToWelcome()}>
     <ArrowLeft size={14} /> Projects
   </Button>
 
-  <div class="rounded-box border border-base-300 bg-base-100 w-full max-w-[460px] p-7 shadow-xl">
+  <div class="rounded-box border bg-base-100 w-full max-w-[460px] p-7 shadow-xl">
     <div class="flex items-center gap-3">
       <span class="flex size-9 items-center justify-center rounded-box bg-primary/15 text-primary">
         <ShieldCheck size={18} />
@@ -57,19 +60,30 @@
         <span class="size-1.5 rounded-full bg-success"></span> Reach server
       </li>
       <li class="h-px flex-1 bg-base-content/25"></li>
-      <li class="flex items-center gap-1.5" aria-current={app.step !== "enroll" ? "step" : undefined}>
-        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-base-content/25' : 'bg-success'}"></span>
+      <li
+        class="flex items-center gap-1.5"
+        aria-current={app.step !== "enroll" ? "step" : undefined}
+      >
+        <span
+          class="size-1.5 rounded-full {app.step === 'enroll'
+            ? 'bg-base-content/25'
+            : 'bg-success'}"
+        ></span>
         Verify device
       </li>
       <li class="h-px flex-1 bg-base-content/25"></li>
       <li class="flex items-center gap-1.5">
-        <span class="size-1.5 rounded-full {app.step === 'enroll' ? 'bg-base-content/25' : 'bg-success'}"></span>
+        <span
+          class="size-1.5 rounded-full {app.step === 'enroll'
+            ? 'bg-base-content/25'
+            : 'bg-success'}"
+        ></span>
         Enter
       </li>
     </ol>
 
     {#if app.step === "checking" && !app.error}
-      <div class="mt-7 flex items-center gap-3 rounded-field border border-base-300 bg-base-300 px-4 py-5">
+      <div class="mt-7 flex items-center gap-3 rounded-field border bg-base-300 px-4 py-5">
         <LoaderCircle size={18} class="animate-spin text-primary" />
         <div>
           <p class="text-[13px] font-medium">Checking the server…</p>
@@ -77,7 +91,7 @@
         </div>
       </div>
     {:else if app.step === "signing"}
-      <div class="mt-7 flex items-center gap-3 rounded-field border border-base-300 bg-base-300 px-4 py-5">
+      <div class="mt-7 flex items-center gap-3 rounded-field border bg-base-300 px-4 py-5">
         <LoaderCircle size={18} class="animate-spin text-primary" />
         <div>
           <p class="text-[13px] font-medium">Signing in with this device…</p>
@@ -88,7 +102,7 @@
       </div>
     {:else if app.step === "enroll"}
       <form class="mt-7 flex flex-col gap-4" use:form.enhance>
-        <div class="rounded-md border border-base-300 bg-base-300 px-3 py-2.5">
+        <div class="rounded-md border bg-base-300 px-3 py-2.5">
           <p class="flex items-center gap-2 text-[12px] font-medium">
             <KeyRound size={14} class="text-primary" /> Enroll this device
           </p>
@@ -137,7 +151,8 @@
         </p>
         {#if clockHint}
           <p class="mt-1.5 pl-6 text-[11px] leading-4 text-error/80">
-            This usually means the server and this machine disagree about the time. Check both clocks, then try again.
+            This usually means the server and this machine disagree about the time. Check both
+            clocks, then try again.
           </p>
         {/if}
         <div class="mt-2.5 flex justify-end">

@@ -23,9 +23,11 @@
     ["text", "editor", "email", "url", "select", "relation", "file"].includes(field.type);
 
   // A relation may point at any collection; by name, which is how the db stores it.
-  const targets = $derived(app.collections.map((entry) => ({ value: entry.name, label: entry.name })));
+  const targets = $derived(
+    app.collections.map((entry) => ({ value: entry.name, label: entry.name })),
+  );
 
-  const card = "flex flex-col gap-1 rounded-md border border-base-300/60 bg-base-100 p-2";
+  const card = "flex flex-col gap-1 rounded-md border bg-base-100 p-2";
   const label = "text-[11px] font-medium text-base-content/80";
   const input = "h-7 text-[11px]";
 </script>
@@ -136,11 +138,23 @@
     <div class="grid grid-cols-2 gap-2">
       <label class={card}>
         <span class={label}>Min date</span>
-        <Input class={input} type="datetime-local" step="1" bind:value={field.min} disabled={locked} />
+        <Input
+          class={input}
+          type="datetime-local"
+          step="1"
+          bind:value={field.min}
+          disabled={locked}
+        />
       </label>
       <label class={card}>
         <span class={label}>Max date</span>
-        <Input class={input} type="datetime-local" step="1" bind:value={field.max} disabled={locked} />
+        <Input
+          class={input}
+          type="datetime-local"
+          step="1"
+          bind:value={field.max}
+          disabled={locked}
+        />
       </label>
     </div>
   {:else if field.type === "select"}
@@ -276,7 +290,12 @@
 
   <label class={card}>
     <span class={label}>Help text</span>
-    <Input class={input} bind:value={field.help} disabled={locked} placeholder="Shown next to the input" />
+    <Input
+      class={input}
+      bind:value={field.help}
+      disabled={locked}
+      placeholder="Shown next to the input"
+    />
   </label>
 
   {#if locked}
@@ -285,7 +304,9 @@
     </p>
   {/if}
 
-  <div class="mt-1 flex flex-wrap items-center gap-3 border-t border-base-300/60 pt-2 text-[11px] text-base-content/80">
+  <div
+    class="mt-1 flex flex-wrap items-center gap-3 border-t pt-2 text-[11px] text-base-content/80"
+  >
     {#if needsRequired()}
       <label class="flex items-center gap-1.5">
         <input type="checkbox" bind:checked={field.required} disabled={locked} />

@@ -9,7 +9,7 @@
       class="pointer-events-auto flex items-start gap-2 rounded-field border px-3 py-2.5 text-[12px] leading-4 shadow-xl {item.kind ===
       'error'
         ? 'border-error/40 bg-error/10 text-error'
-        : 'border-base-300 bg-base-100 text-base-content'}"
+        : ' bg-base-100 text-base-content'}"
       role="status"
     >
       <p class="flex-1">{item.message}</p>

@@ -40,9 +40,13 @@
 </script>
 
 <section class="flex h-full flex-col">
-  <header class="border-b border-base-300 px-6 py-4">
+  <header class="border-b px-6 py-4">
     <h1 class="text-[15px] font-semibold tracking-tight">
-      {app.settingsPane === "project" ? "Project" : app.settingsPane === "server" ? "Server" : "Device"}
+      {app.settingsPane === "project"
+        ? "Project"
+        : app.settingsPane === "server"
+          ? "Server"
+          : "Device"}
     </h1>
     <p class="mt-0.5 text-[12px] text-muted">
       {app.settingsPane === "project"
@@ -56,7 +60,7 @@
   <div class="min-h-0 flex-1 overflow-y-auto p-6">
     {#if app.settingsPane === "project"}
       <form
-        class="rounded-box border border-base-300 bg-base-100 flex max-w-[520px] flex-col gap-4 p-5"
+        class="rounded-box border bg-base-100 flex max-w-[520px] flex-col gap-4 p-5"
         use:form.enhance
       >
         <label class="flex flex-col gap-1.5">
@@ -67,12 +71,16 @@
           {/if}
         </label>
         <label class="flex flex-col gap-1.5">
-          <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Admin URL</span>
+          <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">
+            Admin URL
+          </span>
           <Input mono bind:value={form.form.url} spellcheck="false" autocomplete="off" />
           {#if form.errors.url}
             <span class="text-[11px] leading-4 text-error">{form.errors.url}</span>
           {/if}
-          <span class="text-[11px] leading-4 text-muted-2">Changing the URL sends you back through connect.</span>
+          <span class="text-[11px] leading-4 text-muted-2">
+            Changing the URL sends you back through connect.
+          </span>
         </label>
         {#if form.errors._form}
           <p class="rounded-md bg-error/10 px-3 py-2 text-[12px] text-error">{form.errors._form}</p>
@@ -84,17 +92,19 @@
         </div>
       </form>
     {:else if app.settingsPane === "server"}
-      <div class="rounded-box border border-base-300 bg-base-100 max-w-[520px] p-5">
+      <div class="rounded-box border bg-base-100 max-w-[520px] p-5">
         <dl class="flex flex-col divide-y divide-base-300">
           <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
-            <dt class="flex items-center gap-2 text-[13px] text-muted"><Server size={14} /> Version</dt>
+            <dt class="flex items-center gap-2 text-[13px] text-muted">
+              <Server size={14} /> Version
+            </dt>
             <dd class="font-mono text-[12px]">{app.health?.version ?? "—"}</dd>
           </div>
           <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
             <dt class="text-[13px] text-muted">Initial setup</dt>
             <dd
-              class="inline-flex h-5 items-center rounded-field px-1.5 text-[11px] font-semibold {app.health
-                ?.configured
+              class="inline-flex h-5 items-center rounded-field px-1.5 text-[11px] font-semibold {app
+                .health?.configured
                 ? 'bg-primary/15 text-primary'
                 : 'bg-base-300 text-muted'}"
             >
@@ -113,25 +123,33 @@
         </div>
       </div>
     {:else}
-      <div class="rounded-box border border-base-300 bg-base-100 max-w-[520px] p-5">
+      <div class="rounded-box border bg-base-100 max-w-[520px] p-5">
         {#if app.device}
           <div class="flex items-start gap-3">
-            <span class="flex size-9 items-center justify-center rounded-box bg-primary/15 text-primary">
+            <span
+              class="flex size-9 items-center justify-center rounded-box bg-primary/15 text-primary"
+            >
               <KeyRound size={17} />
             </span>
             <div class="min-w-0 flex-1">
               <p class="text-[13px] font-medium">{app.device.deviceName}</p>
-              <p class="mt-0.5 font-mono text-[11px] text-muted">device {app.device.deviceId.slice(0, 12)}…</p>
+              <p class="mt-0.5 font-mono text-[11px] text-muted">
+                device {app.device.deviceId.slice(0, 12)}…
+              </p>
             </div>
-            <span class="inline-flex h-5 items-center gap-1 rounded-field bg-primary/15 px-1.5 text-[11px] font-semibold text-primary"><Check size={11} /> enrolled</span>
+            <span
+              class="inline-flex h-5 items-center gap-1 rounded-field bg-primary/15 px-1.5 text-[11px] font-semibold text-primary"
+            >
+              <Check size={11} /> enrolled
+            </span>
           </div>
 
           <div class="mt-5">
             <p class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Public key</p>
-            <div
-            class="mt-1.5 flex items-center gap-2 rounded-field border border-base-300 bg-base-300 px-3 py-2"
-          >
-              <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">{app.device.publicKey}</code>
+            <div class="mt-1.5 flex items-center gap-2 rounded-field border bg-base-300 px-3 py-2">
+              <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">
+                {app.device.publicKey}
+              </code>
               <button
                 type="button"
                 class="grid size-[26px] place-items-center rounded-field text-muted transition-colors hover:bg-base-100 hover:text-base-content"

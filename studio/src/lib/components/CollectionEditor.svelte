@@ -1,5 +1,20 @@
 <script lang="ts">
-  import { Braces, Calendar, File as FileIcon, FileCode, GitBranch, GripVertical, Hash, Link, List, Mail, MapPin, Settings2, ToggleLeft, Type } from "@lucide/svelte";
+  import {
+    Braces,
+    Calendar,
+    File as FileIcon,
+    FileCode,
+    GitBranch,
+    GripVertical,
+    Hash,
+    Link,
+    List,
+    Mail,
+    MapPin,
+    Settings2,
+    ToggleLeft,
+    Type,
+  } from "@lucide/svelte";
   import { untrack } from "svelte";
   import { slide } from "svelte/transition";
   import { api, type Collection, type NewField, type RuleSet } from "$lib/api";
@@ -146,7 +161,15 @@
     for (let n = 2; taken.has(field.toLowerCase()); n++) field = `${fieldType}${n}`;
     fields.push(
       draftField(
-        { id: "", name: field, type: fieldType, required: false, unique: false, hidden: false, options: {} },
+        {
+          id: "",
+          name: field,
+          type: fieldType,
+          required: false,
+          unique: false,
+          hidden: false,
+          options: {},
+        },
         `f${nextKey++}`,
       ),
     );
@@ -203,8 +226,11 @@
   }
 </script>
 
-<div class="flex h-full flex-col" aria-label={collection ? `Edit ${collection.name}` : "New collection"}>
-  <header class="flex items-start gap-3 border-b border-base-300 px-5 py-4">
+<div
+  class="flex h-full flex-col"
+  aria-label={collection ? `Edit ${collection.name}` : "New collection"}
+>
+  <header class="flex items-start gap-3 border-b px-5 py-4">
     <div class="flex min-w-0 flex-1 items-end gap-2">
       <label class="flex min-w-0 flex-1 flex-col gap-1">
         <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">Name</span>
@@ -233,7 +259,7 @@
     </div>
   </header>
 
-  <nav class="flex shrink-0 gap-1 border-b border-base-300 px-3" aria-label="Sections">
+  <nav class="flex shrink-0 gap-1 border-b px-3" aria-label="Sections">
     {#each [["fields", "Fields"], ["rules", "API rules"]] as [value, label] (value)}
       <Button
         variant="ghost"
@@ -265,7 +291,7 @@
             data-row
             class="rounded-md border bg-base-300 transition-opacity {draggingKey === field.key
               ? 'border-primary opacity-40'
-              : 'border-base-300'}"
+              : ''}"
             role="listitem"
           >
             <div class="flex items-center gap-2 px-2 py-1.5">
@@ -282,7 +308,7 @@
               <Icon size={14} class="shrink-0 text-muted" />
               <Input
                 mono
-                class="h-7 w-auto flex-1 border-transparent bg-transparent px-1.5 hover:border-base-300"
+                class="h-7 w-auto flex-1 border-transparent bg-transparent px-1.5 hover:border-base-content/25"
                 bind:value={field.name}
                 oninput={(event) => (field.name = fieldName(event.currentTarget.value))}
                 placeholder="field_name"
@@ -319,7 +345,7 @@
             </div>
 
             {#if field.open}
-              <div class="border-t border-base-300 p-2" transition:slide={{ duration: 150 }}>
+              <div class="border-t p-2" transition:slide={{ duration: 150 }}>
                 <FieldSettings
                   {field}
                   {locked}
@@ -335,7 +361,7 @@
       </div>
 
       {#if fields.length === 0}
-        <p class="rounded-md border border-dashed border-base-300 px-3 py-5 text-center text-[11px] text-muted">
+        <p class="rounded-md border border-dashed px-3 py-5 text-center text-[11px] text-muted">
           No fields yet.
         </p>
       {/if}
@@ -357,8 +383,10 @@
               href="https://pocketbase.io/docs/api-rules-and-filters/"
               target="_blank"
               rel="noopener noreferrer"
-              class="text-primary underline">PocketBase filter syntax and operators</a
-            >.
+              class="text-primary underline"
+            >
+              PocketBase filter syntax and operators
+            </a>.
           </span>
           <Button
             variant="ghost"
@@ -371,7 +399,9 @@
         </div>
 
         {#if showRulesInfo}
-          <div class="flex flex-col gap-2 rounded-field border border-warning/30 bg-warning/10 p-3 text-[11px] leading-4">
+          <div
+            class="flex flex-col gap-2 rounded-field border border-warning/30 bg-warning/10 p-3 text-[11px] leading-4"
+          >
             <div>
               <p>Record fields:</p>
               <div class="mt-1 flex flex-wrap gap-1">
@@ -401,12 +431,12 @@
   </div>
 
   {#if error}
-    <p class="shrink-0 border-t border-base-300 bg-error/10 px-5 py-2 text-[11px] leading-4 text-error">
+    <p class="shrink-0 border-t bg-error/10 px-5 py-2 text-[11px] leading-4 text-error">
       {error}
     </p>
   {/if}
 
-  <footer class="flex shrink-0 items-center justify-end gap-2 border-t border-base-300 px-5 py-3">
+  <footer class="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3">
     <Button variant="ghost" onclick={onClose}>Close</Button>
     <Button disabled={busy} onclick={() => void save()}>
       {busy ? "Saving…" : collection ? "Save" : "Create collection"}

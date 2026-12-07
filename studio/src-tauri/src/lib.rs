@@ -30,6 +30,10 @@ pub fn run() {
             commands::list_collections,
             commands::create_collection,
             commands::update_collection,
+            commands::list_records,
+            commands::create_record,
+            commands::update_record,
+            commands::delete_record,
             commands::watch_logs,
         ])
         .run(tauri::generate_context!())

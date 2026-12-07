@@ -12,6 +12,10 @@ service Studio {
   rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsReply);
   rpc CreateCollection(CreateCollectionRequest) returns (Collection);
   rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
+  rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
+  rpc CreateRecord(CreateRecordRequest) returns (RecordReply);
+  rpc UpdateRecord(UpdateRecordRequest) returns (RecordReply);
+  rpc DeleteRecord(DeleteRecordRequest) returns (DeleteRecordReply);
   rpc WatchLogs(WatchLogsRequest) returns (stream LogEntry);
 }
 
@@ -113,6 +117,52 @@ message UpdateCollectionRequest {
 
 message FieldList {
   repeated Field items = 1;
+}
+
+message ListRecordsRequest {
+  string collection = 1;
+  // Filter expression; empty lists everything the caller may see.
+  string filter = 2;
+  // Sort spec, e.g. `-created`; empty keeps the table's natural order.
+  string sort = 3;
+  // 1-based. `per_page` 0 uses the default of 30 (max 200).
+  uint32 page = 4;
+  uint32 per_page = 5;
+}
+
+message RecordsPage {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  uint64 total_items = 3;
+  // One JSON object per record, keyed by column name.
+  repeated string items = 4;
+}
+
+message CreateRecordRequest {
+  string collection = 1;
+  // The fields to set, as one JSON object. Missing required fields are refused.
+  string body_json = 2;
+}
+
+message UpdateRecordRequest {
+  string collection = 1;
+  string id = 2;
+  // The fields to change, as one JSON object; other fields keep their value.
+  string body_json = 3;
+}
+
+message DeleteRecordRequest {
+  string collection = 1;
+  string id = 2;
+}
+
+message RecordReply {
+  // The stored record, as one JSON object keyed by column name.
+  string json = 1;
+}
+
+message DeleteRecordReply {
+  bool deleted = 1;
 }
 
 message WatchLogsRequest {}

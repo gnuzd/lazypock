@@ -61,7 +61,11 @@
   const floor = 24;
   const sizes = {
     sm: { trigger: "h-7 px-2 text-[12px]", option: "px-2 py-1 text-[12px]", search: "px-2 py-1.5" },
-    md: { trigger: "h-8 px-2.5 text-[13px]", option: "px-2.5 py-1.5 text-[13px]", search: "px-2.5 py-2" },
+    md: {
+      trigger: "h-8 px-2.5 text-[13px]",
+      option: "px-2.5 py-1.5 text-[13px]",
+      search: "px-2.5 py-2",
+    },
   };
 
   const chosen = $derived(
@@ -86,7 +90,10 @@
       maxHeight,
     };
     query = "";
-    active = Math.max(0, visible.findIndex((option) => chosen.includes(option.value)));
+    active = Math.max(
+      0,
+      visible.findIndex((option) => chosen.includes(option.value)),
+    );
     open = true;
     if (searchable) void tick().then(() => search?.focus());
   }
@@ -161,18 +168,12 @@
   }}
 />
 
-<div
-  class={cn("relative w-full", cls)}
-  bind:this={root}
-  {id}
-  onkeydown={onkeydown}
-  role="presentation"
->
+<div class={cn("relative w-full", cls)} bind:this={root} {id} {onkeydown} role="presentation">
   <button
     type="button"
     bind:this={trigger}
     class={cn(
-      "flex w-full items-center gap-1.5 rounded-field border border-base-300 bg-base-100 text-left text-base-content transition-colors disabled:pointer-events-none disabled:opacity-50",
+      "flex w-full items-center gap-1.5 rounded-field border bg-base-100 text-left text-base-content transition-colors disabled:pointer-events-none disabled:opacity-50",
       sizes[size].trigger,
       open ? "border-primary" : "hover:border-base-content/25",
     )}
@@ -188,7 +189,9 @@
         <span class="truncate text-muted-2">{placeholder}</span>
       {:else if multiple}
         {#each chosen.slice(0, 2) as entry (labelOf(entry))}
-          <span class="inline-flex h-5 max-w-[45%] items-center truncate rounded-field bg-base-300 px-1.5 text-[11px]">
+          <span
+            class="inline-flex h-5 max-w-[45%] items-center truncate rounded-field bg-base-300 px-1.5 text-[11px]"
+          >
             {labelOf(entry)}
           </span>
         {/each}
@@ -214,14 +217,12 @@
 
   {#if open}
     <div
-      class="fixed z-60 flex flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-xl"
+      class="fixed z-60 flex flex-col overflow-hidden rounded-box border bg-base-100 shadow-xl"
       style="left: {place.left}px; top: {place.top}px; width: {place.width}px; max-height: {place.maxHeight}px;"
       transition:fly={{ y: -4, duration: 120, easing: cubicOut }}
     >
       {#if searchable}
-        <label
-          class="flex items-center gap-1.5 border-b border-base-300 text-muted {sizes[size].search}"
-        >
+        <label class="flex items-center gap-1.5 border-b text-muted {sizes[size].search}">
           <Search size={13} aria-hidden="true" />
           <input
             bind:this={search}
@@ -235,7 +236,12 @@
         </label>
       {/if}
 
-      <div class="min-h-0 flex-1 overflow-y-auto p-1" role="listbox" aria-multiselectable={multiple} id={listId}>
+      <div
+        class="min-h-0 flex-1 overflow-y-auto p-1"
+        role="listbox"
+        aria-multiselectable={multiple}
+        id={listId}
+      >
         {#if visible.length === 0}
           <p class="px-2 py-3 text-center text-[11px] text-muted-2">{emptyText}</p>
         {:else}
@@ -260,7 +266,9 @@
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="truncate">{option.label}</span>
                 {#if option.description}
-                  <span class="truncate text-[11px] font-normal text-muted">{option.description}</span>
+                  <span class="truncate text-[11px] font-normal text-muted">
+                    {option.description}
+                  </span>
                 {/if}
               </span>
               {#if selected}<Check size={13} class="shrink-0" />{/if}

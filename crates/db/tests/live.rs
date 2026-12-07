@@ -191,6 +191,50 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         .unwrap();
     assert_eq!(all.total_items, 2);
 
+    // The studio's records table pages through these: 1-based page, total count.
+    let first = records::list_as(
+        &db,
+        notes,
+        &owner,
+        &ListParams {
+            per_page: 1,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let second = records::list_as(
+        &db,
+        notes,
+        &owner,
+        &ListParams {
+            page: 2,
+            per_page: 1,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!((first.items.len(), second.items.len()), (1, 1));
+    assert_eq!((first.page, first.total_items), (1, 2));
+    assert_ne!(first.items[0], second.items[0], "page 2 is a different row");
+
+    // The studio's drawer: create, update, delete, each as the owner.
+    let scratch = records::create_as(&db, notes, &owner, &json!({"title": "scratch"}), &[])
+        .await
+        .unwrap();
+    let id = scratch["id"].as_str().unwrap().to_string();
+    let changed = records::update_as(&db, notes, &owner, &id, &json!({"title": "renamed"}), &[])
+        .await
+        .unwrap()
+        .expect("the record exists");
+    assert_eq!(changed["title"], json!("renamed"));
+    assert!(records::delete_as(&db, notes, &owner, &id).await.unwrap());
+    assert!(
+        !records::delete_as(&db, notes, &owner, &id).await.unwrap(),
+        "a second delete finds nothing"
+    );
+
     // Required fields and unknown keys are still refused.
     assert!(
         records::create_as(&db, notes, &owner, &json!({"author": "me"}), &[])

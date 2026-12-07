@@ -85,7 +85,7 @@
 
 {#if open}
   <div
-    class="fixed z-50 grid grid-cols-3 gap-0.5 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-xl"
+    class="fixed z-50 grid grid-cols-3 gap-0.5 rounded-box border bg-base-100 p-1.5 shadow-xl"
     style="left: {place.left}px; top: {place.top}px; width: {place.width}px;"
     role="menu"
   >

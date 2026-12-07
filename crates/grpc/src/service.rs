@@ -1,12 +1,15 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lazypock_api::AppState;
 use lazypock_core::Error;
+use lazypock_db::records::ListParams;
 use lazypock_db::{
-    Collection, Field, Ident, Rules, normalize_collection_input, normalize_field_input,
+    Collection, Field, Ident, RequestContext, Rules, normalize_collection_input,
+    normalize_field_input, records,
 };
 use serde_json::{Map, Value, json};
 use tokio_stream::StreamExt;
@@ -37,6 +40,14 @@ impl StudioSvc {
 
     pub fn with_logs(state: AppState, logs: Logs) -> Self {
         StudioSvc { state, logs }
+    }
+
+    /// The collection an RPC names, or `NotFound`.
+    fn schema(&self, name: &str) -> Result<Arc<Collection>, Status> {
+        self.state
+            .schemas
+            .get(name)
+            .ok_or_else(|| Status::not_found(format!("collection {name:?} does not exist")))
     }
 
     /// Record one finished call in the log stream and pass the result through.
@@ -235,16 +246,120 @@ impl Studio for StudioSvc {
                 name = new_name;
             }
 
-            let collection =
-                self.state.schemas.get(&name).ok_or_else(|| {
-                    Status::not_found(format!("collection {name:?} does not exist"))
-                })?;
+            let collection = self.schema(&name)?;
             Ok(Response::new(collection_to_pb(&collection)))
         })
         .await
     }
 
     type WatchLogsStream = WatchLogsStream;
+
+    async fn list_records(
+        &self,
+        request: Request<pb::ListRecordsRequest>,
+    ) -> Result<Response<pb::RecordsPage>, Status> {
+        self.track("ListRecords", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let collection = self.schema(&req.collection)?;
+            // An enrolled studio device is the server owner, so its reads run as
+            // the owner role and no collection rule can hide rows from it.
+            let page = records::list_as(
+                &self.state.db,
+                &collection,
+                &RequestContext::owner(),
+                &ListParams {
+                    filter: Some(req.filter.as_str()).filter(|f| !f.trim().is_empty()),
+                    sort: Some(req.sort.as_str()).filter(|s| !s.trim().is_empty()),
+                    page: req.page,
+                    per_page: if req.per_page == 0 { 30 } else { req.per_page },
+                    fields: None,
+                },
+            )
+            .await
+            .map_err(map_err)?;
+            Ok(Response::new(pb::RecordsPage {
+                page: page.page,
+                per_page: page.per_page,
+                total_items: page.total_items as u64,
+                items: page.items.iter().map(Value::to_string).collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn create_record(
+        &self,
+        request: Request<pb::CreateRecordRequest>,
+    ) -> Result<Response<pb::RecordReply>, Status> {
+        self.track("CreateRecord", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let collection = self.schema(&req.collection)?;
+            let body = record_body(&req.body_json)?;
+            let stored = records::create_as(
+                &self.state.db,
+                &collection,
+                &RequestContext::owner(),
+                &body,
+                &[],
+            )
+            .await
+            .map_err(map_err)?;
+            Ok(Response::new(pb::RecordReply {
+                json: stored.to_string(),
+            }))
+        })
+        .await
+    }
+
+    async fn update_record(
+        &self,
+        request: Request<pb::UpdateRecordRequest>,
+    ) -> Result<Response<pb::RecordReply>, Status> {
+        self.track("UpdateRecord", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let collection = self.schema(&req.collection)?;
+            let body = record_body(&req.body_json)?;
+            let stored = records::update_as(
+                &self.state.db,
+                &collection,
+                &RequestContext::owner(),
+                &req.id,
+                &body,
+                &[],
+            )
+            .await
+            .map_err(map_err)?
+            .ok_or_else(|| Status::not_found(format!("record {:?} does not exist", req.id)))?;
+            Ok(Response::new(pb::RecordReply {
+                json: stored.to_string(),
+            }))
+        })
+        .await
+    }
+
+    async fn delete_record(
+        &self,
+        request: Request<pb::DeleteRecordRequest>,
+    ) -> Result<Response<pb::DeleteRecordReply>, Status> {
+        self.track("DeleteRecord", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let collection = self.schema(&req.collection)?;
+            let deleted = records::delete_as(
+                &self.state.db,
+                &collection,
+                &RequestContext::owner(),
+                &req.id,
+            )
+            .await
+            .map_err(map_err)?;
+            Ok(Response::new(pb::DeleteRecordReply { deleted }))
+        })
+        .await
+    }
 
     async fn watch_logs(
         &self,
@@ -353,6 +468,16 @@ fn map_err(err: Error) -> Status {
         _ => Code::Internal,
     };
     Status::new(code, err.to_string())
+}
+
+/// A record body as one JSON object; anything else is the caller's mistake.
+fn record_body(json: &str) -> Result<Value, Status> {
+    let value: Value = serde_json::from_str(json)
+        .map_err(|e| Status::invalid_argument(format!("body_json is not valid JSON: {e}")))?;
+    if !value.is_object() {
+        return Err(Status::invalid_argument("body_json must be a JSON object"));
+    }
+    Ok(value)
 }
 
 fn now_ms() -> u64 {
@@ -491,5 +616,17 @@ fn json_text(value: &Value) -> String {
         String::new()
     } else {
         value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_body_must_be_a_json_object() {
+        assert!(record_body(r#"{"title":"hi"}"#).is_ok());
+        assert!(record_body("[1,2]").is_err(), "a list is not a record");
+        assert!(record_body("{").is_err(), "broken JSON is the caller's mistake");
     }
 }

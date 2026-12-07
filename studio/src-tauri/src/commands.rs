@@ -106,6 +106,15 @@ pub struct NewCollection {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RecordsPage {
+    pub page: u32,
+    pub per_page: u32,
+    pub total_items: u64,
+    pub items: Vec<Value>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LogEntry {
     pub at_ms: u64,
     pub level: String,
@@ -327,6 +336,110 @@ pub async fn update_collection(
         .map_err(|e| auth_error(&client, &url, e))?
         .into_inner();
     Ok(collection_out(&reply))
+}
+
+#[tauri::command]
+pub async fn list_records(
+    client: State<'_, Client>,
+    url: String,
+    collection: String,
+    filter: Option<String>,
+    sort: Option<String>,
+    page: Option<u32>,
+    per_page: Option<u32>,
+) -> Result<RecordsPage, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListRecordsRequest {
+        collection,
+        filter: filter.unwrap_or_default(),
+        sort: sort.unwrap_or_default(),
+        page: page.unwrap_or(1),
+        per_page: per_page.unwrap_or(0),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_records(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(RecordsPage {
+        page: reply.page,
+        per_page: reply.per_page,
+        total_items: reply.total_items,
+        items: reply
+            .items
+            .iter()
+            .map(|raw| serde_json::from_str(raw).unwrap_or(Value::Null))
+            .collect(),
+    })
+}
+
+/// One record, as plain JSON. `body` is whatever the form collected; the server
+/// validates it field by field and its message goes back as the error string.
+#[tauri::command]
+pub async fn create_record(
+    client: State<'_, Client>,
+    url: String,
+    collection: String,
+    body: Value,
+) -> Result<Value, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::CreateRecordRequest {
+        collection,
+        body_json: body.to_string(),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .create_record(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(serde_json::from_str(&reply.json).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub async fn update_record(
+    client: State<'_, Client>,
+    url: String,
+    collection: String,
+    id: String,
+    body: Value,
+) -> Result<Value, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::UpdateRecordRequest {
+        collection,
+        id,
+        body_json: body.to_string(),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .update_record(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(serde_json::from_str(&reply.json).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub async fn delete_record(
+    client: State<'_, Client>,
+    url: String,
+    collection: String,
+    id: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::DeleteRecordRequest { collection, id });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .delete_record(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.deleted)
 }
 
 /// Streams the server's call log. The command returns once the stream is set up;

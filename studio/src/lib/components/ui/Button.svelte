@@ -1,15 +1,10 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { cn } from "$lib/utils/cn";
 
-  type Props = Omit<HTMLButtonAttributes, "type" | "onclick"> & {
+  type Props = HTMLButtonAttributes & {
     variant?: "primary" | "outline" | "ghost" | "danger";
     size?: "md" | "sm";
-    type?: "button" | "submit";
-    onclick?: (event: MouseEvent) => void;
-    class?: string;
-    children: Snippet;
   };
 
   let {
@@ -24,7 +19,7 @@
 
   const VARIANTS = {
     primary: "bg-primary text-primary-content hover:bg-primary/90",
-    outline: "border border-base-300 bg-transparent text-base-content hover:bg-base-300",
+    outline: "border bg-transparent text-base-content hover:bg-base-300",
     ghost: "text-base-content/80 hover:bg-base-300 hover:text-base-content",
     danger: "bg-error text-error-content hover:bg-error/90",
   };
@@ -42,5 +37,7 @@
     cls,
   )}
 >
-  {@render children()}
+  {#if children}
+    {@render children()}
+  {/if}
 </button>

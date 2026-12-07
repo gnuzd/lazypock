@@ -51,6 +51,16 @@ export type NewCollection = {
   rules: RuleSet;
 };
 
+export type RecordRow = Record<string, unknown>;
+
+export type RecordsPage = {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  /** One object per record, keyed by column name. */
+  items: RecordRow[];
+};
+
 export type LogEntry = {
   atMs: number;
   level: "info" | "warn" | "error";
@@ -85,6 +95,25 @@ export const api = {
     rules: RuleSet,
     fields: NewField[],
   ) => invoke<Collection>("update_collection", { url, name, newName, rules, fields }),
+  listRecords: (
+    url: string,
+    collection: string,
+    options: { filter?: string; sort?: string; page?: number; perPage?: number } = {},
+  ) =>
+    invoke<RecordsPage>("list_records", {
+      url,
+      collection,
+      filter: options.filter ?? "",
+      sort: options.sort ?? "",
+      page: options.page ?? 1,
+      perPage: options.perPage ?? 30,
+    }),
+  createRecord: (url: string, collection: string, body: RecordRow) =>
+    invoke<RecordRow>("create_record", { url, collection, body }),
+  updateRecord: (url: string, collection: string, id: string, body: RecordRow) =>
+    invoke<RecordRow>("update_record", { url, collection, id, body }),
+  deleteRecord: (url: string, collection: string, id: string) =>
+    invoke<boolean>("delete_record", { url, collection, id }),
 
   watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
     const channel = new Channel<LogEntry>();

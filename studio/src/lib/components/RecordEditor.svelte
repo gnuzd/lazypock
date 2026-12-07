@@ -1,0 +1,254 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { api, type Collection, type Field, type RecordRow } from "$lib/api";
+  import { app } from "$lib/state.svelte";
+  import { toast } from "$lib/utils/toast.svelte";
+  import Button from "$lib/components/ui/Button.svelte";
+  import Input from "$lib/components/ui/Input.svelte";
+  import Dropdown from "$lib/components/ui/Dropdown.svelte";
+  import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
+
+  let {
+    collection,
+    record,
+    onSaved,
+    onClose,
+  }: {
+    collection: Collection;
+    /** The record being edited, or null when creating one. */
+    record: RecordRow | null;
+    onSaved: () => void;
+    onClose: () => void;
+  } = $props();
+
+  // The server owns system, password and autodate columns; a file field wants an
+  // upload endpoint the studio does not have yet.
+  const NOT_EDITABLE = new Set(["password", "autodate", "file"]);
+  const fields = $derived(
+    collection.fields.filter(
+      (field) => !field.system && !field.hidden && !NOT_EDITABLE.has(field.type),
+    ),
+  );
+
+  const initial = untrack(() => record);
+
+  /** Text-ish values, including JSON and geolocations as their source text. */
+  let texts = $state<Record<string, string>>(
+    seed((field) => {
+      const value = initial?.[field.name];
+      if (value === null || value === undefined) return "";
+      return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+    }),
+  );
+  /** Bools live on their own, a checkbox binds to a boolean. */
+  let flags = $state<Record<string, boolean>>(seed((field) => initial?.[field.name] === true));
+  /** A multi-select keeps its choices as a list, like its column. */
+  let lists = $state<Record<string, string[]>>(
+    seed((field) => {
+      const value = initial?.[field.name];
+      return Array.isArray(value) ? value.map(String) : [];
+    }),
+  );
+  let error = $state("");
+  let busy = $state(false);
+  let confirming = $state(false);
+
+  function seed<T>(value: (field: Field) => T): Record<string, T> {
+    const out: Record<string, T> = {};
+    for (const field of fields) out[field.name] = value(field);
+    return out;
+  }
+
+  function allows(field: Field, key: string): boolean {
+    const raw = field.options[key];
+    return typeof raw === "number" ? raw > 1 : false;
+  }
+
+  function choices(field: Field): { value: string; label: string }[] {
+    const raw = field.options.values;
+    return Array.isArray(raw)
+      ? raw.map((value) => ({ value: String(value), label: String(value) }))
+      : [];
+  }
+
+  function blank(value: string): boolean {
+    return value.trim() === "";
+  }
+
+  /** One field's draft as the JSON the server validates. */
+  function convert(field: Field): unknown {
+    const name = field.name;
+    if (field.type === "bool") return flags[name] ?? false;
+    if (field.type === "select" && allows(field, "maxSelect")) {
+      return lists[name]?.length ? lists[name] : null;
+    }
+    const text = (texts[name] ?? "").trim();
+    if (blank(text)) return null;
+    switch (field.type) {
+      case "number": {
+        const value = Number(text);
+        if (!Number.isFinite(value)) throw new Error(`${name} must be a number`);
+        return value;
+      }
+      case "json":
+      case "geoPoint":
+        try {
+          return JSON.parse(text);
+        } catch {
+          throw new Error(`${name} must be valid JSON`);
+        }
+      case "relation":
+        return allows(field, "maxSelect") ? text.split(/[\s,]+/).filter(Boolean) : text;
+      default:
+        return text;
+    }
+  }
+
+  async function save() {
+    const body: RecordRow = {};
+    try {
+      for (const field of fields) body[field.name] = convert(field);
+    } catch (cause) {
+      error = String(cause instanceof Error ? cause.message : cause);
+      return;
+    }
+
+    const url = app.project?.url;
+    if (!url || busy) return;
+
+    busy = true;
+    error = "";
+    try {
+      if (record) {
+        await api.updateRecord(url, collection.name, String(record.id), body);
+      } else {
+        await api.createRecord(url, collection.name, body);
+      }
+      toast.success(`${collection.name} ${record ? "record saved" : "record created"}.`);
+      onSaved();
+      onClose();
+    } catch (cause) {
+      error = String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove() {
+    const url = app.project?.url;
+    if (!record || !url || busy) return;
+    busy = true;
+    error = "";
+    try {
+      await api.deleteRecord(url, collection.name, String(record.id));
+      toast.success("Record deleted.");
+      onSaved();
+      onClose();
+    } catch (cause) {
+      error = String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="flex h-full flex-col">
+  <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+    <div class="flex flex-col gap-3">
+      {#each fields as field (field.id || field.name)}
+        <label class="flex flex-col gap-1">
+          <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">
+            {field.name}
+            {#if field.required}<span class="text-primary">*</span>{/if}
+          </span>
+
+          {#if field.type === "bool"}
+            <input
+              type="checkbox"
+              class="size-4 accent-primary"
+              bind:checked={flags[field.name]}
+              aria-label={field.name}
+            />
+          {:else if field.type === "select"}
+            {#if allows(field, "maxSelect")}
+              <Dropdown
+                multiple
+                options={choices(field)}
+                value={lists[field.name]}
+                onchange={(value) => (lists[field.name] = Array.isArray(value) ? value : [])}
+                placeholder="Select values…"
+                aria-label={field.name}
+              />
+            {:else}
+              <Dropdown
+                options={choices(field)}
+                value={texts[field.name] || null}
+                onchange={(value) => (texts[field.name] = typeof value === "string" ? value : "")}
+                placeholder="Select…"
+                aria-label={field.name}
+              />
+            {/if}
+          {:else if field.type === "editor"}
+            <MarkdownEditor bind:value={texts[field.name]} label={field.name} />
+          {:else if field.type === "json" || field.type === "geoPoint"}
+            <textarea
+              bind:value={texts[field.name]}
+              rows={4}
+              spellcheck="false"
+              placeholder={field.type === "geoPoint"
+                ? '{"type":"Point","coordinates":[13.4,52.5]}'
+                : "{}"}
+              class="w-full resize-y rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none"
+            ></textarea>
+          {:else}
+            <Input
+              mono={field.type === "date" || field.type === "relation" || field.type === "number"}
+              type={field.type === "number"
+                ? "number"
+                : field.type === "email"
+                  ? "email"
+                  : field.type === "url"
+                    ? "url"
+                    : "text"}
+              bind:value={texts[field.name]}
+              placeholder={field.type === "date"
+                ? "2026-01-31T09:00:00Z"
+                : field.type === "relation"
+                  ? "record id"
+                  : ""}
+              spellcheck="false"
+              autocomplete="off"
+            />
+          {/if}
+        </label>
+      {/each}
+
+      {#if fields.length === 0}
+        <p class="text-[12px] text-muted">This collection has no fields to fill in.</p>
+      {/if}
+    </div>
+  </div>
+
+  {#if error}
+    <p class="shrink-0 border-t bg-error/10 px-5 py-2 text-[11px] leading-4 text-error">
+      {error}
+    </p>
+  {/if}
+
+  <footer class="flex shrink-0 items-center gap-2 border-t px-5 py-3">
+    {#if record}
+      <Button
+        variant={confirming ? "danger" : "ghost"}
+        disabled={busy}
+        onclick={() => (confirming ? void remove() : (confirming = true))}
+      >
+        {confirming ? "Delete for good" : "Delete"}
+      </Button>
+    {/if}
+    <span class="flex-1"></span>
+    <Button variant="ghost" onclick={onClose}>Close</Button>
+    <Button disabled={busy} onclick={() => void save()}>
+      {busy ? "Saving…" : record ? "Save" : "Create record"}
+    </Button>
+  </footer>
+</div>

@@ -8,9 +8,7 @@
   let level = $state<Level>("all");
 
   const rows = $derived(
-    [...app.logs]
-      .reverse()
-      .filter((entry) => level === "all" || entry.level === level),
+    [...app.logs].reverse().filter((entry) => level === "all" || entry.level === level),
   );
 
   function time(atMs: number) {
@@ -19,7 +17,7 @@
 </script>
 
 <section class="flex h-full flex-col">
-  <header class="flex items-center gap-3 border-b border-base-300 px-6 py-4">
+  <header class="flex items-center gap-3 border-b px-6 py-4">
     <div>
       <h1 class="text-[15px] font-semibold tracking-tight">Logs</h1>
       <p class="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
@@ -28,7 +26,11 @@
     </div>
     <div class="ml-auto flex items-center gap-1.5">
       {#each LEVELS as option (option)}
-        <button class="h-6 rounded-field px-2 text-[11px] font-semibold text-muted transition-colors hover:bg-base-300 aria-pressed:bg-primary/15 aria-pressed:text-primary" aria-pressed={level === option} onclick={() => (level = option)}>
+        <button
+          class="h-6 rounded-field px-2 text-[11px] font-semibold text-muted transition-colors hover:bg-base-300 aria-pressed:bg-primary/15 aria-pressed:text-primary"
+          aria-pressed={level === option}
+          onclick={() => (level = option)}
+        >
           {option === "all" ? "All" : option[0].toUpperCase() + option.slice(1)}
         </button>
       {/each}
@@ -41,7 +43,9 @@
     {:else}
       <ul class="divide-y divide-base-300">
         {#each rows as entry, index (index)}
-          <li class="grid grid-cols-[64px_52px_1fr_52px_64px] items-center gap-3 px-6 py-2 font-mono text-[11px]">
+          <li
+            class="grid grid-cols-[64px_52px_1fr_52px_64px] items-center gap-3 px-6 py-2 font-mono text-[11px]"
+          >
             <span class="text-muted-2">{time(entry.atMs)}</span>
             <span
               class="inline-flex h-5 w-fit items-center rounded-field px-1.5 text-[11px] font-semibold {entry.level ===
@@ -66,7 +70,7 @@
     {/if}
   </div>
 
-  <footer class="flex h-7 items-center border-t border-base-300 px-4 text-[11px] text-muted">
+  <footer class="flex h-7 items-center border-t px-4 text-[11px] text-muted">
     {app.logs.length} entries
     <span class="ml-auto">newest first</span>
   </footer>
