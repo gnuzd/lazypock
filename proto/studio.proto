@@ -264,7 +264,8 @@ message RequestLog {
   string referer = 8;
   string collection = 9;
   // RFC 3339, UTC.
-  string created_at = 10;
+  string created = 10;
+  string updated = 11;
 }
 
 message LogsPage {

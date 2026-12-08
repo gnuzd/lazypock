@@ -148,7 +148,8 @@ pub struct LogRow {
     pub referer: String,
     pub collection: String,
     /// RFC 3339, UTC.
-    pub created_at: String,
+    pub created: String,
+    pub updated: String,
 }
 
 #[derive(Serialize)]
@@ -531,7 +532,8 @@ pub async fn list_logs(
                 user_agent: item.user_agent,
                 referer: item.referer,
                 collection: item.collection,
-                created_at: item.created_at,
+                created: item.created,
+                updated: item.updated,
             })
             .collect(),
     })

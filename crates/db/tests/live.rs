@@ -61,8 +61,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     drop(conn);
 
     let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
-    assert_eq!(first.applied, (1..=19).collect::<Vec<i64>>());
-    assert_eq!(first.current, Some(19));
+    assert_eq!(first.applied, (1..=20).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(20));
 
     // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
     let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();
@@ -522,10 +522,11 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     assert_eq!(page.total_items, 1);
     assert_eq!(page.items[0].ip.as_deref(), Some("10.0.0.1"));
     assert!(
-        page.items[0].created_at.ends_with('Z'),
+        page.items[0].created.ends_with('Z'),
         "{}",
-        page.items[0].created_at
+        page.items[0].created
     );
+    assert_eq!(page.items[0].updated, page.items[0].created);
 
     logs::set_retention(&db, Some(30)).await.unwrap();
     assert_eq!(logs::retention(&db).await.unwrap(), Some(30));
@@ -535,4 +536,28 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
 
     assert_eq!(logs::clear(&db).await.unwrap(), 1);
     assert_eq!(logs::list(&db, 1, 10).await.unwrap().total_items, 0);
+
+    // Every system table ends in the same pair; `_migrations` is bookkeeping.
+    let bare: i64 = db
+        .conn()
+        .await
+        .unwrap()
+        .query_typed(
+            "select count(*) from information_schema.tables t \
+             where t.table_schema = 'public' and t.table_type = 'BASE TABLE' \
+               and t.table_name <> '_migrations' \
+               and (not exists (select 1 from information_schema.columns c \
+                                where c.table_schema = t.table_schema and c.table_name = t.table_name \
+                                  and c.column_name = 'created') \
+                 or not exists (select 1 from information_schema.columns c \
+                                where c.table_schema = t.table_schema and c.table_name = t.table_name \
+                                  and c.column_name = 'updated'))",
+            &[],
+        )
+        .await
+        .unwrap()
+        .first()
+        .unwrap()
+        .get(0);
+    assert_eq!(bare, 0, "a system table is missing created or updated");
 }

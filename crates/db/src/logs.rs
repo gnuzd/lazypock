@@ -40,7 +40,9 @@ pub struct LogRow {
     pub referer: Option<String>,
     pub collection: Option<String>,
     /// RFC 3339, UTC.
-    pub created_at: String,
+    pub created: String,
+    /// RFC 3339, UTC. Logs are append-only; equals `created` unless something bumps it.
+    pub updated: String,
 }
 
 /// A page of logs, newest first.
@@ -77,7 +79,8 @@ pub async fn insert(db: &Db, entry: &NewLog) -> Result<()> {
 const COLUMNS: &str = concat!(
     "id, coalesce(method, ''), coalesce(path, ''), coalesce(status, 0), ",
     "coalesce(duration_ms, 0), ip, user_agent, referer, collection, ",
-    "to_char(created at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
+    "to_char(created at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), ",
+    "to_char(updated at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
 );
 
 fn from_row(r: &Row) -> LogRow {
@@ -91,7 +94,8 @@ fn from_row(r: &Row) -> LogRow {
         user_agent: r.get(6),
         referer: r.get(7),
         collection: r.get(8),
-        created_at: r.get(9),
+        created: r.get(9),
+        updated: r.get(10),
     }
 }
 

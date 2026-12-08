@@ -163,7 +163,7 @@ pub async fn library(db: &Db, limit: u32, offset: u32) -> Result<(Vec<FileRow>, 
     let client = db.conn().await?;
     let sql = format!(
         "select {COLUMNS} from \"_files\" where \"origin\" = 'library' and \"collection_name\" = '' \
-         order by \"created_at\" desc, \"id\" desc limit $1::bigint offset $2::bigint"
+         order by \"created\" desc, \"id\" desc limit $1::bigint offset $2::bigint"
     );
     let (limit, offset): (i64, i64) = (limit.into(), offset.into());
     let rows = client
@@ -199,7 +199,7 @@ pub async fn set_variant(db: &Db, id: &str, size: &str, key: &str) -> Result<()>
     client
         .query_typed(
             "update \"_files\" set \"variants\" = \"variants\" || jsonb_build_object($2::text, $3::text), \
-             \"updated_at\" = now() where \"id\" = $1::text",
+             \"updated\" = now() where \"id\" = $1::text",
             &[typed!(id, TEXT), typed!(size, TEXT), typed!(key, TEXT)],
         )
         .await
@@ -244,7 +244,7 @@ pub async fn adopt<C: GenericClient>(
                 .query_typed(
                     "update \"_files\" set \"collection_name\" = $1::text, \"record_id\" = $2::text, \
                      \"field_name\" = $3::text, \"status\" = 'ready', \
-                     \"attached_at\" = coalesce(\"attached_at\", now()), \"updated_at\" = now() \
+                     \"attached_at\" = coalesce(\"attached_at\", now()), \"updated\" = now() \
                      where \"filename\" = $4::text and \"collection_name\" = ''",
                     &[
                         typed!(collection, TEXT),
@@ -294,8 +294,8 @@ fn rule_schema() -> Collection {
     add("size", FieldType::Number);
     add("width", FieldType::Number);
     add("height", FieldType::Number);
-    add("created_at", FieldType::Date);
-    add("updated_at", FieldType::Date);
+    add("created", FieldType::Date);
+    add("updated", FieldType::Date);
     c
 }
 

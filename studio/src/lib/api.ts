@@ -99,7 +99,9 @@ export type LogRow = {
   referer: string;
   collection: string;
   /** RFC 3339, UTC. */
-  createdAt: string;
+  created: string;
+  /** RFC 3339, UTC; equals `created` for an untouched log row. */
+  updated: string;
 };
 
 export type LogsPage = {

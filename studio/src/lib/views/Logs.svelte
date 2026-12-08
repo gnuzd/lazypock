@@ -158,7 +158,7 @@
             <th class="w-[92px] px-2 py-2 font-medium">Duration</th>
             <th class="w-[132px] px-2 py-2 font-medium">IP</th>
             <th class="w-[140px] px-2 py-2 font-medium">Collection</th>
-            <th class="w-[172px] py-2 pr-6 pl-2 font-medium">Timestamp</th>
+            <th class="w-[172px] py-2 pr-6 pl-2 font-medium">Created</th>
           </tr>
         </thead>
         <tbody>
@@ -186,7 +186,7 @@
               <td class="truncate px-2 py-2 text-muted"
                 >{detail(row.collection)}</td
               >
-              <td class="py-2 pr-6 pl-2 text-muted">{time(row.createdAt)}</td>
+              <td class="py-2 pr-6 pl-2 text-muted">{time(row.created)}</td>
             </tr>
             {#if expanded === row.id}
               <tr
@@ -213,8 +213,10 @@
                     <dd class="break-all">{detail(row.referer)}</dd>
                     <dt class="text-muted">Collection</dt>
                     <dd>{detail(row.collection)}</dd>
-                    <dt class="text-muted">Timestamp</dt>
-                    <dd>{time(row.createdAt)}</dd>
+                    <dt class="text-muted">Created</dt>
+                    <dd>{time(row.created)}</dd>
+                    <dt class="text-muted">Updated</dt>
+                    <dd>{time(row.updated)}</dd>
                   </dl>
                 </td>
               </tr>

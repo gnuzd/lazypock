@@ -690,7 +690,8 @@ fn log_item(row: &lazypock_db::logs::LogRow) -> pb::RequestLog {
         user_agent: row.user_agent.clone().unwrap_or_default(),
         referer: row.referer.clone().unwrap_or_default(),
         collection: row.collection.clone().unwrap_or_default(),
-        created_at: row.created_at.clone(),
+        created: row.created.clone(),
+        updated: row.updated.clone(),
     }
 }
 
