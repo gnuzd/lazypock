@@ -144,6 +144,59 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     assert_eq!(listed.1["data"]["perPage"], json!(30));
     assert_eq!(listed.1["data"]["items"][0]["title"], json!("one"));
 
+    // The studio's table filter sends `title ~ 'term'`; a bare word matches anywhere.
+    let matched = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?filter=title%20~%20'o'",
+        None,
+    )
+    .await;
+    assert_eq!(matched.0, StatusCode::OK);
+    assert_eq!(matched.1["data"]["totalItems"], json!(1));
+
+    // The expressions the studio passes through verbatim: double quotes and `&&`.
+    let compound = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?filter=title%20~%20%22o%22%20%26%26%20title%20!%3D%20'zzz'",
+        None,
+    )
+    .await;
+    assert_eq!(compound.0, StatusCode::OK);
+    assert_eq!(compound.1["data"]["totalItems"], json!(1));
+
+    let missed = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?filter=title%20~%20'zzz'",
+        None,
+    )
+    .await;
+    assert_eq!(missed.0, StatusCode::OK);
+    assert_eq!(missed.1["data"]["totalItems"], json!(0));
+
+    // A typo in the box must come back as a 400, not a 500.
+    let broken = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?filter=title%20%3D%3D",
+        None,
+    )
+    .await;
+    assert_eq!(broken.0, StatusCode::BAD_REQUEST);
+
+    // The relation picker searches a target by its id or its display column.
+    let by_id = call(
+        &app,
+        "GET",
+        &format!("/api/collections/notes/records?filter=id%20~%20'{}'", &id[..6]),
+        None,
+    )
+    .await;
+    assert_eq!(by_id.0, StatusCode::OK);
+    assert_eq!(by_id.1["data"]["totalItems"], json!(1));
+
     let path = format!("/api/collections/notes/records/{id}");
     let found = call(&app, "GET", &path, None).await;
     assert_eq!(found.0, StatusCode::OK);

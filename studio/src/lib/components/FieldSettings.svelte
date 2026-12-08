@@ -24,6 +24,13 @@
     app.collections.map((entry) => ({ value: entry.name, label: entry.name })),
   );
 
+  // The columns a related record can be named by, from the collection it points at.
+  const displayFields = $derived(
+    (app.collections.find((entry) => entry.name === field.collection)?.fields ?? []).map(
+      (entry) => ({ value: entry.name, label: entry.name }),
+    ),
+  );
+
   const card = "flex flex-col gap-1 rounded-md border bg-base-100 p-2";
   const label = "text-[11px] font-medium text-base-content/80";
   const input = "h-7 text-[11px]";
@@ -213,6 +220,17 @@
           clearable={false}
           placeholder="Pick a collection"
           aria-label="Target collection"
+        />
+      </label>
+      <label class="{card} col-span-2">
+        <span class={label}>Display field</span>
+        <Dropdown
+          size="sm"
+          options={displayFields}
+          bind:value={field.displayField}
+          clearable={false}
+          placeholder="Record id"
+          aria-label="Display field"
         />
       </label>
       {#if field.multiselect === "multi"}

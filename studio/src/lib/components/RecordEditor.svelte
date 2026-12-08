@@ -7,6 +7,7 @@
   import Input from "$lib/components/ui/Input.svelte";
   import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
+  import RelationPicker from "$lib/components/RelationPicker.svelte";
 
   let {
     collection,
@@ -33,31 +34,45 @@
   const initial = untrack(() => record);
 
   /** Text-ish values, including JSON and geolocations as their source text. */
-  let texts = $state<Record<string, string>>(
-    seed((field) => {
-      const value = initial?.[field.name];
-      if (value === null || value === undefined) return "";
-      return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
-    }),
-  );
+  let texts = $state<Record<string, string>>({});
   /** Bools live on their own, a checkbox binds to a boolean. */
-  let flags = $state<Record<string, boolean>>(seed((field) => initial?.[field.name] === true));
+  let flags = $state<Record<string, boolean>>({});
   /** A multi-select keeps its choices as a list, like its column. */
-  let lists = $state<Record<string, string[]>>(
-    seed((field) => {
-      const value = initial?.[field.name];
-      return Array.isArray(value) ? value.map(String) : [];
-    }),
-  );
+  let lists = $state<Record<string, string[]>>({});
   /** A problem with one field's value, shown under that field. */
   let problems = $state<Record<string, string>>({});
   let busy = $state(false);
   let confirming = $state(false);
 
-  function seed<T>(value: (field: Field) => T): Record<string, T> {
-    const out: Record<string, T> = {};
-    for (const field of fields) out[field.name] = value(field);
-    return out;
+  $effect(() => {
+    // A list row can be minutes old; ask for it once more before editing.
+    const url = app.project?.url;
+    const id = initial?.id;
+    if (!url || id === undefined) return;
+    untrack(async () => {
+      try {
+        fill(await api.getRecord(url, collection.name, String(id)));
+      } catch {
+        // The row may be gone already; saving reports it.
+      }
+    });
+  });
+
+  fill(initial);
+
+  /** The three draft maps, from one record. */
+  function fill(row: RecordRow | null) {
+    for (const field of fields) {
+      const value = row?.[field.name];
+      texts[field.name] =
+        value === null || value === undefined
+          ? ""
+          : typeof value === "object"
+            ? JSON.stringify(value, null, 2)
+            : String(value);
+      flags[field.name] = value === true;
+      lists[field.name] = Array.isArray(value) ? value.map(String) : [];
+    }
   }
 
   function allows(field: Field, key: string): boolean {
@@ -103,7 +118,11 @@
           throw new Error("Enter valid JSON.");
         }
       case "relation":
-        return allows(field, "maxSelect") ? text.split(/[\s,]+/).filter(Boolean) : text;
+        return allows(field, "maxSelect")
+          ? lists[name]?.length
+            ? lists[name]
+            : null
+          : text;
       default:
         return text;
     }
@@ -209,7 +228,7 @@
                 onchange={(value) => (lists[field.name] = Array.isArray(value) ? value : [])}
                 placeholder="Select values…"
                 aria-label={field.name}
-                class={problems[field.name] ? "border-error" : ""}
+                invalid={Boolean(problems[field.name])}
               />
             {:else}
               <Dropdown
@@ -218,7 +237,7 @@
                 onchange={(value) => (texts[field.name] = typeof value === "string" ? value : "")}
                 placeholder="Select…"
                 aria-label={field.name}
-                class={problems[field.name] ? "border-error" : ""}
+                invalid={Boolean(problems[field.name])}
               />
             {/if}
           {:else if field.type === "editor"}
@@ -237,9 +256,19 @@
                 ? 'border-error'
                 : ''}"
             ></textarea>
+          {:else if field.type === "relation"}
+            <RelationPicker
+              {field}
+              value={allows(field, "maxSelect") ? lists[field.name] : texts[field.name] || null}
+              onchange={(next) => {
+                if (Array.isArray(next)) lists[field.name] = next;
+                else texts[field.name] = next ?? "";
+              }}
+              invalid={Boolean(problems[field.name])}
+            />
           {:else}
             <Input
-              mono={field.type === "date" || field.type === "relation" || field.type === "number"}
+              mono={field.type === "date" || field.type === "number"}
               type={field.type === "number"
                 ? "number"
                 : field.type === "email"
@@ -248,15 +277,15 @@
                     ? "url"
                     : "text"}
               bind:value={texts[field.name]}
-              placeholder={field.type === "date"
-                ? "2026-01-31T09:00:00Z"
-                : field.type === "relation"
-                  ? "record id"
-                  : ""}
+              placeholder={field.type === "date" ? "2026-01-31T09:00:00Z" : ""}
               spellcheck="false"
               autocomplete="off"
               class={problems[field.name] ? "border-error" : ""}
             />
+          {/if}
+
+          {#if typeof field.options.help === "string" && field.options.help !== ""}
+            <span class="text-[11px] leading-4 text-muted-2">{field.options.help}</span>
           {/if}
 
           {#if problems[field.name]}

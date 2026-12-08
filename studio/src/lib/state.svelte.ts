@@ -63,8 +63,12 @@ class Studio {
   async open(project: Project) {
     this.project = project;
     this.error = "";
-    this.route = "connect";
+    this.busy = true;
+    // No route change yet: an enrolled device signs in and lands on Main, and
+    // painting Connect on the way there is a blink. `check` routes only when
+    // the device has to act (enroll) or something failed.
     await this.check();
+    this.busy = false;
   }
 
   backToWelcome() {
@@ -91,6 +95,8 @@ class Studio {
     } catch (error) {
       this.error = String(error);
     }
+    // Connect is for a device that has something to do, or an error to read.
+    if (this.route !== "main") this.route = "connect";
   }
 
   async signIn() {
@@ -182,8 +188,9 @@ class Studio {
       this.project = saved;
       toast.success("Project saved.");
       if (!previous || previous.url !== saved.url) {
-        this.route = "connect";
+        this.busy = true;
         await this.check();
+        this.busy = false;
       }
     } catch (error) {
       this.error = String(error);

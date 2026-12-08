@@ -108,6 +108,8 @@ export const api = {
       page: options.page ?? 1,
       perPage: options.perPage ?? 30,
     }),
+  getRecord: (url: string, collection: string, id: string) =>
+    invoke<RecordRow>("get_record", { url, collection, id }),
   createRecord: (url: string, collection: string, body: RecordRow) =>
     invoke<RecordRow>("create_record", { url, collection, body }),
   updateRecord: (url: string, collection: string, id: string, body: RecordRow) =>

@@ -23,6 +23,15 @@
     placeholder?: string;
     emptyText?: string;
     searchable?: boolean;
+    /** Filtering happens elsewhere: the query goes out, the options come back. */
+    onsearch?: (query: string) => void;
+    /** The panel just opened; a good moment for the first page. */
+    onopen?: () => void;
+    /** The list reached its end; load the next page there. */
+    onend?: () => void;
+    /** A page is in flight, shown as a row at the bottom. */
+    loading?: boolean;
+    invalid?: boolean;
     clearable?: boolean;
     disabled?: boolean;
     size?: "sm" | "md";
@@ -39,6 +48,11 @@
     placeholder = "Select…",
     emptyText = "No results",
     searchable = false,
+    onsearch,
+    onopen,
+    onend,
+    loading = false,
+    invalid = false,
     clearable = true,
     disabled = false,
     size = "md",
@@ -74,7 +88,9 @@
   const labelOf = (optionValue: T) =>
     options.find((option) => option.value === optionValue)?.label ?? String(optionValue);
   const visible = $derived(
-    options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())),
+    onsearch
+      ? options // the caller already answered this query
+      : options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())),
   );
 
   function show() {
@@ -95,6 +111,7 @@
       visible.findIndex((option) => chosen.includes(option.value)),
     );
     open = true;
+    onopen?.();
     if (searchable) void tick().then(() => search?.focus());
   }
 
@@ -175,6 +192,7 @@
     class={cn(
       "flex w-full items-center gap-1.5 rounded-field border bg-base-100 text-left text-base-content transition-colors disabled:pointer-events-none disabled:opacity-50",
       sizes[size].trigger,
+      invalid && "border-error",
       open ? "border-primary" : "hover:border-base-content/25",
     )}
     aria-haspopup="listbox"
@@ -227,7 +245,10 @@
           <input
             bind:this={search}
             bind:value={query}
-            oninput={() => (active = 0)}
+            oninput={() => {
+              active = 0;
+              onsearch?.(query);
+            }}
             class="min-w-0 flex-1 bg-transparent text-base-content outline-none placeholder:text-muted-2"
             placeholder="Search…"
             aria-label="Search options"
@@ -241,6 +262,11 @@
         role="listbox"
         aria-multiselectable={multiple}
         id={listId}
+        onscroll={(event) => {
+          if (!onend || loading) return;
+          const list = event.currentTarget;
+          if (list.scrollTop + list.clientHeight >= list.scrollHeight - 32) onend();
+        }}
       >
         {#if visible.length === 0}
           <p class="px-2 py-3 text-center text-[11px] text-muted-2">{emptyText}</p>
@@ -274,6 +300,9 @@
               {#if selected}<Check size={13} class="shrink-0" />{/if}
             </button>
           {/each}
+        {/if}
+        {#if loading}
+          <p class="px-2 py-2 text-center text-[11px] text-muted-2">Loading…</p>
         {/if}
       </div>
     </div>

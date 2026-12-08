@@ -10,13 +10,11 @@ pub async fn run(config: Config) -> Result<()> {
     let grpc_addr = config.grpc_addr;
 
     let auth = Auth::load(config.state_file.clone())?;
-    match auth.setup_token() {
-        Some(token) => tracing::warn!(
-            %token,
-            file = %config.state_file.display(),
-            "no device is enrolled yet — enroll the studio with this one-time setup token"
-        ),
-        None => tracing::info!(devices = auth.device_count(), "device authentication ready"),
+    // Read it now (loading may mint it), print it once the server is up.
+    let setup_token = auth.setup_token();
+    let state_file = config.state_file.display().to_string();
+    if setup_token.is_none() {
+        tracing::info!(devices = auth.device_count(), "device authentication ready");
     }
 
     // Probes the database, applies pending migrations, then loads the schema.
@@ -42,6 +40,19 @@ pub async fn run(config: Config) -> Result<()> {
         .map_err(|err| Error::Internal(format!("failed to bind {addr}: {err}")))?;
 
     tracing::info!(%addr, %grpc_addr, "listening");
+
+    if let Some(token) = setup_token {
+        tracing::warn!(
+            "no device is enrolled yet
+
+  Enroll the studio with this one-time setup token:
+
+    {token}
+
+  It is spent on first use and never printed again. It is kept in {state_file}.
+"
+        );
+    }
 
     let http = tokio::spawn(async move {
         axum::serve(

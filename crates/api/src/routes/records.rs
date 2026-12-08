@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
-use axum::routing::{get, patch};
+use axum::routing::get;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

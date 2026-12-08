@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Radio } from "@lucide/svelte";
   import { app } from "$lib/state.svelte";
+  import Badge from "$lib/components/ui/Badge.svelte";
 
   const LEVELS = ["all", "info", "warn", "error"] as const;
   type Level = (typeof LEVELS)[number];
@@ -47,16 +48,15 @@
             class="grid grid-cols-[64px_52px_1fr_52px_64px] items-center gap-3 px-6 py-2 font-mono text-[11px]"
           >
             <span class="text-muted-2">{time(entry.atMs)}</span>
-            <span
-              class="inline-flex h-5 w-fit items-center rounded-field px-1.5 text-[11px] font-semibold {entry.level ===
-              'error'
-                ? 'bg-error/15 text-error'
-                : entry.level === 'warn'
-                  ? 'bg-warning/15 text-warning'
-                  : 'bg-base-300 text-muted'}"
+            <Badge
+              variant={entry.level === "error"
+                ? "error"
+                : entry.level === "warn"
+                  ? "warning"
+                  : "neutral"}
             >
               {entry.level}
-            </span>
+            </Badge>
             <span class="min-w-0 truncate" title={entry.message || entry.path}>
               <span class="text-muted">{entry.method}</span>
               <span class="ml-2 text-base-content">{entry.path}</span>

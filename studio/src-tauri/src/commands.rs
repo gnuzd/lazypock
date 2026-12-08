@@ -378,6 +378,25 @@ pub async fn list_records(
 /// One record, as plain JSON. `body` is whatever the form collected; the server
 /// validates it field by field and its message goes back as the error string.
 #[tauri::command]
+pub async fn get_record(
+    client: State<'_, Client>,
+    url: String,
+    collection: String,
+    id: String,
+) -> Result<Value, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetRecordRequest { collection, id });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_record(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(serde_json::from_str(&reply.json).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
 pub async fn create_record(
     client: State<'_, Client>,
     url: String,

@@ -288,6 +288,30 @@ impl Studio for StudioSvc {
         .await
     }
 
+    async fn get_record(
+        &self,
+        request: Request<pb::GetRecordRequest>,
+    ) -> Result<Response<pb::RecordReply>, Status> {
+        self.track("GetRecord", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let collection = self.schema(&req.collection)?;
+            let record = records::view_as(
+                &self.state.db,
+                &collection,
+                &RequestContext::owner(),
+                &req.id,
+            )
+            .await
+            .map_err(map_err)?
+            .ok_or_else(|| Status::not_found(format!("record {:?} does not exist", req.id)))?;
+            Ok(Response::new(pb::RecordReply {
+                json: record.to_string(),
+            }))
+        })
+        .await
+    }
+
     async fn create_record(
         &self,
         request: Request<pb::CreateRecordRequest>,

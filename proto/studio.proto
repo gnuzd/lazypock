@@ -13,6 +13,7 @@ service Studio {
   rpc CreateCollection(CreateCollectionRequest) returns (Collection);
   rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
   rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
+  rpc GetRecord(GetRecordRequest) returns (RecordReply);
   rpc CreateRecord(CreateRecordRequest) returns (RecordReply);
   rpc UpdateRecord(UpdateRecordRequest) returns (RecordReply);
   rpc DeleteRecord(DeleteRecordRequest) returns (DeleteRecordReply);
@@ -136,6 +137,11 @@ message RecordsPage {
   uint64 total_items = 3;
   // One JSON object per record, keyed by column name.
   repeated string items = 4;
+}
+
+message GetRecordRequest {
+  string collection = 1;
+  string id = 2;
 }
 
 message CreateRecordRequest {

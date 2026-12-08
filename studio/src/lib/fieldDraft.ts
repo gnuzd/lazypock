@@ -33,6 +33,8 @@ export type DraftField = {
   mimeTypes: string;
   /** relation: `options.collectionName`, the collection this points at. */
   collection: string;
+  /** relation: `options.displayField`, the column that names a related record. */
+  displayField: string;
   /** number: `options.onlyInt`. */
   onlyInt: boolean;
   /** email/url: `options.exceptDomains` / `options.onlyDomains`, comma separated. */
@@ -59,6 +61,7 @@ type Options = {
   onlyDomains?: string[];
   mimeTypes?: string[];
   collectionName?: string;
+  displayField?: string;
 };
 
 const text = (value: unknown) => (value == null ? "" : String(value));
@@ -89,6 +92,7 @@ export function draftField(field: NewField, key: string): DraftField {
     maxSize: text(options.maxSize),
     mimeTypes: joined(options.mimeTypes),
     collection: text(options.collectionName),
+    displayField: text(options.displayField),
     onlyInt: options.onlyInt === true,
     exceptDomains: joined(options.exceptDomains),
     onlyDomains: joined(options.onlyDomains),
@@ -136,6 +140,7 @@ export function fieldOptions(field: DraftField): Record<string, unknown> {
     if (field.multiselect === "multi") options.maxSelect = size(field.maxSelect) ?? 999;
   } else if (field.type === "relation") {
     if (field.collection) options.collectionName = field.collection;
+    if (field.displayField) options.displayField = field.displayField;
     if (field.multiselect === "multi") options.maxSelect = size(field.maxSelect) ?? 999;
   } else if (field.type === "file") {
     const max = size(field.maxSize);

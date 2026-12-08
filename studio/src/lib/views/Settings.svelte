@@ -7,6 +7,7 @@
   import { createForm } from "$lib/utils/form.svelte";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
+  import Badge from "$lib/components/ui/Badge.svelte";
 
   const form = createForm(
     z.object({
@@ -102,13 +103,10 @@
           </div>
           <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
             <dt class="text-[13px] text-muted">Initial setup</dt>
-            <dd
-              class="inline-flex h-5 items-center rounded-field px-1.5 text-[11px] font-semibold {app
-                .health?.configured
-                ? 'bg-primary/15 text-primary'
-                : 'bg-base-300 text-muted'}"
-            >
-              {app.health?.configured ? "Enrolled" : "Waiting for first device"}
+            <dd>
+              <Badge variant={app.health?.configured ? "primary" : "neutral"}>
+                {app.health?.configured ? "Enrolled" : "Waiting for first device"}
+              </Badge>
             </dd>
           </div>
           <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
@@ -137,11 +135,9 @@
                 device {app.device.deviceId.slice(0, 12)}…
               </p>
             </div>
-            <span
-              class="inline-flex h-5 items-center gap-1 rounded-field bg-primary/15 px-1.5 text-[11px] font-semibold text-primary"
-            >
+            <Badge variant="primary">
               <Check size={11} /> enrolled
-            </span>
+            </Badge>
           </div>
 
           <div class="mt-5">
