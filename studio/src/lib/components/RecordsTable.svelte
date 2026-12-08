@@ -280,7 +280,7 @@
     {:else}
       <table class="w-full border-collapse text-[12px]">
         <thead>
-          <tr class="border-b text-left">
+          <tr class="border-b text-left bg-base-300">
             <th class="w-8 px-3 py-2">
               <input
                 type="checkbox"

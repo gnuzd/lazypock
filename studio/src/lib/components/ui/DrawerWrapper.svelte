@@ -31,10 +31,10 @@
   }: Props = $props();
 
   const sizeClasses: Record<DrawerSize, string> = {
-    sm: "w-80",
-    md: "w-96",
-    lg: "w-[32rem]",
-    xl: "w-[48rem]",
+    sm: "max-w-sm",
+    md: "max-w-md",
+    lg: "max-w-lg",
+    xl: "max-w-xl",
     full: "w-screen",
   };
 
@@ -67,7 +67,7 @@
 
   <div
     class={cn(
-      "fixed inset-y-2 z-50 flex max-w-[95vw] flex-col overflow-hidden rounded-box border bg-base-100 shadow-2xl",
+      "fixed inset-y-2 z-50 flex max-w-[95vw] flex-col overflow-hidden rounded-box border bg-base-100 shadow-2xl w-full",
       position === "left" ? "left-2" : "right-2",
       sizeClasses[size],
     )}
@@ -81,17 +81,29 @@
     aria-label={title}
   >
     {#if title}
-      <header class="flex shrink-0 items-center justify-between border-b px-4 py-2.5">
+      <header
+        class="flex shrink-0 items-center justify-between border-b px-4 py-2.5"
+      >
         <h2 class="text-[13px] font-semibold">{title}</h2>
         {#if dismissible}
-          <Button variant="ghost" size="sm" class="size-[26px] px-0" onclick={onclose}>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="size-[26px] px-0"
+            onclick={onclose}
+          >
             <X size={15} />
           </Button>
         {/if}
       </header>
     {/if}
 
-    <div class={cn("min-h-0 flex-1", flush ? "overflow-hidden" : "overflow-y-auto px-5 py-4")}>
+    <div
+      class={cn(
+        "min-h-0 flex-1",
+        flush ? "overflow-hidden" : "overflow-y-auto px-5 py-4",
+      )}
+    >
       {@render children()}
     </div>
   </div>

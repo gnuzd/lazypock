@@ -1,8 +1,9 @@
-//! `/api/files`: upload a file, serve it, serve a resized variant.
+//! `/api/files`: upload a file, list the library, serve a file or a variant.
 //!
-//! The URL is what a record field holds: `/api/files/{collection}/{record}/{field}/{name}`
-//! plus an optional `/400x400` for a fitted WebP copy. Presets are just that shape,
-//! so a client never needs a second vocabulary.
+//! A record field holds the file *name*; the URL is `/api/files/{name}`, or the
+//! older `/api/files/{collection}/{record}/{field}/{name}` for a file attached to a
+//! record, plus an optional `/400x400` for a fitted WebP copy. Presets are just that
+//! shape, so a client never needs a second vocabulary.
 //!
 //! shortcut: no per-user file rules yet; a file is readable by whoever holds its URL,
 //! which is unguessable because the name embeds a 15-character id. Apply `files.rules`
@@ -10,10 +11,11 @@
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::{ApiResult, ok};
@@ -25,7 +27,9 @@ use lazypock_db::files::{self, NewFile};
 const MAX_UPLOAD: usize = 32 * 1024 * 1024;
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
-    r.route("/api/files", post(upload))
+    r.route("/api/files", post(upload).get(list))
+        .route("/api/files/{name}", get(serve_named))
+        .route("/api/files/{name}/{size}", get(variant_named))
         .route(
             "/api/files/{collection}/{record}/{field}/{name}",
             get(serve),
@@ -35,6 +39,13 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
             get(variant),
         )
         .layer(DefaultBodyLimit::max(MAX_UPLOAD))
+}
+
+/// The library page: newest uploads first.
+#[derive(Deserialize)]
+struct ListQuery {
+    page: Option<u32>,
+    per_page: Option<u32>,
 }
 
 struct Upload {
@@ -164,6 +175,56 @@ async fn upload(
     })))
 }
 
+async fn list(
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<axum::Json<serde_json::Value>> {
+    let page = query.page.unwrap_or(1).max(1);
+    let per_page = query.per_page.unwrap_or(60).clamp(1, 200) as u32;
+    let (rows, total) = files::library(&state.db, per_page, (page - 1) * per_page).await?;
+    let items = rows.iter().map(|row| describe(row)).collect::<Vec<_>>();
+    Ok(ok(
+        json!({ "page": page, "perPage": per_page, "totalItems": total, "items": items }),
+    ))
+}
+
+/// What a client needs to show an upload, and the URL it can hand to a record.
+fn describe(row: &lazypock_db::files::FileRow) -> serde_json::Value {
+    json!({
+        "id": row.id,
+        "name": row.filename,
+        "mime": row.mime_type,
+        "size": row.size,
+        "width": row.width,
+        "height": row.height,
+        "url": url("", "", "", &row.filename),
+    })
+}
+
+/// A library file by name, plus its variants: the shape everything else links to.
+async fn serve_named(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<Response> {
+    let row = files::by_name(&state.db, &name).await?;
+    let Some(row) = row else {
+        return Err(Error::NotFound(format!("no file {name:?}")).into());
+    };
+    let bytes = state.files.read(&row.storage_path).await?;
+    Ok(as_file(&row.mime_type, bytes))
+}
+
+async fn variant_named(
+    State(state): State<AppState>,
+    Path((name, size)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let row = files::by_name(&state.db, &name).await?;
+    let Some(row) = row else {
+        return Err(Error::NotFound(format!("no file {name:?}")).into());
+    };
+    resized(&state, &row, &size).await
+}
+
 async fn serve(
     State(state): State<AppState>,
     Path((collection, record, field, name)): Path<(String, String, String, String)>,
@@ -180,13 +241,22 @@ async fn variant(
     State(state): State<AppState>,
     Path((collection, record, field, name, size)): Path<(String, String, String, String, String)>,
 ) -> ApiResult<Response> {
-    let (width, height) = parse_size(&size)?;
     let row = files::find(&state.db, &collection, &record, &field, &name).await?;
     let Some(row) = row else {
         return Err(Error::NotFound(format!("no file {name:?}")).into());
     };
+    resized(&state, &row, &size).await
+}
 
-    if let Some(key) = row.variants.get(&size).and_then(|v| v.as_str()) {
+/// `WxH`, cached under the row's `variants` once it has been built.
+async fn resized(
+    state: &AppState,
+    row: &lazypock_db::files::FileRow,
+    size: &str,
+) -> ApiResult<Response> {
+    let (width, height) = parse_size(size)?;
+
+    if let Some(key) = row.variants.get(size).and_then(|v| v.as_str()) {
         if let Ok(bytes) = state.files.read(key).await {
             return Ok(as_file("image/webp", bytes));
         }
@@ -194,9 +264,9 @@ async fn variant(
 
     let source = state.files.read(&row.storage_path).await?;
     let bytes = lazypock_files::variant(source, width, height).await?;
-    let key = lazypock_files::variant_key(&row.storage_path, &size);
+    let key = lazypock_files::variant_key(&row.storage_path, size);
     state.files.save(&key, &bytes).await?;
-    files::set_variant(&state.db, &row.id, &size, &key).await?;
+    files::set_variant(&state.db, &row.id, size, &key).await?;
     Ok(as_file("image/webp", bytes))
 }
 
@@ -215,8 +285,11 @@ fn as_file(mime_type: &str, bytes: Vec<u8>) -> Response {
     response
 }
 
-/// The URL a record field holds.
+/// The URL a record field holds; a library file is the short shape.
 pub fn url(collection: &str, record: &str, field: &str, name: &str) -> String {
+    if collection.is_empty() {
+        return format!("/api/files/{name}");
+    }
     format!("/api/files/{collection}/{record}/{field}/{name}")
 }
 

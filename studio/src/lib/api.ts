@@ -53,6 +53,25 @@ export type NewCollection = {
 
 export type RecordRow = Record<string, unknown>;
 
+export type FileItem = {
+  id: string;
+  /** The stored name; a record `file` field holds exactly this. */
+  name: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  /** Path on the server, e.g. `/api/files/abc.png`. */
+  url: string;
+};
+
+export type FilesPage = {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  items: FileItem[];
+};
+
 export type RecordsPage = {
   page: number;
   perPage: number;
@@ -71,8 +90,7 @@ export type LogEntry = {
   message: string;
 };
 
-export const api = {
-  listProjects: () => invoke<Project[]>("list_projects"),
+export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   addProject: (name: string, url: string) =>
     invoke<Project[]>("add_project", { name, url }),
   removeProject: (url: string) => invoke<Project[]>("remove_project", { url }),
@@ -117,9 +135,42 @@ export const api = {
   deleteRecord: (url: string, collection: string, id: string) =>
     invoke<boolean>("delete_record", { url, collection, id }),
 
+  /** Uploads the library holds: files no record owns yet, newest first. */
+  listFiles: async (url: string, page = 1, perPage = 60) =>
+    unwrap<FilesPage>(
+      await fetch(`${origin(url)}/api/files?page=${page}&perPage=${perPage}`),
+    ),
+  uploadFile: async (url: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return unwrap<FileItem>(
+      await fetch(`${origin(url)}/api/files`, { method: "POST", body: form }),
+    );
+  },
+
   watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
     const channel = new Channel<LogEntry>();
     channel.onmessage = onLog;
     return invoke<void>("watch_logs", { url, onEvent: channel });
   },
 };
+
+/** A file's absolute URL; `size` asks for a `WxH` WebP copy. */
+export function fileSrc(url: string, path: string, size?: string) {
+  return `${origin(url)}${path}${size ? `/${size}` : ""}`;
+}
+
+/** The server answers `{ code, message, data }`, as every REST route does. */
+async function unwrap<T>(response: Response): Promise<T> {
+  const body = (await response.json().catch(() => null)) as
+    | { message?: string; data?: T }
+    | null;
+  if (!response.ok || !body) {
+    throw new Error(body?.message ?? `${response.status} ${response.statusText}`);
+  }
+  return body.data as T;
+}
+
+function origin(url: string) {
+  return url.replace(/\/+$/, "");
+}

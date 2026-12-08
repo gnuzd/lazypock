@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     FileText,
+    Images,
     LayoutGrid,
     LogOut,
     Plus,
@@ -11,12 +12,14 @@
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import Collections from "$lib/views/Collections.svelte";
+  import Gallery from "$lib/views/Gallery.svelte";
   import Logs from "$lib/views/Logs.svelte";
   import Settings from "$lib/views/Settings.svelte";
   import { editCollection } from "$lib/utils/collection-editor";
 
   const SECTIONS = [
     { section: "collections", label: "Collections", icon: LayoutGrid },
+    { section: "gallery", label: "Gallery", icon: Images },
     { section: "logs", label: "Logs", icon: ScrollText },
     { section: "settings", label: "Settings", icon: SettingsIcon },
   ] as const;
@@ -219,6 +222,8 @@
     <main class="min-w-0 flex-1 bg-base-100 rounded-box overflow-hidden">
       {#if app.section === "collections"}
         <Collections />
+      {:else if app.section === "gallery"}
+        <Gallery />
       {:else if app.section === "logs"}
         <Logs />
       {:else}

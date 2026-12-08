@@ -118,6 +118,40 @@ pub async fn find(
     Ok(rows.first().map(from_row))
 }
 
+/// The row a served URL points at: names embed a random id, so one is one file.
+pub async fn by_name(db: &Db, filename: &str) -> Result<Option<FileRow>> {
+    let client = db.conn().await?;
+    let sql = format!("select {COLUMNS} from \"_files\" where \"filename\" = $1::text");
+    let rows = client
+        .query_typed(&sql, &[typed!(filename, TEXT)])
+        .await
+        .map_err(crate::error::pg_error)?;
+    Ok(rows.first().map(from_row))
+}
+
+/// Uploads the library holds — files no record owns yet — newest first.
+pub async fn library(db: &Db, limit: u32, offset: u32) -> Result<(Vec<FileRow>, u64)> {
+    let client = db.conn().await?;
+    let sql = format!(
+        "select {COLUMNS} from \"_files\" where \"origin\" = 'library' \
+         order by \"created_at\" desc, \"id\" desc limit $1::bigint offset $2::bigint"
+    );
+    let (limit, offset): (i64, i64) = (limit.into(), offset.into());
+    let rows = client
+        .query_typed(&sql, &[typed!(limit, INT8), typed!(offset, INT8)])
+        .await
+        .map_err(crate::error::pg_error)?;
+    let counted = client
+        .query_typed(
+            "select count(*) from \"_files\" where \"origin\" = 'library'",
+            &[],
+        )
+        .await
+        .map_err(crate::error::pg_error)?;
+    let total: i64 = counted.first().map(|r| r.get(0)).unwrap_or(0);
+    Ok((rows.iter().map(from_row).collect(), total as u64))
+}
+
 /// Drop a row whose bytes could not be written; the trigger queues the cleanup.
 pub async fn remove(db: &crate::pool::Db, id: &str) -> Result<()> {
     let conn = db.conn().await?;

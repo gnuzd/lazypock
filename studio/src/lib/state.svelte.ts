@@ -2,7 +2,7 @@ import { toast } from "./utils/toast.svelte";
 import { api, type Collection, type DeviceInfo, type HealthInfo, type LogEntry, type Project, type RuleSet, type SessionInfo } from "./api";
 
 export type Route = "welcome" | "connect" | "main";
-export type Section = "collections" | "logs" | "settings";
+export type Section = "collections" | "gallery" | "logs" | "settings";
 export type SettingsPane = "project" | "server" | "device";
 export type Step = "checking" | "signing" | "enroll";
 export type RuleKey = keyof RuleSet;

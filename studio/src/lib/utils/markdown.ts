@@ -12,12 +12,18 @@ const ESCAPES: Record<string, string> = {
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => ESCAPES[char]);
 
-function inline(text: string): string {
+function inline(text: string, origin: string): string {
   return escape(text)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" rel="noreferrer">$1</a>');
+    // Images first: `![alt](url)` also looks like a link.
+    .replace(/!\[([^\]]*)\]\(([^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
+    .replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]*)\)/g,
+      '<a href="$2" rel="noreferrer">$1</a>',
+    )
+    .replace(/src="(\/[^"\s]+)"/g, (_match, path: string) => `src="${origin}${path}"`);
 }
 
 const FENCE = /^\s*```/;
@@ -26,7 +32,7 @@ const BULLET = /^\s*[-*+]\s+/;
 const NUMBERED = /^\s*\d+[.)]\s+/;
 const QUOTE = /^\s*>\s?/;
 
-export function toHtml(markdown: string): string {
+export function toHtml(markdown: string, origin = ""): string {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   let list: "ul" | "ol" | null = null;
@@ -50,7 +56,7 @@ export function toHtml(markdown: string): string {
     if (heading) {
       closeList();
       const level = heading[1].length;
-      out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      out.push(`<h${level}>${inline(heading[2], origin)}</h${level}>`);
       continue;
     }
 
@@ -66,16 +72,16 @@ export function toHtml(markdown: string): string {
         out.push(`<${kind}>`);
         list = kind;
       }
-      out.push(`<li>${inline(line.replace(BULLET, "").replace(NUMBERED, ""))}</li>`);
+      out.push(`<li>${inline(line.replace(BULLET, "").replace(NUMBERED, ""), origin)}</li>`);
       continue;
     }
 
     closeList();
     if (QUOTE.test(line)) {
-      out.push(`<blockquote>${inline(line.replace(QUOTE, ""))}</blockquote>`);
+      out.push(`<blockquote>${inline(line.replace(QUOTE, ""), origin)}</blockquote>`);
       continue;
     }
-    out.push(`<p>${inline(line)}</p>`);
+    out.push(`<p>${inline(line, origin)}</p>`);
   }
 
   closeList();

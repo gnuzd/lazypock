@@ -8,6 +8,7 @@
   import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import MarkdownEditor from "$lib/components/MarkdownEditor.svelte";
   import RelationPicker from "$lib/components/RelationPicker.svelte";
+  import FileField from "$lib/components/FileField.svelte";
 
   let {
     collection,
@@ -22,9 +23,8 @@
     onClose: () => void;
   } = $props();
 
-  // The server owns system, password and autodate columns; a file field wants an
-  // upload endpoint the studio does not have yet.
-  const NOT_EDITABLE = new Set(["password", "autodate", "file"]);
+  // The server owns system, password and autodate columns.
+  const NOT_EDITABLE = new Set(["password", "autodate"]);
   const fields = $derived(
     collection.fields.filter(
       (field) => !field.system && !field.hidden && !NOT_EDITABLE.has(field.type),
@@ -99,7 +99,8 @@
   function convert(field: Field): unknown {
     const name = field.name;
     if (field.type === "bool") return flags[name] ?? false;
-    if (field.type === "select" && allows(field, "maxSelect")) {
+    if ((field.type === "select" || field.type === "file") && allows(field, "maxSelect")) {
+      // A file list holds names, which is what the column stores.
       return lists[name]?.length ? lists[name] : null;
     }
     const text = (texts[name] ?? "").trim();
@@ -202,7 +203,7 @@
   <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
     <div class="flex flex-col gap-3">
       {#each fields as field (field.id || field.name)}
-        <label class="flex flex-col gap-1">
+        <div class="flex flex-col gap-1">
           <span
             class="text-[11px] font-bold uppercase tracking-[0.04em] {problems[field.name]
               ? 'text-error'
@@ -256,6 +257,20 @@
                 ? 'border-error'
                 : ''}"
             ></textarea>
+          {:else if field.type === "file"}
+            <FileField
+              {field}
+              values={allows(field, "maxSelect")
+                ? (lists[field.name] ?? [])
+                : texts[field.name]
+                  ? [texts[field.name]]
+                  : []}
+              multiple={allows(field, "maxSelect")}
+              onchange={(names) => {
+                if (allows(field, "maxSelect")) lists[field.name] = names;
+                else texts[field.name] = names[0] ?? "";
+              }}
+            />
           {:else if field.type === "relation"}
             <RelationPicker
               {field}
@@ -291,7 +306,7 @@
           {#if problems[field.name]}
             <span class="text-[11px] leading-4 text-error">{problems[field.name]}</span>
           {/if}
-        </label>
+        </div>
       {/each}
 
       {#if fields.length === 0}
