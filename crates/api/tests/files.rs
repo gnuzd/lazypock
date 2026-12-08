@@ -9,17 +9,17 @@
 //!
 //! Without a reachable database the test reports and passes, as the records one does.
 
-use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
 use lazypock_api::auth::Auth;
-use lazypock_api::{AppState, router};
-use lazypock_core::Config;
+use lazypock_api::{router, AppState};
 use lazypock_core::log::{LogFormat, LogLevel};
+use lazypock_core::Config;
 use lazypock_db::migrate;
 use lazypock_db::pool::{Db, DbOptions};
 use lazypock_db::{
-    Collection, CollectionType, Field, FieldType, RequestContext, SchemaStore, records,
+    records, Collection, CollectionType, Field, FieldType, RequestContext, SchemaStore,
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -155,6 +155,38 @@ async fn a_library_upload_lists_and_serves_by_name() {
     let (status, _) = read(&app, &format!("{served_url}/9000x400")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // A file a record names cannot be deleted: the record would point at nothing.
+    let (status, refused) = destroy(&app, &served_url).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("photos.photo"),
+        "{refused}"
+    );
+
+    // Free it by dropping the record, then the delete goes through and the bytes go too.
+    let id = row["id"].as_str().unwrap().to_owned();
+    assert!(
+        records::delete_as(&db, &photos, &RequestContext::owner(), &id)
+            .await
+            .unwrap()
+    );
+    let (status, body) = destroy(&app, &served_url).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["deleted"], true);
+    let (status, _) = read(&app, &served_url).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let leftovers: Vec<_> = std::fs::read_dir(dir.join("files").join("_library"))
+        .map(|d| d.filter_map(|e| e.ok()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // A second delete finds nothing.
+    let (status, _) = destroy(&app, &served_url).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -181,6 +213,15 @@ async fn upload(app: &Router, filename: &str, mime: &str) -> (StatusCode, Value)
             format!("multipart/form-data; boundary={boundary}"),
         )
         .body(Body::from(body))
+        .unwrap();
+    send(app, request).await
+}
+
+async fn destroy(app: &Router, path: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("DELETE")
+        .uri(path)
+        .body(Body::empty())
         .unwrap();
     send(app, request).await
 }

@@ -20,6 +20,7 @@ service Studio {
   rpc ListFiles(ListFilesRequest) returns (FilesPage);
   rpc UploadFile(UploadFileRequest) returns (FileItem);
   rpc ReadFile(ReadFileRequest) returns (ReadFileReply);
+  rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply);
   rpc WatchLogs(WatchLogsRequest) returns (stream LogEntry);
 }
 
@@ -60,6 +61,15 @@ message ReadFileRequest {
   string name = 1;
   // `WxH` for a fitted WebP copy; empty serves the original.
   string size = 2;
+}
+
+message DeleteFileRequest {
+  // The name from the library list.
+  string name = 1;
+}
+
+message DeleteFileReply {
+  bool deleted = 1;
 }
 
 message ReadFileReply {

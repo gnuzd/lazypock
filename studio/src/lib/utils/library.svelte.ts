@@ -48,6 +48,12 @@ export function library(url: () => string) {
     }
   }
 
+  /** Deletes one upload and drops it from the list; the caller reports failures. */
+  async function remove(name: string) {
+    await api.deleteFile(url(), name);
+    items = items.filter((item) => item.name !== name);
+  }
+
   return {
     get items() {
       return items;
@@ -67,5 +73,6 @@ export function library(url: () => string) {
     more,
     reload,
     upload,
+    remove,
   };
 }

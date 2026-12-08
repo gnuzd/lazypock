@@ -240,7 +240,7 @@ async fn a_file_round_trips_over_grpc() {
     let back = client
         .read_file(authed(
             pb::ReadFileRequest {
-                name: large.name,
+                name: large.name.clone(),
                 size: String::new(),
             },
             &bearer,
@@ -262,6 +262,24 @@ async fn a_file_round_trips_over_grpc() {
         .await
         .unwrap_err();
     assert_eq!(missing.code(), tonic::Code::NotFound);
+
+    // A delete removes the row and the bytes; a second one is NotFound.
+    let gone = client
+        .delete_file(authed(
+            pb::DeleteFileRequest {
+                name: large.name.clone(),
+            },
+            &bearer,
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(gone.deleted);
+    let again = client
+        .delete_file(authed(pb::DeleteFileRequest { name: large.name }, &bearer))
+        .await
+        .unwrap_err();
+    assert_eq!(again.code(), tonic::Code::NotFound);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

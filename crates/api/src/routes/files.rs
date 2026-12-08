@@ -9,16 +9,16 @@
 //! which is unguessable because the name embeds a 15-character id. Apply `files.rules`
 //! (the policy table is seeded by `0014_file_rls.sql`) before files hold private data.
 
-use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::Router;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::error::{ApiResult, ok};
+use crate::error::{ok, ApiResult};
 use crate::files::{self as stored, Upload};
 use crate::state::AppState;
 use lazypock_core::Error;
@@ -26,7 +26,7 @@ use lazypock_db::files;
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route("/api/files", post(upload).get(list))
-        .route("/api/files/{name}", get(serve_named))
+        .route("/api/files/{name}", get(serve_named).delete(destroy_named))
         .route("/api/files/{name}/{size}", get(variant_named))
         .route(
             "/api/files/{collection}/{record}/{field}/{name}",
@@ -102,7 +102,10 @@ async fn upload(
     }
 
     // Either every part of the record path is given, or it is a library upload.
-    let attached = [&collection, &record, &field].iter().filter(|p| !p.is_empty()).count();
+    let attached = [&collection, &record, &field]
+        .iter()
+        .filter(|p| !p.is_empty())
+        .count();
     if attached != 0 && attached != 3 {
         return Err(
             Error::BadRequest("send `collection`, `record` and `field` together".into()).into(),
@@ -159,6 +162,15 @@ async fn serve_named(
     Ok(as_file(&mime_type, bytes))
 }
 
+/// Removes a library file; refused while a record still names it.
+async fn destroy_named(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<axum::Json<serde_json::Value>> {
+    stored::delete(&state, &name).await?;
+    Ok(ok(serde_json::json!({ "deleted": true })))
+}
+
 async fn variant_named(
     State(state): State<AppState>,
     Path((name, size)): Path<(String, String)>,
@@ -210,4 +222,3 @@ async fn text(part: axum::extract::multipart::Field<'_>) -> Result<String, Error
         .await
         .map_err(|e| Error::BadRequest(format!("the form value was cut short: {e}")))
 }
-

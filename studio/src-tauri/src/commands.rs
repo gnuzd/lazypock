@@ -594,6 +594,24 @@ pub async fn upload_file(
     Ok(file_item(reply))
 }
 
+#[tauri::command]
+pub async fn delete_file(
+    client: State<'_, Client>,
+    url: String,
+    name: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::DeleteFileRequest { name });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .delete_file(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.deleted)
+}
+
 /// Serves `/api/files/{name}[/{size}]` for the `lz://` scheme the webview loads.
 pub async fn read_file(app: &tauri::AppHandle, path: &str) -> Result<(String, Vec<u8>), String> {
     use tauri::Manager;

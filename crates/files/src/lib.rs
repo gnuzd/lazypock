@@ -65,6 +65,16 @@ impl Files {
         tokio::fs::rename(&temp, &path).await.map_err(io)
     }
 
+    /// Removes a stored object. A missing one is fine: a row can outlive its
+    /// bytes after a crash, and the caller is cleaning up either way.
+    pub async fn delete(&self, key: &str) -> Result<()> {
+        match tokio::fs::remove_file(self.path(key)?).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io(e)),
+        }
+    }
+
     pub async fn read(&self, key: &str) -> Result<Vec<u8>> {
         let path = self.path(key)?;
         tokio::fs::read(&path).await.map_err(|e| match e.kind() {
@@ -98,7 +108,9 @@ pub fn probe(bytes: &[u8]) -> Option<(u32, u32)> {
 pub async fn variant(bytes: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>> {
     tokio::task::spawn_blocking(move || {
         let image = image::load_from_memory(&bytes).map_err(|e| {
-            Error::BadRequest(format!("the file is not an image this server can resize: {e}"))
+            Error::BadRequest(format!(
+                "the file is not an image this server can resize: {e}"
+            ))
         })?;
         // `thumbnail` fits inside the box and keeps the aspect ratio, so a small
         // source is served at its own size instead of being blown up.
@@ -123,7 +135,10 @@ mod tests {
 
     #[test]
     fn variant_keys_sit_next_to_the_source() {
-        assert_eq!(variant_key("posts/ab.webp", "400x400"), "posts/ab_400x400.webp");
+        assert_eq!(
+            variant_key("posts/ab.webp", "400x400"),
+            "posts/ab_400x400.webp"
+        );
         assert_eq!(variant_key("loose", "thumb"), "loose_thumb.webp");
     }
 

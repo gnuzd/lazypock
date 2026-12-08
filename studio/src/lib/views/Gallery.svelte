@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Copy, File as FileIcon, Loader, Upload } from "@lucide/svelte";
+  import { Check, Copy, File as FileIcon, Loader, Trash2, Upload } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { fileSrc } from "$lib/api";
   import Button from "$lib/components/ui/Button.svelte";
@@ -12,6 +12,7 @@
   const shelf = library(() => app.project?.url ?? "");
   let input: HTMLInputElement | undefined = $state();
   let copied = $state("");
+  let confirming = $state("");
 
   onMount(() => void shelf.reload());
 
@@ -21,6 +22,21 @@
 
   const isImage = (mime: string) => mime.startsWith("image/");
   const kb = (size: number) => (size < 1024 ? `${size} B` : `${Math.round(size / 1024)} kB`);
+
+  /** Two clicks, as everywhere else: the first one asks, the second one deletes. */
+  async function destroy(file: string) {
+    if (confirming !== file) {
+      confirming = file;
+      return;
+    }
+    confirming = "";
+    try {
+      await shelf.remove(file);
+      toast.success("File deleted.");
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
 
   /** The path a record stores, made absolute so it opens anywhere. */
   async function copy(file: string, url: string) {
@@ -95,19 +111,39 @@
                   <FileIcon size={22} />
                 </span>
               {/if}
-              <button
-                type="button"
-                class="absolute top-1 right-1 grid size-6 place-items-center rounded-field bg-base-100/90 text-muted opacity-0 transition-opacity group-hover:opacity-100 hover:text-base-content"
-                title="Copy URL"
-                aria-label="Copy the URL of {file.name}"
-                onclick={() => void copy(file.id, file.url)}
+              <div
+                class="absolute top-1 right-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100"
               >
-                {#if copied === file.id}
-                  <Check size={12} />
-                {:else}
-                  <Copy size={12} />
-                {/if}
-              </button>
+                <button
+                  type="button"
+                  class="grid size-6 place-items-center rounded-field bg-base-100/90 text-muted hover:text-base-content"
+                  title="Copy URL"
+                  aria-label="Copy the URL of {file.name}"
+                  onclick={() => void copy(file.id, file.url)}
+                >
+                  {#if copied === file.id}
+                    <Check size={12} />
+                  {:else}
+                    <Copy size={12} />
+                  {/if}
+                </button>
+                <button
+                  type="button"
+                  class={confirming === file.name
+                    ? "h-6 rounded-field bg-error px-1.5 text-[10px] font-semibold text-white"
+                    : "grid size-6 place-items-center rounded-field bg-base-100/90 text-muted hover:text-error"}
+                  title={confirming === file.name ? "Delete for good" : "Delete"}
+                  aria-label="Delete {file.name}"
+                  onclick={() => void destroy(file.name)}
+                  onblur={() => (confirming = "")}
+                >
+                  {#if confirming === file.name}
+                    Delete?
+                  {:else}
+                    <Trash2 size={12} />
+                  {/if}
+                </button>
+              </div>
             </div>
             <figcaption class="flex flex-col px-2 py-1.5">
               <span class="truncate text-[11px] font-medium" title={file.name}>{file.name}</span>

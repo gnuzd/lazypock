@@ -5,7 +5,9 @@
 //! `{id}.{extension}`, so a URL can never be guessed past the id.
 
 use lazypock_core::Error;
+use lazypock_db::error::PgExt;
 use lazypock_db::files::{self, FileRow, NewFile};
+use lazypock_db::FieldType;
 
 use crate::state::AppState;
 
@@ -93,6 +95,68 @@ pub async fn by_name(state: &AppState, name: &str) -> Result<FileRow, Error> {
     files::by_name(&state.db, name)
         .await?
         .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))
+}
+
+/// The records still holding `name`, as `collection.field`: a delete must not
+/// leave a record pointing at a file nobody can fetch.
+pub async fn references(state: &AppState, name: &str) -> Result<Vec<String>, Error> {
+    let schema = state.schemas.cache().snapshot();
+    let conn = state.db.conn().await?;
+    let mut holders = Vec::new();
+    for collection in schema.iter() {
+        for field in &collection.fields {
+            if field.ty != FieldType::File {
+                continue;
+            }
+            let multi = field
+                .options
+                .get("maxSelect")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1)
+                > 1;
+            // `quoted()` is safe: an identifier cannot hold a quote character.
+            let column = field.name.quoted();
+            let test = if multi {
+                format!("$1::text = any({column})")
+            } else {
+                format!("{column} = $1::text")
+            };
+            let sql = format!(
+                "select 1 from {} where {test} limit 1",
+                collection.name.quoted()
+            );
+            let found = conn.query_opt(&sql, &[&name]).await.pg()?;
+            if found.is_some() {
+                holders.push(format!("{}.{}", collection.name, field.name));
+            }
+        }
+    }
+    Ok(holders)
+}
+
+/// Deletes a library file and its variants. Refused while a record still names it.
+pub async fn delete(state: &AppState, name: &str) -> Result<(), Error> {
+    let row = by_name(state, name).await?;
+    let holders = references(state, name).await?;
+    if !holders.is_empty() {
+        return Err(Error::BadRequest(format!(
+            "{} still holds {name:?}; give those records another file first",
+            holders.join(", ")
+        )));
+    }
+    // Variants are copies of this file, so nothing else points at them.
+    for key in row
+        .variants
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.values())
+        .filter_map(|v| v.as_str())
+    {
+        state.files.delete(key).await?;
+    }
+    state.files.delete(&row.storage_path).await?;
+    files::remove(&state.db, &row.id).await?;
+    Ok(())
 }
 
 /// The bytes to send: the original, or a `WxH` WebP copy built once and cached.

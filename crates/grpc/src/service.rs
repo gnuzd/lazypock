@@ -4,16 +4,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lazypock_api::{AppState, files};
+use lazypock_api::{files, AppState};
 use lazypock_core::Error;
 use lazypock_db::records::ListParams;
 use lazypock_db::{
-    Collection, Field, Ident, RequestContext, Rules, normalize_collection_input,
-    normalize_field_input, records,
+    normalize_collection_input, normalize_field_input, records, Collection, Field, Ident,
+    RequestContext, Rules,
 };
-use serde_json::{Map, Value, json};
-use tokio_stream::StreamExt;
+use serde_json::{json, Map, Value};
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
 use tonic::{Code, Request, Response, Status};
 
 use crate::logs::Logs;
@@ -406,7 +406,11 @@ impl Studio for StudioSvc {
         self.track("ListFiles", async {
             self.authorize(&request)?;
             let req = request.into_inner();
-            let per_page = if req.per_page == 0 { 60 } else { req.per_page.clamp(1, 200) };
+            let per_page = if req.per_page == 0 {
+                60
+            } else {
+                req.per_page.clamp(1, 200)
+            };
             let page = req.page.max(1);
             let (rows, total) = files::library(&self.state, per_page, (page - 1) * per_page)
                 .await
@@ -469,6 +473,21 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::ReadFileReply { mime_type, data }))
+        })
+        .await
+    }
+
+    async fn delete_file(
+        &self,
+        request: Request<pb::DeleteFileRequest>,
+    ) -> Result<Response<pb::DeleteFileReply>, Status> {
+        self.track("DeleteFile", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            files::delete(&self.state, &req.name)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::DeleteFileReply { deleted: true }))
         })
         .await
     }
@@ -764,6 +783,9 @@ mod tests {
     fn a_record_body_must_be_a_json_object() {
         assert!(record_body(r#"{"title":"hi"}"#).is_ok());
         assert!(record_body("[1,2]").is_err(), "a list is not a record");
-        assert!(record_body("{").is_err(), "broken JSON is the caller's mistake");
+        assert!(
+            record_body("{").is_err(),
+            "broken JSON is the caller's mistake"
+        );
     }
 }

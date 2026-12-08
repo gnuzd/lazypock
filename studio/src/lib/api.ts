@@ -148,6 +148,8 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
       data: toBase64(bytes),
     });
   },
+  /** Removes a library file; the server refuses while a record still names it. */
+  deleteFile: (url: string, name: string) => invoke<boolean>("delete_file", { url, name }),
 
   watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
     const channel = new Channel<LogEntry>();

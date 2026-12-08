@@ -59,6 +59,7 @@ pub fn run() {
             commands::delete_record,
             commands::list_files,
             commands::upload_file,
+            commands::delete_file,
             commands::watch_logs,
         ])
         .run(tauri::generate_context!())
