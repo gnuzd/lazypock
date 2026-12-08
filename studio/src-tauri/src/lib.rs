@@ -60,6 +60,8 @@ pub fn run() {
             commands::list_files,
             commands::upload_file,
             commands::delete_file,
+            commands::get_file_rules,
+            commands::set_file_rules,
             commands::watch_logs,
         ])
         .run(tauri::generate_context!())

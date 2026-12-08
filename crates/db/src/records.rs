@@ -587,13 +587,22 @@ fn object(body: &Value) -> Result<&Map<String, Value>> {
 }
 
 /// A relation id must name a live record in the collection its `collectionName`
-/// option names; a file id must name a live `_files` row, within `maxSize` and
-/// `mimeTypes`.
+/// option names; a file name must name a live `_files` row, within `maxSize` and
+/// `mimeTypes`, and one that belongs to no other record.
 ///
-/// shortcut: these lookups run with the caller's RLS, so a record the caller cannot
+/// Files are looked up as the owner: a record may attach a library upload it cannot
+/// "see", and the row has to be readable to validate what the record holds.
+///
+/// shortcut: relation lookups run with the caller's RLS, so a record the caller cannot
 /// see counts as missing; switch to an owner-role lookup when relations must cross
 /// policies.
-async fn check_refs(tx: &Transaction<'_>, given: &[(&Field, &Value)]) -> Result<()> {
+async fn check_refs(
+    db: &Db,
+    tx: &Transaction<'_>,
+    c: &Collection,
+    given: &[(&Field, &Value)],
+    id: Option<&str>,
+) -> Result<()> {
     for (f, v) in given {
         if !matches!(f.ty, FieldType::Relation | FieldType::File) {
             continue;
@@ -604,31 +613,34 @@ async fn check_refs(tx: &Transaction<'_>, given: &[(&Field, &Value)]) -> Result<
             Value::String(s) => vec![s.as_str()],
             _ => continue,
         };
-        for id in ids.iter().filter(|s| !s.is_empty()) {
+        for value in ids.iter().filter(|s| !s.is_empty()) {
             if f.ty == FieldType::File {
-                let rows = run(
-                    tx,
-                    "select \"mime_type\", \"size\" from \"_files\" where \"filename\" = $1::text",
-                    &[Some(id.to_string())],
-                )
-                .await?;
                 // Records hold the file name, as PocketBase does; the id stays internal.
-                let Some(row) = rows.first() else {
-                    return Err(bad(format!("{name}: no file {id:?}")));
+                let Some(file) = crate::files::by_name(db, value).await? else {
+                    return Err(bad(format!("{name}: no file {value:?}")));
                 };
-                let mime: String = row.get(0);
-                let size: i64 = row.get(1);
+                if !file.collection.is_empty()
+                    && (file.collection != c.name.as_str()
+                        || Some(file.record.as_str()) != id)
+                {
+                    return Err(bad(format!(
+                        "{name}: {value:?} belongs to another record; upload a copy"
+                    )));
+                }
                 let max = f
                     .options
                     .get("maxSize")
                     .and_then(Value::as_u64)
                     .unwrap_or(u64::MAX);
-                if size as u64 > max {
-                    return Err(bad(format!("{name}: {id:?} is larger than {max} bytes")));
+                if file.size as u64 > max {
+                    return Err(bad(format!("{name}: {value:?} is larger than {max} bytes")));
                 }
                 let allowed = option_list(f, "mimeTypes");
-                if !allowed.is_empty() && !allowed.iter().any(|p| mime_listed(p, &mime)) {
-                    return Err(bad(format!("{name}: {mime} is not an allowed file type")));
+                if !allowed.is_empty() && !allowed.iter().any(|p| mime_listed(p, &file.mime_type)) {
+                    return Err(bad(format!(
+                        "{name}: {} is not an allowed file type",
+                        file.mime_type
+                    )));
                 }
                 continue;
             }
@@ -640,8 +652,8 @@ async fn check_refs(tx: &Transaction<'_>, given: &[(&Field, &Value)]) -> Result<
             let table = crate::Ident::new(target)
                 .map_err(|_| bad(format!("{name} names a collection that is not valid")))?;
             let sql = format!("select 1 from {} where \"id\" = $1::text", table.quoted());
-            if run(tx, &sql, &[Some(id.to_string())]).await?.is_empty() {
-                return Err(bad(format!("{name}: no record {id:?} in {target}")));
+            if run(tx, &sql, &[Some(value.to_string())]).await?.is_empty() {
+                return Err(bad(format!("{name}: no record {value:?} in {target}")));
             }
         }
     }
@@ -717,6 +729,7 @@ pub async fn view_with<C: GenericClient>(
 /// Insert. `extra` columns (credentials, prepared by the API) are appended after the
 /// validated body. Returns the stored record, read back as the owner.
 pub async fn create(
+    db: &Db,
     tx: &Transaction<'_>,
     c: &Collection,
     body: &Value,
@@ -727,7 +740,6 @@ pub async fn create(
     }
     let body = object(body)?;
     let given = checked(c, body, true)?;
-    check_refs(tx, &given).await?;
 
     let id = match body.get("id") {
         None => new_id(),
@@ -736,6 +748,7 @@ pub async fn create(
             _ => return Err(bad("id must be 15 lowercase letters or digits")),
         },
     };
+    check_refs(db, tx, c, &given, Some(&id)).await?;
     for f in writable(c) {
         let supplied = body.get(f.name.as_str()).is_some_and(|v| !v.is_null());
         if f.required && !supplied {
@@ -774,13 +787,16 @@ pub async fn create(
     run(tx, &sql, &params).await?;
 
     rls::assume_owner(tx).await?;
-    read_back(tx, c, &id).await?.ok_or_else(|| {
+    let record = read_back(tx, c, &id).await?.ok_or_else(|| {
         lazypock_core::Error::Internal("the record was written but could not be read back".into())
-    })
+    })?;
+    crate::files::adopt(tx, c, &id, &record).await?;
+    Ok(record)
 }
 
 /// Update the given fields. `None` when no such record is visible to the caller.
 pub async fn update(
+    db: &Db,
     tx: &Transaction<'_>,
     c: &Collection,
     id: &str,
@@ -791,7 +807,7 @@ pub async fn update(
         return Err(bad("views are read-only"));
     }
     let given = checked(c, object(body)?, false)?;
-    check_refs(tx, &given).await?;
+    check_refs(db, tx, c, &given, Some(id)).await?;
 
     let mut sets = vec!["\"updated\" = now()".to_string()];
     let mut marks = vec!["$1::text".to_string()];
@@ -821,10 +837,15 @@ pub async fn update(
         return Ok(None);
     }
     rls::assume_owner(tx).await?;
-    read_back(tx, c, id).await
+    let record = read_back(tx, c, id).await?;
+    if let Some(record) = &record {
+        crate::files::adopt(tx, c, id, record).await?;
+    }
+    Ok(record)
 }
 
-/// Delete. `false` when no such record is visible to the caller.
+/// Delete. `false` when no such record is visible to the caller. The files the
+/// record owned go with it, so nothing is left orphaned in the library.
 pub async fn delete(tx: &Transaction<'_>, c: &Collection, id: &str) -> Result<bool> {
     if c.ty == CollectionType::View {
         return Err(bad("views are read-only"));
@@ -833,7 +854,12 @@ pub async fn delete(tx: &Transaction<'_>, c: &Collection, id: &str) -> Result<bo
         "delete from {} where \"id\" = $1::text returning \"id\"",
         c.name.quoted()
     );
-    Ok(!run(tx, &sql, &[Some(id.to_string())]).await?.is_empty())
+    if run(tx, &sql, &[Some(id.to_string())]).await?.is_empty() {
+        return Ok(false);
+    }
+    rls::assume_owner(tx).await?;
+    crate::files::release(tx, c, id).await?;
+    Ok(true)
 }
 
 fn push_value(
@@ -926,7 +952,7 @@ pub async fn create_as(
     body: &Value,
     extra: &[Extra<'_>],
 ) -> Result<Value> {
-    in_tx!(db, ctx, Action::Write, |tx| create(&tx, c, body, extra))
+    in_tx!(db, ctx, Action::Write, |tx| create(db, &tx, c, body, extra))
 }
 
 pub async fn update_as(
@@ -938,7 +964,7 @@ pub async fn update_as(
     extra: &[Extra<'_>],
 ) -> Result<Option<Value>> {
     in_tx!(db, ctx, Action::Update, |tx| update(
-        &tx, c, id, body, extra
+        db, &tx, c, id, body, extra
     ))
 }
 

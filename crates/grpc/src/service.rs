@@ -7,6 +7,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use lazypock_api::{files, AppState};
 use lazypock_core::Error;
 use lazypock_db::records::ListParams;
+use lazypock_db::settings;
 use lazypock_db::{
     normalize_collection_input, normalize_field_input, records, Collection, Field, Ident,
     RequestContext, Rules,
@@ -19,6 +20,11 @@ use tonic::{Code, Request, Response, Status};
 use crate::logs::Logs;
 use crate::pb;
 use crate::pb::studio_server::Studio;
+
+/// The two library-file rules as the studio sees them.
+fn file_rules(read: Option<String>, write: Option<String>) -> pb::FileRules {
+    pb::FileRules { read, write }
+}
 
 /// A `_files` row as the studio sees it.
 fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
@@ -488,6 +494,39 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::DeleteFileReply { deleted: true }))
+        })
+        .await
+    }
+
+    async fn get_file_rules(
+        &self,
+        request: Request<pb::GetFileRulesRequest>,
+    ) -> Result<Response<pb::FileRules>, Status> {
+        self.track("GetFileRules", async {
+            self.authorize(&request)?;
+            let rules = settings::file_rules(&self.state.db)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(file_rules(rules.read, rules.write)))
+        })
+        .await
+    }
+
+    async fn set_file_rules(
+        &self,
+        request: Request<pb::SetFileRulesRequest>,
+    ) -> Result<Response<pb::FileRules>, Status> {
+        self.track("SetFileRules", async {
+            self.authorize(&request)?;
+            let req = request.into_inner().rules.unwrap_or_default();
+            let rules = settings::FileRules {
+                read: req.read,
+                write: req.write,
+            };
+            settings::set_file_rules(&self.state.db, &rules)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(file_rules(rules.read, rules.write)))
         })
         .await
     }

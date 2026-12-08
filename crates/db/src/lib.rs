@@ -10,6 +10,7 @@ pub mod pool;
 pub mod records;
 pub mod rls;
 pub mod schema;
+pub mod settings;
 pub mod sort;
 pub mod store;
 pub mod types;

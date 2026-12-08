@@ -523,6 +523,20 @@ pub async fn watch_logs(
     Ok(())
 }
 
+/// Who may read and write library uploads; `None` is nobody but the studio.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileRules {
+    pub read: Option<String>,
+    pub write: Option<String>,
+}
+
+fn file_rules(rules: pb::FileRules) -> FileRules {
+    FileRules {
+        read: rules.read,
+        write: rules.write,
+    }
+}
+
 fn file_item(item: pb::FileItem) -> FileItem {
     FileItem {
         id: item.id,
@@ -610,6 +624,43 @@ pub async fn delete_file(
         .map_err(|e| auth_error(&client, &url, e))?
         .into_inner();
     Ok(reply.deleted)
+}
+
+#[tauri::command]
+pub async fn get_file_rules(client: State<'_, Client>, url: String) -> Result<FileRules, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetFileRulesRequest {});
+    attach(&mut request, &token)?;
+    let rules = grpc
+        .get_file_rules(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(file_rules(rules))
+}
+
+#[tauri::command]
+pub async fn set_file_rules(
+    client: State<'_, Client>,
+    url: String,
+    rules: FileRules,
+) -> Result<FileRules, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetFileRulesRequest {
+        rules: Some(pb::FileRules {
+            read: rules.read,
+            write: rules.write,
+        }),
+    });
+    attach(&mut request, &token)?;
+    let rules = grpc
+        .set_file_rules(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(file_rules(rules))
 }
 
 /// Serves `/api/files/{name}[/{size}]` for the `lz://` scheme the webview loads.

@@ -7,11 +7,14 @@
 use crate::error::PgExt;
 use crate::params::typed;
 use crate::pool::Db;
-use lazypock_core::Result;
+use crate::rls::{self, RequestContext};
+use crate::schema::Collection;
+use crate::types::{CollectionType, FieldType};
 use lazypock_core::id::new_id;
+use lazypock_core::Result;
 use serde::Serialize;
 use serde_json::Value;
-use tokio_postgres::Row;
+use tokio_postgres::{GenericClient, Row};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct FileRow {
@@ -24,9 +27,17 @@ pub struct FileRow {
     pub variants: Value,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    /// The record this file belongs to; empty for a library upload.
+    pub collection: String,
+    pub record: String,
+    pub field: String,
+    pub origin: String,
 }
 
-const COLUMNS: &str = "id, filename, mime_type, size, storage_path, variants, width, height";
+const COLUMNS: &str = concat!(
+    "id, filename, mime_type, size, storage_path, variants, width, height, ",
+    "collection_name, record_id, field_name, origin"
+);
 
 fn from_row(r: &Row) -> FileRow {
     FileRow {
@@ -38,6 +49,10 @@ fn from_row(r: &Row) -> FileRow {
         variants: r.get("variants"),
         width: r.get("width"),
         height: r.get("height"),
+        collection: r.get("collection_name"),
+        record: r.get("record_id"),
+        field: r.get("field_name"),
+        origin: r.get("origin"),
     }
 }
 
@@ -77,7 +92,10 @@ pub async fn insert(db: &Db, f: &NewFile<'_>, id: &str) -> Result<FileRow> {
     let size: i64 = f.size;
     let width: Option<i32> = f.width;
     let height: Option<i32> = f.height;
-    let params: [(&(dyn tokio_postgres::types::ToSql + Sync), tokio_postgres::types::Type); 13] = [
+    let params: [(
+        &(dyn tokio_postgres::types::ToSql + Sync),
+        tokio_postgres::types::Type,
+    ); 13] = [
         typed!(id, TEXT),
         typed!(f.filename, TEXT),
         typed!(f.extension, TEXT),
@@ -92,10 +110,13 @@ pub async fn insert(db: &Db, f: &NewFile<'_>, id: &str) -> Result<FileRow> {
         typed!(height, INT4),
         typed!(f.uploaded_by, TEXT),
     ];
-    let rows = client.query_typed(&sql, &params).await.map_err(crate::error::pg_error)?;
-    rows.first().map(from_row).ok_or_else(|| {
-        lazypock_core::Error::Internal("the file row was not written".to_string())
-    })
+    let rows = client
+        .query_typed(&sql, &params)
+        .await
+        .map_err(crate::error::pg_error)?;
+    rows.first()
+        .map(from_row)
+        .ok_or_else(|| lazypock_core::Error::Internal("the file row was not written".to_string()))
 }
 
 /// The row a record field points at.
@@ -112,7 +133,15 @@ pub async fn find(
          and \"record_id\" = $2::text and \"field_name\" = $3::text and \"filename\" = $4::text"
     );
     let rows = client
-        .query_typed(&sql, &[typed!(collection, TEXT), typed!(record, TEXT), typed!(field, TEXT), typed!(filename, TEXT)])
+        .query_typed(
+            &sql,
+            &[
+                typed!(collection, TEXT),
+                typed!(record, TEXT),
+                typed!(field, TEXT),
+                typed!(filename, TEXT),
+            ],
+        )
         .await
         .map_err(crate::error::pg_error)?;
     Ok(rows.first().map(from_row))
@@ -176,4 +205,135 @@ pub async fn set_variant(db: &Db, id: &str, size: &str, key: &str) -> Result<()>
         .await
         .pg()?;
     Ok(())
+}
+
+/// The file names a record holds, field by field.
+pub fn names(c: &Collection, row: &Value) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for field in c.fields.iter().filter(|f| f.ty == FieldType::File) {
+        let value = row.get(field.name.as_str());
+        let names: Vec<String> = match value {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+            _ => continue,
+        };
+        if !names.is_empty() {
+            out.push((field.name.as_str().to_string(), names));
+        }
+    }
+    out
+}
+
+/// Attaches the files a record holds to that record: a file is exactly as visible
+/// as the record naming it, so it must belong to one. A file already attached to
+/// another record stays there (`check_refs` refuses that earlier).
+pub async fn adopt<C: GenericClient>(
+    client: &C,
+    c: &Collection,
+    id: &str,
+    row: &Value,
+) -> Result<()> {
+    let collection = c.name.as_str();
+    for (field, names) in names(c, row) {
+        for name in names {
+            client
+                .query_typed(
+                    "update \"_files\" set \"collection_name\" = $1::text, \"record_id\" = $2::text, \
+                     \"field_name\" = $3::text, \"status\" = 'ready', \
+                     \"attached_at\" = coalesce(\"attached_at\", now()), \"updated_at\" = now() \
+                     where \"filename\" = $4::text and \"collection_name\" = ''",
+                    &[
+                        typed!(collection, TEXT),
+                        typed!(id, TEXT),
+                        typed!(field, TEXT),
+                        typed!(name, TEXT),
+                    ],
+                )
+                .await
+                .pg()?;
+        }
+    }
+    Ok(())
+}
+
+/// The files a record owned go with it; the `_files_deleted` trigger queues their
+/// bytes for the reaper.
+pub async fn release<C: GenericClient>(client: &C, c: &Collection, id: &str) -> Result<usize> {
+    let collection = c.name.as_str();
+    let rows = client
+        .query_typed(
+            "delete from \"_files\" where \"collection_name\" = $1::text and \"record_id\" = $2::text \
+             returning \"id\"",
+            &[typed!(collection, TEXT), typed!(id, TEXT)],
+        )
+        .await
+        .pg()?;
+    Ok(rows.len())
+}
+
+/// The `_files` columns a file rule may name; a rule compiles like a collection rule.
+fn rule_schema() -> Collection {
+    let mut c = Collection::new("files", CollectionType::Base).expect("a constant name");
+    let mut add = |name: &str, ty: FieldType| {
+        c.fields
+            .push(crate::schema::Field::new(name, ty).expect("constant names"));
+    };
+    add("id", FieldType::Text);
+    add("filename", FieldType::Text);
+    add("collection_name", FieldType::Text);
+    add("record_id", FieldType::Text);
+    add("field_name", FieldType::Text);
+    add("mime_type", FieldType::Text);
+    add("origin", FieldType::Text);
+    add("status", FieldType::Text);
+    add("uploaded_by", FieldType::Text);
+    add("size", FieldType::Number);
+    add("width", FieldType::Number);
+    add("height", FieldType::Number);
+    add("created_at", FieldType::Date);
+    add("updated_at", FieldType::Date);
+    c
+}
+
+/// Whether `rule` lets this request through. `None` = nobody but the server, `""` =
+/// everyone, anything else is a filter over the `_files` columns; `filename` narrows
+/// it to one file (a permission check for an upload passes `None`).
+pub async fn rule_allows(
+    db: &Db,
+    ctx: &RequestContext,
+    rule: Option<&str>,
+    filename: Option<&str>,
+) -> Result<bool> {
+    let Some(predicate) = rls::rule_predicate(&rule_schema(), rule)? else {
+        return Ok(false);
+    };
+    let mut conn = db.conn().await?;
+    let tx = rls::begin(&mut conn, ctx).await?;
+    // The rule is the whole check, so the row has to be visible: `_files` keeps the
+    // caller's settings (`@request.auth.*`) but reads as the owner.
+    rls::assume_owner(&tx).await?;
+    let sql = match filename {
+        Some(_) => {
+            format!("select 1 from \"_files\" where \"filename\" = $1::text and ({predicate})")
+        }
+        None => format!("select 1 where ({predicate})"),
+    };
+    let name = filename.map(str::to_string);
+    let mut params: Vec<(
+        &(dyn tokio_postgres::types::ToSql + Sync),
+        tokio_postgres::types::Type,
+    )> = Vec::new();
+    if let Some(name) = &name {
+        params.push((name, tokio_postgres::types::Type::TEXT));
+    }
+    let found = tx
+        .query_typed(&sql, &params)
+        .await
+        .map_err(crate::error::pg_error)?;
+    tx.commit().await.pg()?;
+    Ok(!found.is_empty())
 }

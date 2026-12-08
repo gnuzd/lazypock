@@ -21,6 +21,8 @@ service Studio {
   rpc UploadFile(UploadFileRequest) returns (FileItem);
   rpc ReadFile(ReadFileRequest) returns (ReadFileReply);
   rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply);
+  rpc GetFileRules(GetFileRulesRequest) returns (FileRules);
+  rpc SetFileRules(SetFileRulesRequest) returns (FileRules);
   rpc WatchLogs(WatchLogsRequest) returns (stream LogEntry);
 }
 
@@ -75,6 +77,20 @@ message DeleteFileReply {
 message ReadFileReply {
   string mime_type = 1;
   bytes data = 2;
+}
+
+// Who may touch library uploads. `read` covers listing and serving them, `write`
+// covers uploading and deleting. An unset rule is nobody but the studio, an empty
+// one is everyone, anything else is a filter over the file row.
+message FileRules {
+  optional string read = 1;
+  optional string write = 2;
+}
+
+message GetFileRulesRequest {}
+
+message SetFileRulesRequest {
+  FileRules rules = 1;
 }
 
 message HealthReply {

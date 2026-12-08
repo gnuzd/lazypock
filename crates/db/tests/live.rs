@@ -425,7 +425,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         "a relation to a missing record is refused"
     );
 
-    // A file field holds the name of a `_files` row, within its size and types.
+    // A file field holds the name of a `_files` row, within its size and types. A
+    // library row is adopted by the first record that names it.
     let stored = "ab12cd34ef56ghi.webp";
     lazypock_db::files::insert(
         &db,
@@ -434,10 +435,10 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
             extension: "webp",
             mime_type: "image/webp",
             size: 10,
-            storage_path: "notes/ab12cd34ef56ghi.webp",
-            collection_name: "notes",
-            record_id: &with_rel["id"].as_str().unwrap().to_string(),
-            field_name: "photo",
+            storage_path: "_library/ab12cd34ef56ghi.webp",
+            collection_name: "",
+            record_id: "",
+            field_name: "",
             origin: "field",
             width: Some(4),
             height: Some(4),
@@ -468,6 +469,28 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         .await
         .is_err(),
         "a file that does not exist is refused"
+    );
+
+    // It now belongs to that record; a second record cannot name it as well.
+    let taken = records::create_as(
+        &db,
+        &linked,
+        &owner,
+        &json!({"title": "copycat", "photo": stored}),
+        &[],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        taken.to_string().contains("belongs to another record"),
+        "{taken}"
+    );
+    assert!(
+        lazypock_db::files::by_name(&db, stored)
+            .await
+            .unwrap()
+            .is_some_and(|row| row.record == with_photo["id"].as_str().unwrap()),
+        "the row names the record that took it"
     );
 
     // ---- delete a collection: the table goes with it -------------------------

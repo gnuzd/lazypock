@@ -53,6 +53,12 @@ export type NewCollection = {
 
 export type RecordRow = Record<string, unknown>;
 
+export type FileRules = {
+  /** `null` = nobody but the studio, `""` = everyone, anything else = a filter. */
+  read: string | null;
+  write: string | null;
+};
+
 export type FileItem = {
   id: string;
   /** The stored name; a record `file` field holds exactly this. */
@@ -150,6 +156,10 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   },
   /** Removes a library file; the server refuses while a record still names it. */
   deleteFile: (url: string, name: string) => invoke<boolean>("delete_file", { url, name }),
+  /** Who may list and read library uploads, and who may upload or delete them. */
+  fileRules: (url: string) => invoke<FileRules>("get_file_rules", { url }),
+  saveFileRules: (url: string, rules: FileRules) =>
+    invoke<FileRules>("set_file_rules", { url, rules }),
 
   watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
     const channel = new Channel<LogEntry>();

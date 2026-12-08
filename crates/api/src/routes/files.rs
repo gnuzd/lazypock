@@ -1,13 +1,15 @@
 //! `/api/files`: upload a file, list the library, serve a file or a variant.
 //!
-//! A record field holds the file *name*; the URL is `/api/files/{name}`, or the
-//! older `/api/files/{collection}/{record}/{field}/{name}` for a file attached to a
+//! A record field holds the file *name*; the URL is `/api/files/{name}` for a library
+//! upload, or `/api/files/{collection}/{record}/{field}/{name}` for one attached to a
 //! record, plus an optional `/400x400` for a fitted WebP copy. Presets are just that
 //! shape, so a client never needs a second vocabulary.
 //!
-//! shortcut: no per-user file rules yet; a file is readable by whoever holds its URL,
-//! which is unguessable because the name embeds a 15-character id. Apply `files.rules`
-//! (the policy table is seeded by `0014_file_rls.sql`) before files hold private data.
+//! Who may read what: an attached file is as public as the record naming it (the same
+//! `viewRule` a GET of that record runs), and a library upload follows the `files.rules`
+//! setting. Writing — upload and delete of library files — follows `files.write`. The
+//! short `/api/files/{name}` path never serves an attached file, or it would walk
+//! around every collection rule.
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
@@ -22,7 +24,9 @@ use crate::error::{ok, ApiResult};
 use crate::files::{self as stored, Upload};
 use crate::state::AppState;
 use lazypock_core::Error;
-use lazypock_db::files;
+use lazypock_db::files::{self, FileRow};
+use lazypock_db::rls::RequestContext;
+use lazypock_db::settings;
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route("/api/files", post(upload).get(list))
@@ -119,6 +123,8 @@ async fn upload(
         if !known {
             return Err(Error::NotFound(format!("no field {field:?} in {collection:?}")).into());
         }
+    } else if !allowed(&state, settings::file_rules(&state.db).await?.write, None).await? {
+        return Err(Error::Forbidden("uploading needs the file write rule".into()).into());
     }
 
     let row = stored::store(
@@ -145,6 +151,9 @@ async fn list(
 ) -> ApiResult<axum::Json<serde_json::Value>> {
     let page = query.page.unwrap_or(1).max(1);
     let per_page = query.per_page.unwrap_or(60).clamp(1, 200) as u32;
+    if !allowed(&state, settings::file_rules(&state.db).await?.read, None).await? {
+        return Err(Error::Forbidden("listing the library needs the file read rule".into()).into());
+    }
     let (rows, total) = stored::library(&state, per_page, (page - 1) * per_page).await?;
     let items = rows.iter().map(stored::item).collect::<Vec<_>>();
     Ok(ok(
@@ -157,9 +166,7 @@ async fn serve_named(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> ApiResult<Response> {
-    let row = stored::by_name(&state, &name).await?;
-    let (mime_type, bytes) = stored::read(&state, &row, None).await?;
-    Ok(as_file(&mime_type, bytes))
+    Ok(served(named(&state, &name, None).await?))
 }
 
 /// Removes a library file; refused while a record still names it.
@@ -167,6 +174,11 @@ async fn destroy_named(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> ApiResult<axum::Json<serde_json::Value>> {
+    // No row narrowing here: `write` decides whether this request may touch the
+    // library at all, and the delete itself refuses a file a record still names.
+    if !allowed(&state, settings::file_rules(&state.db).await?.write, None).await? {
+        return Err(Error::Forbidden("deleting needs the file write rule".into()).into());
+    }
     stored::delete(&state, &name).await?;
     Ok(ok(serde_json::json!({ "deleted": true })))
 }
@@ -175,31 +187,85 @@ async fn variant_named(
     State(state): State<AppState>,
     Path((name, size)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let row = stored::by_name(&state, &name).await?;
-    let (mime_type, bytes) = stored::read(&state, &row, Some(&size)).await?;
-    Ok(as_file(&mime_type, bytes))
+    Ok(served(named(&state, &name, Some(&size)).await?))
 }
 
 async fn serve(
     State(state): State<AppState>,
     Path((collection, record, field, name)): Path<(String, String, String, String)>,
 ) -> ApiResult<Response> {
-    let row = files::find(&state.db, &collection, &record, &field, &name)
-        .await?
-        .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))?;
-    let (mime_type, bytes) = stored::read(&state, &row, None).await?;
-    Ok(as_file(&mime_type, bytes))
+    let row = found(&state, &collection, &record, &field, &name).await?;
+    Ok(served(readable(&state, &row, None).await?))
 }
 
 async fn variant(
     State(state): State<AppState>,
     Path((collection, record, field, name, size)): Path<(String, String, String, String, String)>,
 ) -> ApiResult<Response> {
-    let row = files::find(&state.db, &collection, &record, &field, &name)
+    let row = found(&state, &collection, &record, &field, &name).await?;
+    Ok(served(readable(&state, &row, Some(&size)).await?))
+}
+
+/// A library upload by its short path, for a request that may read it. A `404` for a
+/// file that does not exist, is attached to a record, or the caller may not see: the
+/// three are indistinguishable on purpose.
+async fn named(
+    state: &AppState,
+    name: &str,
+    size: Option<&str>,
+) -> Result<(String, Vec<u8>), Error> {
+    let row = stored::by_name(state, name).await?;
+    if !row.record.is_empty() {
+        return Err(Error::NotFound(format!("no file {name:?}")).into());
+    }
+    readable(state, &row, size).await
+}
+
+async fn found(
+    state: &AppState,
+    collection: &str,
+    record: &str,
+    field: &str,
+    name: &str,
+) -> Result<FileRow, Error> {
+    files::find(&state.db, collection, record, field, name)
         .await?
-        .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))?;
-    let (mime_type, bytes) = stored::read(&state, &row, Some(&size)).await?;
-    Ok(as_file(&mime_type, bytes))
+        .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))
+}
+
+async fn readable(
+    state: &AppState,
+    row: &FileRow,
+    size: Option<&str>,
+) -> Result<(String, Vec<u8>), Error> {
+    if !stored::authorize(state, row, &context()).await? {
+        return Err(Error::NotFound(format!("no file {:?}", row.filename)).into());
+    }
+    stored::read(state, row, size).await
+}
+
+/// Whether `rule` lets this request through for library files; a per-file check names
+/// the file so the rule can look at its row.
+async fn allowed(
+    state: &AppState,
+    rule: Option<String>,
+    name: Option<&str>,
+) -> Result<bool, Error> {
+    Ok(files::rule_allows(&state.db, &context(), rule.as_deref(), name).await?)
+}
+
+/// Who is asking.
+///
+/// shortcut: the REST API has no end-user authentication yet, so every request is
+/// anonymous and the two `files` rules are the only door; pass the signed-in user's
+/// context here once `extract.rs` can build one.
+fn context() -> RequestContext {
+    RequestContext::anonymous()
+}
+
+/// A read file, ready to send.
+fn served((mime_type, bytes): (String, Vec<u8>)) -> Response {
+    as_file(&mime_type, bytes)
 }
 
 fn as_file(mime_type: &str, bytes: Vec<u8>) -> Response {

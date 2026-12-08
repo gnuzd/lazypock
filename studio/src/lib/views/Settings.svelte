@@ -1,7 +1,9 @@
 <script lang="ts">
   import { z } from "zod";
   import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
-  import { api } from "$lib/api";
+  import { onMount } from "svelte";
+  import { api, type FileRules } from "$lib/api";
+  import RuleField from "$lib/components/RuleField.svelte";
   import { app } from "$lib/state.svelte";
   import { toast } from "$lib/utils/toast.svelte";
   import { createForm } from "$lib/utils/form.svelte";
@@ -32,6 +34,35 @@
       toast.error(String(cause));
     }
   }
+
+  let rules = $state<FileRules | null>(null);
+  let saving = $state(false);
+
+  async function loadRules() {
+    if (!app.project) return;
+    try {
+      rules = await api.fileRules(app.project.url);
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
+
+  async function saveRules() {
+    if (!app.project || !rules) return;
+    saving = true;
+    try {
+      rules = await api.saveFileRules(app.project.url, rules);
+      toast.success("File access saved.");
+    } catch (cause) {
+      toast.error(String(cause));
+    } finally {
+      saving = false;
+    }
+  }
+
+  onMount(() => {
+    if (app.settingsPane === "server") void loadRules();
+  });
 
   async function copyKey() {
     if (!app.device) return;
@@ -125,6 +156,32 @@
           </Button>
         </div>
       </div>
+
+      {#if rules}
+        <div class="mt-4 max-w-[520px] rounded-box border bg-base-100 p-5">
+          <h2 class="text-[13px] font-semibold">File access</h2>
+          <p class="mt-1 text-[11px] leading-4 text-muted-2">
+            Library uploads only. A file a record names is as reachable as that record.
+          </p>
+          <div class="mt-3 flex flex-col gap-3">
+            <RuleField
+              label="Read"
+              placeholder="Everyone with the link…"
+              bind:value={rules.read}
+            />
+            <RuleField
+              label="Write"
+              placeholder="Anyone may upload…"
+              bind:value={rules.write}
+            />
+          </div>
+          <div class="mt-4 flex justify-end">
+            <Button disabled={saving} onclick={() => void saveRules()}>
+              {saving ? "Saving…" : "Save access"}
+            </Button>
+          </div>
+        </div>
+      {/if}
     {:else}
       <div class="rounded-box border bg-base-100 max-w-[520px] p-5">
         {#if app.device}

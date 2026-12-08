@@ -1,8 +1,8 @@
 use crate::shutdown;
-use lazypock_api::{AppState, auth::Auth, router};
+use lazypock_api::{auth::Auth, router, AppState};
 use lazypock_core::{Config, Error, Result};
-use lazypock_db::{Db, SchemaStore, migrate};
-use lazypock_grpc::{StudioSvc, pb::studio_server::StudioServer};
+use lazypock_db::{migrate, Db, SchemaStore};
+use lazypock_grpc::{pb::studio_server::StudioServer, StudioSvc};
 use tonic::transport::Server;
 
 pub async fn run(config: Config) -> Result<()> {
@@ -32,6 +32,8 @@ pub async fn run(config: Config) -> Result<()> {
     tracing::info!(collections, "schema loaded");
 
     let state = AppState::new(config, auth, db, schemas);
+    // Deleting a file only queues its bytes; nothing else drains that queue.
+    tokio::spawn(reap_bytes(state.clone()));
     let grpc_state = state.clone();
     let app = router().with_state(state);
 
@@ -67,9 +69,7 @@ pub async fn run(config: Config) -> Result<()> {
     // A file travels in one message, so the 4 MiB default is not enough.
     let limit = lazypock_api::files::MAX_UPLOAD + 4096;
     let grpc = Server::builder()
-        .add_service(
-            StudioServer::new(StudioSvc::new(grpc_state)).max_decoding_message_size(limit),
-        )
+        .add_service(StudioServer::new(StudioSvc::new(grpc_state)).max_decoding_message_size(limit))
         .serve_with_shutdown(grpc_addr, shutdown::signal());
 
     tokio::select! {
@@ -83,4 +83,17 @@ pub async fn run(config: Config) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Removes the bytes of files whose rows are already gone, every half minute.
+async fn reap_bytes(state: AppState) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+    loop {
+        tick.tick().await;
+        match lazypock_api::files::reap(&state).await {
+            Ok(removed) if removed > 0 => tracing::info!(removed, "file bytes deleted"),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "could not drain the file deletion queue"),
+        }
+    }
 }

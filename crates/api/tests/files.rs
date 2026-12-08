@@ -18,10 +18,12 @@ use lazypock_core::log::{LogFormat, LogLevel};
 use lazypock_core::Config;
 use lazypock_db::migrate;
 use lazypock_db::pool::{Db, DbOptions};
+use lazypock_db::settings;
 use lazypock_db::{
-    records, Collection, CollectionType, Field, FieldType, RequestContext, SchemaStore,
+    records, Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules,
+    SchemaStore,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
@@ -34,6 +36,10 @@ const PNG: &[u8] = &[
     0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
     0x42, 0x60, 0x82,
 ];
+
+fn rules(text: Value) -> Rules {
+    serde_json::from_value(text).unwrap()
+}
 
 fn url() -> String {
     std::env::var("LAZYPOCK_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string())
@@ -82,9 +88,26 @@ async fn a_library_upload_lists_and_serves_by_name() {
         },
         Auth::load(dir.join("devices.json")).unwrap(),
         db.clone(),
-        schemas,
+        schemas.clone(),
     );
-    let app = router().with_state(state);
+    let app = router().with_state(state.clone());
+
+    // Nobody but the studio, until a rule says otherwise: the default of both rules.
+    let (status, body) = upload(&app, "photo.png", "image/png").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = read(&app, "/api/files").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Open to everyone, as a server without accounts has to be.
+    settings::set_file_rules(
+        &db,
+        &settings::FileRules {
+            read: Some(String::new()),
+            write: Some(String::new()),
+        },
+    )
+    .await
+    .unwrap();
 
     // No collection/record/field parts: a library upload.
     let (status, body) = upload(&app, "photo.png", "image/png").await;
@@ -123,6 +146,37 @@ async fn a_library_upload_lists_and_serves_by_name() {
         .unwrap();
     assert_eq!(bytes.as_ref(), PNG);
 
+    // A name nobody uploaded is a 404, and so is a variant asked to be absurd.
+    let (status, _) = read(&app, "/api/files/nope.png").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = read(&app, &format!("{served_url}/9000x400")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A rule that wants a signed-in user hides the file from this anonymous request,
+    // and the answer does not say whether the file exists.
+    settings::set_file_rules(
+        &db,
+        &settings::FileRules {
+            read: Some("@request.auth.id != ''".into()),
+            write: Some(String::new()),
+        },
+    )
+    .await
+    .unwrap();
+    let (status, _) = read(&app, &served_url).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    settings::set_file_rules(
+        &db,
+        &settings::FileRules {
+            read: Some(String::new()),
+            write: Some(String::new()),
+        },
+    )
+    .await
+    .unwrap();
+    let (status, _) = read(&app, &served_url).await;
+    assert_eq!(status, StatusCode::OK);
+
     // A record field holds the name, so the library file attaches as it is. The
     // studio writes with the owner context; `_files` has no policies, so a record
     // write under a caller's own role would not see the row.
@@ -137,6 +191,22 @@ async fn a_library_upload_lists_and_serves_by_name() {
     .unwrap();
     assert_eq!(row["photo"], name);
 
+    // The file is as public as the record naming it. `photos` starts closed to
+    // everyone, so the attached file is not served either.
+    let id = row["id"].as_str().unwrap().to_owned();
+    let attached = format!("/api/files/photos/{id}/photo/{name}");
+    let (status, _) = read(&app, &attached).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    schemas
+        .set_rules(
+            &Ident::new("photos").unwrap(),
+            &rules(json!({ "viewRule": "" })),
+        )
+        .await
+        .unwrap();
+    let (status, _) = read(&app, &attached).await;
+    assert_eq!(status, StatusCode::OK);
+
     // A name nobody uploaded is refused.
     let refused = records::create_as(
         &db,
@@ -149,12 +219,6 @@ async fn a_library_upload_lists_and_serves_by_name() {
     .unwrap_err();
     assert!(refused.to_string().contains("ghost.png"), "{refused}");
 
-    // A name nobody uploaded is a 404, and so is a variant asked to be absurd.
-    let (status, _) = read(&app, "/api/files/nope.png").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = read(&app, &format!("{served_url}/9000x400")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-
     // A file a record names cannot be deleted: the record would point at nothing.
     let (status, refused) = destroy(&app, &served_url).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
@@ -166,24 +230,21 @@ async fn a_library_upload_lists_and_serves_by_name() {
         "{refused}"
     );
 
-    // Free it by dropping the record, then the delete goes through and the bytes go too.
-    let id = row["id"].as_str().unwrap().to_owned();
+    // Dropping the record takes its file with it, and the bytes follow the row.
     assert!(
         records::delete_as(&db, &photos, &RequestContext::owner(), &id)
             .await
             .unwrap()
     );
-    let (status, body) = destroy(&app, &served_url).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["data"]["deleted"], true);
     let (status, _) = read(&app, &served_url).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    lazypock_api::files::reap(&state).await.unwrap();
     let leftovers: Vec<_> = std::fs::read_dir(dir.join("files").join("_library"))
         .map(|d| d.filter_map(|e| e.ok()).collect())
         .unwrap_or_default();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 
-    // A second delete finds nothing.
+    // Nothing left to delete.
     let (status, _) = destroy(&app, &served_url).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
