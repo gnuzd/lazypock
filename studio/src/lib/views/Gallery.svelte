@@ -6,6 +6,8 @@
   import { app } from "$lib/state.svelte";
   import { toast } from "$lib/utils/toast.svelte";
   import { library } from "$lib/utils/library.svelte";
+  import { modal } from "$lib/utils/modal.svelte";
+  import ImagePreview from "$lib/components/ImagePreview.svelte";
 
   const shelf = library(() => app.project?.url ?? "");
   let input: HTMLInputElement | undefined = $state();
@@ -75,12 +77,19 @@
           <figure class="group flex flex-col overflow-hidden rounded-box border bg-base-100">
             <div class="relative aspect-square bg-base-200">
               {#if isImage(file.mime)}
-                <img
-                  src={fileSrc(file.url, "400x400")}
-                  alt={file.name}
-                  class="size-full object-cover"
-                  loading="lazy"
-                />
+                <button
+                  type="button"
+                  class="block size-full cursor-zoom-in"
+                  aria-label="Preview {file.name}"
+                  onclick={() => modal.open(ImagePreview, { bare: true, size: "full", props: { file } })}
+                >
+                  <img
+                    src={fileSrc(file.url, "400x400")}
+                    alt={file.name}
+                    class="size-full object-cover"
+                    loading="lazy"
+                  />
+                </button>
               {:else}
                 <span class="grid size-full place-items-center text-muted">
                   <FileIcon size={22} />
