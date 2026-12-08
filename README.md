@@ -1,0 +1,129 @@
+# lazypock
+
+A small backend for apps: define collections and their rules, then read and write
+records and files over HTTP. Data lives in Postgres and access rules are SQL
+filter expressions; files live on local disk. A desktop **Studio** app (Tauri +
+SvelteKit) talks to the same server over gRPC for administration.
+
+> Pre-1.0 (`0.30.0`). Schema and wire formats may still change.
+
+## Features
+
+- **Collections** — `base` and `auth` types, typed fields, per-operation rules
+  (`list`, `view`, `create`, `update`, `delete`) evaluated as SQL filters.
+- **Records REST API** — paginated list with filter/sort, get, create, update,
+  delete.
+- **Files** — upload, serve, delete; image size variants generated on first
+  request; per-collection serve rules; record-owned files.
+- **Studio** — project list, collection editor, records table with an inline
+  editor, file browser, server logs. Device auth uses Ed25519 keys, nonces and
+  short-lived sessions.
+- **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
+
+Not implemented yet: view collections, end-user sign-in for auth collections,
+realtime subscriptions, hooks, remote file storage, a browser-based admin UI.
+
+## Architecture
+
+| Path | What it is |
+| --- | --- |
+| `crates/app` | Binary `lazypock` (`serve`, `healthcheck`), config, startup, graceful shutdown |
+| `crates/api` | HTTP server (axum): health, records, files |
+| `crates/core` | Shared types: config, errors, filter parser, auth |
+| `crates/db` | Pool, schema, collections, records, rules, migrations |
+| `crates/files` | Storage abstraction and image variants |
+| `crates/grpc` | gRPC `Studio` service (`proto/studio.proto`) |
+| `studio` | SvelteKit + Tailwind Studio UI |
+| `studio/src-tauri` | Tauri shell: gRPC client, key storage, project list |
+
+## Requirements
+
+- Rust — edition 2024 (1.85+)
+- Postgres 16+
+- Bun 1.x, plus the [Tauri prerequisites](https://tauri.app/start/prerequisites/)
+  for the Studio app
+
+## Quick start
+
+```sh
+# 1. Point the server at a database
+cat > .env <<'EOF'
+LAZYPOCK_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/lazypock
+EOF
+
+# 2. Create the database, then start the server
+createdb lazypock
+cargo run
+```
+
+On first start the server prints a one-time **setup token**. Paste it into Studio
+to create a device key. Run Studio:
+
+```sh
+cd studio
+bun install
+bun run tauri dev
+```
+
+`serve` binds two ports: HTTP on `0.0.0.0:8000` and gRPC on `0.0.0.0:7700`.
+Migrations run automatically at startup.
+
+## Configuration
+
+Read from the environment, with `.env` loaded if present.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LAZYPOCK_DATABASE_URL` | — (required) | Postgres connection string |
+| `LAZYPOCK_LISTEN_ADDR` | `0.0.0.0:8000` | HTTP listener |
+| `LAZYPOCK_GRPC_ADDR` | `0.0.0.0:7700` | gRPC listener for Studio |
+| `LAZYPOCK_POOL_SIZE` | `5` | DB connections (max 64) |
+| `LAZYPOCK_STATE_FILE` | `lazypock-state.json` | Device keys, setup token, sessions (mode 0600) |
+| `LAZYPOCK_FILES_DIR` | `files` | Upload directory |
+| `LAZYPOCK_LOG_LEVEL` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` |
+| `LAZYPOCK_LOG_FORMAT` | `text` | `text` \| `json` |
+
+## HTTP API
+
+| Method | Path |
+| --- | --- |
+| `GET` | `/api/health` |
+| `GET` | `/api/collections/{collection}/records` — `page`, `perPage`, `filter`, `sort` |
+| `POST` | `/api/collections/{collection}/records` |
+| `GET` | `/api/collections/{collection}/records/{id}` |
+| `PATCH` | `/api/collections/{collection}/records/{id}` |
+| `DELETE` | `/api/collections/{collection}/records/{id}` |
+| `POST` / `GET` | `/api/files` |
+| `GET` / `DELETE` | `/api/files/{name}` |
+| `GET` | `/api/files/{name}/{size}` |
+| `GET` | `/api/files/{collection}/{record}/{field}/{name}[/{size}]` |
+
+Responses share one envelope: `{ "code": 200, "message": "", "data": … }`.
+Uploads are capped at 32 MiB. Records endpoints are currently unauthenticated —
+see the `shortcut:` notes in `crates/api/src`.
+
+`lazypock healthcheck` calls `GET /api/health` on the running server and exits
+non-zero when it is unhealthy (for example, the database is unreachable).
+
+## Development
+
+```sh
+cargo check
+cargo test                       # unit tests
+cd studio && bun run check       # Svelte/TS type check
+```
+
+The live tests (`crates/api/tests`, `crates/db/tests/live.rs`,
+`crates/grpc/tests/files.rs`) need Postgres and skip themselves when it is not
+running:
+
+```sh
+docker run --rm -p 55432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=lazypock_test postgres:16
+export LAZYPOCK_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test
+cargo test
+```
+
+## License
+
+MIT
