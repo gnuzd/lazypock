@@ -6,3 +6,6 @@ lazypock-state.json
 
 # Local server configuration (database URL, listen address, ...).
 .env
+
+# Uploaded files: runtime data, not source.
+/files
