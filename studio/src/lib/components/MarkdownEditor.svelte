@@ -8,7 +8,7 @@
     Upload,
   } from "@lucide/svelte";
   import { tick } from "svelte";
-  import { api, type FileItem } from "$lib/api";
+  import { FILE_SCHEME, api, type FileItem } from "$lib/api";
   import FilePicker from "$lib/components/FilePicker.svelte";
   import { app } from "$lib/state.svelte";
   import { toast } from "$lib/utils/toast.svelte";
@@ -26,8 +26,8 @@
   let image = $state<"menu" | "pick" | null>(null);
   let uploader: HTMLInputElement | undefined = $state();
 
-  const origin = $derived(app.apiBase);
-  const html = $derived(toHtml(value, origin));
+  // The preview loads `/api/files/…` through the scheme the app serves.
+  const html = $derived(toHtml(value, FILE_SCHEME));
 
   async function focusSelection(start: number, end: number) {
     await tick();
@@ -80,7 +80,7 @@
   async function uploadImage(file: File | undefined) {
     if (!file) return;
     try {
-      insertImage(await api.uploadFile(origin, file));
+      insertImage(await api.uploadFile(app.project?.url ?? "", file));
     } catch (cause) {
       toast.error(String(cause));
     }

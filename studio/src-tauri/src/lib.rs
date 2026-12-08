@@ -7,6 +7,7 @@ pub mod pb {
 }
 
 use tauri::Manager;
+use tauri::http::{Response, StatusCode, header};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -16,6 +17,27 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             app.manage(store::Client::new(dir));
             Ok(())
+        })
+        // Images live on the server, so the webview asks for them through this
+        // scheme; the bytes come over gRPC like everything else.
+        .register_asynchronous_uri_scheme_protocol("lz", |ctx, request, responder| {
+            let path = request.uri().path().to_owned();
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(match commands::read_file(&app, &path).await {
+                    Ok((mime, bytes)) => Response::builder()
+                        .header(header::CONTENT_TYPE, mime)
+                        // A name embeds a random id, so the bytes never change.
+                        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                        .body(bytes)
+                        .unwrap_or_else(|_| Response::new(Vec::new())),
+                    Err(err) => Response::builder()
+                        .status(StatusCode::NOT_FOUND)
+                        .header(header::CONTENT_TYPE, "text/plain")
+                        .body(err.into_bytes())
+                        .unwrap_or_else(|_| Response::new(Vec::new())),
+                });
+            });
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_projects,
@@ -35,6 +57,8 @@ pub fn run() {
             commands::create_record,
             commands::update_record,
             commands::delete_record,
+            commands::list_files,
+            commands::upload_file,
             commands::watch_logs,
         ])
         .run(tauri::generate_context!())

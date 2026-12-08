@@ -35,6 +35,8 @@ struct Session {
 pub struct Client {
     dir: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
+    /// The project the UI is showing; the `lz://` handler has no other way to know.
+    current: Mutex<Option<String>>,
 }
 
 impl Client {
@@ -43,6 +45,7 @@ impl Client {
         Client {
             dir,
             sessions: Mutex::new(HashMap::new()),
+            current: Mutex::new(None),
         }
     }
 
@@ -111,6 +114,17 @@ impl Client {
             return None;
         }
         Some(session.token.clone())
+    }
+
+    pub fn open_project(&self, url: &str) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.to_owned());
+    }
+
+    pub fn current_project(&self) -> Option<String> {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn store_session(&self, url: &str, token: String, expires_at: u64) {

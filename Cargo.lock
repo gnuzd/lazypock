@@ -2564,6 +2564,8 @@ dependencies = [
 name = "lazypock-grpc"
 version = "0.30.0"
 dependencies = [
+ "ed25519-dalek",
+ "hex",
  "lazypock-api",
  "lazypock-core",
  "lazypock-db",
@@ -4460,6 +4462,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 name = "studio"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ed25519-dalek",
  "getrandom 0.3.4",
  "hex",

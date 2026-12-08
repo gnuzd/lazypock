@@ -22,6 +22,7 @@ serde_json = "1"
 ed25519-dalek = "2"
 getrandom = "0.3"
 hex = "0.4"
+base64 = "0.22"
 prost = "0.14"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tokio-stream = "0.1"

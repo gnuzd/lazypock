@@ -17,10 +17,55 @@ service Studio {
   rpc CreateRecord(CreateRecordRequest) returns (RecordReply);
   rpc UpdateRecord(UpdateRecordRequest) returns (RecordReply);
   rpc DeleteRecord(DeleteRecordRequest) returns (DeleteRecordReply);
+  rpc ListFiles(ListFilesRequest) returns (FilesPage);
+  rpc UploadFile(UploadFileRequest) returns (FileItem);
+  rpc ReadFile(ReadFileRequest) returns (ReadFileReply);
   rpc WatchLogs(WatchLogsRequest) returns (stream LogEntry);
 }
 
 message HealthRequest {}
+
+// A stored file. `width`/`height` are 0 when the file is not an image.
+message FileItem {
+  string id = 1;
+  string name = 2;
+  string mime_type = 3;
+  uint64 size = 4;
+  uint32 width = 5;
+  uint32 height = 6;
+  // Where the file lives: `/api/files/{name}`, the same path a record stores.
+  string url = 7;
+}
+
+message FilesPage {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  uint64 total_items = 3;
+  repeated FileItem items = 4;
+}
+
+message ListFilesRequest {
+  uint32 page = 1;
+  uint32 per_page = 2;
+}
+
+message UploadFileRequest {
+  string filename = 1;
+  string mime_type = 2;
+  bytes data = 3;
+}
+
+message ReadFileRequest {
+  // The file name, or the whole `/api/files/{name}` path.
+  string name = 1;
+  // `WxH` for a fitted WebP copy; empty serves the original.
+  string size = 2;
+}
+
+message ReadFileReply {
+  string mime_type = 1;
+  bytes data = 2;
+}
 
 message HealthReply {
   string version = 1;

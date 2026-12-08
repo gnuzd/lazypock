@@ -19,12 +19,10 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::error::{ApiResult, ok};
+use crate::files::{self as stored, Upload};
 use crate::state::AppState;
 use lazypock_core::Error;
-use lazypock_db::files::{self, NewFile};
-
-/// A single upload may be large; the default axum limit is 2 MiB.
-const MAX_UPLOAD: usize = 32 * 1024 * 1024;
+use lazypock_db::files;
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route("/api/files", post(upload).get(list))
@@ -38,7 +36,7 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
             "/api/files/{collection}/{record}/{field}/{name}/{size}",
             get(variant),
         )
-        .layer(DefaultBodyLimit::max(MAX_UPLOAD))
+        .layer(DefaultBodyLimit::max(stored::MAX_UPLOAD))
 }
 
 /// The library page: newest uploads first.
@@ -48,7 +46,7 @@ struct ListQuery {
     per_page: Option<u32>,
 }
 
-struct Upload {
+struct Uploaded {
     bytes: Vec<u8>,
     filename: String,
     mime_type: String,
@@ -83,7 +81,7 @@ async fn upload(
                     .bytes()
                     .await
                     .map_err(|e| Error::BadRequest(format!("the upload was cut short: {e}")))?;
-                file = Some(Upload {
+                file = Some(Uploaded {
                     bytes: bytes.to_vec(),
                     filename,
                     mime_type,
@@ -120,59 +118,22 @@ async fn upload(
         }
     }
 
-    let id = files::next_id();
-    let extension = extension_of(&file.filename);
-    let stored = if extension.is_empty() {
-        id.clone()
-    } else {
-        format!("{id}.{extension}")
-    };
-    let dir = if collection.is_empty() {
-        "_library"
-    } else {
-        &collection
-    };
-    let key = format!("{dir}/{stored}");
-    let size = file.bytes.len() as i64;
-    let (width, height) = lazypock_files::probe(&file.bytes)
-        .map(|(w, h)| (Some(w as i32), Some(h as i32)))
-        .unwrap_or((None, None));
-
-    let row = files::insert(
-        &state.db,
-        &NewFile {
-            filename: &stored,
-            extension: &extension,
+    let row = stored::store(
+        &state,
+        Upload {
+            bytes: &file.bytes,
+            filename: &file.filename,
             mime_type: &file.mime_type,
-            size,
-            storage_path: &key,
-            collection_name: &collection,
-            record_id: &record,
-            field_name: &field,
-            origin: if collection.is_empty() { "library" } else { "field" },
-            width,
-            height,
-            uploaded_by: "",
+            collection: &collection,
+            record: &record,
+            field: &field,
         },
-        &id,
     )
     .await?;
 
-    if let Err(e) = state.files.save(&key, &file.bytes).await {
-        // The row must not outlive its bytes: queue it for the reaper instead.
-        let _ = files::remove(&state.db, &id).await;
-        return Err(e.into());
-    }
-
-    Ok(ok(json!({
-        "id": row.id,
-        "name": row.filename,
-        "mime": row.mime_type,
-        "size": row.size,
-        "width": row.width,
-        "height": row.height,
-        "url": url(&collection, &record, &field, &row.filename),
-    })))
+    let mut item = stored::item(&row);
+    item["url"] = serde_json::json!(stored::url(&collection, &record, &field, &row.filename));
+    Ok(ok(item))
 }
 
 async fn list(
@@ -181,24 +142,11 @@ async fn list(
 ) -> ApiResult<axum::Json<serde_json::Value>> {
     let page = query.page.unwrap_or(1).max(1);
     let per_page = query.per_page.unwrap_or(60).clamp(1, 200) as u32;
-    let (rows, total) = files::library(&state.db, per_page, (page - 1) * per_page).await?;
-    let items = rows.iter().map(|row| describe(row)).collect::<Vec<_>>();
+    let (rows, total) = stored::library(&state, per_page, (page - 1) * per_page).await?;
+    let items = rows.iter().map(stored::item).collect::<Vec<_>>();
     Ok(ok(
         json!({ "page": page, "perPage": per_page, "totalItems": total, "items": items }),
     ))
-}
-
-/// What a client needs to show an upload, and the URL it can hand to a record.
-fn describe(row: &lazypock_db::files::FileRow) -> serde_json::Value {
-    json!({
-        "id": row.id,
-        "name": row.filename,
-        "mime": row.mime_type,
-        "size": row.size,
-        "width": row.width,
-        "height": row.height,
-        "url": url("", "", "", &row.filename),
-    })
 }
 
 /// A library file by name, plus its variants: the shape everything else links to.
@@ -206,68 +154,40 @@ async fn serve_named(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> ApiResult<Response> {
-    let row = files::by_name(&state.db, &name).await?;
-    let Some(row) = row else {
-        return Err(Error::NotFound(format!("no file {name:?}")).into());
-    };
-    let bytes = state.files.read(&row.storage_path).await?;
-    Ok(as_file(&row.mime_type, bytes))
+    let row = stored::by_name(&state, &name).await?;
+    let (mime_type, bytes) = stored::read(&state, &row, None).await?;
+    Ok(as_file(&mime_type, bytes))
 }
 
 async fn variant_named(
     State(state): State<AppState>,
     Path((name, size)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let row = files::by_name(&state.db, &name).await?;
-    let Some(row) = row else {
-        return Err(Error::NotFound(format!("no file {name:?}")).into());
-    };
-    resized(&state, &row, &size).await
+    let row = stored::by_name(&state, &name).await?;
+    let (mime_type, bytes) = stored::read(&state, &row, Some(&size)).await?;
+    Ok(as_file(&mime_type, bytes))
 }
 
 async fn serve(
     State(state): State<AppState>,
     Path((collection, record, field, name)): Path<(String, String, String, String)>,
 ) -> ApiResult<Response> {
-    let row = files::find(&state.db, &collection, &record, &field, &name).await?;
-    let Some(row) = row else {
-        return Err(Error::NotFound(format!("no file {name:?}")).into());
-    };
-    let bytes = state.files.read(&row.storage_path).await?;
-    Ok(as_file(&row.mime_type, bytes))
+    let row = files::find(&state.db, &collection, &record, &field, &name)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))?;
+    let (mime_type, bytes) = stored::read(&state, &row, None).await?;
+    Ok(as_file(&mime_type, bytes))
 }
 
 async fn variant(
     State(state): State<AppState>,
     Path((collection, record, field, name, size)): Path<(String, String, String, String, String)>,
 ) -> ApiResult<Response> {
-    let row = files::find(&state.db, &collection, &record, &field, &name).await?;
-    let Some(row) = row else {
-        return Err(Error::NotFound(format!("no file {name:?}")).into());
-    };
-    resized(&state, &row, &size).await
-}
-
-/// `WxH`, cached under the row's `variants` once it has been built.
-async fn resized(
-    state: &AppState,
-    row: &lazypock_db::files::FileRow,
-    size: &str,
-) -> ApiResult<Response> {
-    let (width, height) = parse_size(size)?;
-
-    if let Some(key) = row.variants.get(size).and_then(|v| v.as_str()) {
-        if let Ok(bytes) = state.files.read(key).await {
-            return Ok(as_file("image/webp", bytes));
-        }
-    }
-
-    let source = state.files.read(&row.storage_path).await?;
-    let bytes = lazypock_files::variant(source, width, height).await?;
-    let key = lazypock_files::variant_key(&row.storage_path, size);
-    state.files.save(&key, &bytes).await?;
-    files::set_variant(&state.db, &row.id, size, &key).await?;
-    Ok(as_file("image/webp", bytes))
+    let row = files::find(&state.db, &collection, &record, &field, &name)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))?;
+    let (mime_type, bytes) = stored::read(&state, &row, Some(&size)).await?;
+    Ok(as_file(&mime_type, bytes))
 }
 
 fn as_file(mime_type: &str, bytes: Vec<u8>) -> Response {
@@ -285,63 +205,9 @@ fn as_file(mime_type: &str, bytes: Vec<u8>) -> Response {
     response
 }
 
-/// The URL a record field holds; a library file is the short shape.
-pub fn url(collection: &str, record: &str, field: &str, name: &str) -> String {
-    if collection.is_empty() {
-        return format!("/api/files/{name}");
-    }
-    format!("/api/files/{collection}/{record}/{field}/{name}")
-}
-
-/// `400x400` → `(400, 400)`; capped so one request cannot ask for a gigapixel copy.
-fn parse_size(size: &str) -> Result<(u32, u32), Error> {
-    let invalid = || Error::BadRequest(format!("{size:?} is not a WxH image size"));
-    let (w, h) = size.split_once('x').ok_or_else(invalid)?;
-    let parse = |s: &str| s.parse::<u32>().map_err(|_| invalid());
-    let (w, h) = (parse(w)?, parse(h)?);
-    if !(1..=4000).contains(&w) || !(1..=4000).contains(&h) {
-        return Err(invalid());
-    }
-    Ok((w, h))
-}
-
-/// The lowercased extension, kept short and alphanumeric so it cannot shape a path.
-fn extension_of(filename: &str) -> String {
-    filename
-        .rsplit_once('.')
-        .map(|(_, ext)| ext)
-        .unwrap_or("")
-        .chars()
-        .take(10)
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase()
-}
-
 async fn text(part: axum::extract::multipart::Field<'_>) -> Result<String, Error> {
     part.text()
         .await
         .map_err(|e| Error::BadRequest(format!("the form value was cut short: {e}")))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_are_bounded() {
-        assert_eq!(parse_size("400x400").unwrap(), (400, 400));
-        assert!(parse_size("0x400").is_err());
-        assert!(parse_size("9000x400").is_err());
-        assert!(parse_size("400").is_err());
-        assert!(parse_size("../x").is_err());
-    }
-
-    #[test]
-    fn extensions_cannot_shape_a_path() {
-        assert_eq!(extension_of("photo.JPG"), "jpg");
-        assert_eq!(extension_of("a/b.tar.gz"), "gz");
-        assert_eq!(extension_of("no dot"), "");
-        assert_eq!(extension_of("x./../../etc"), "etc");
-    }
-}

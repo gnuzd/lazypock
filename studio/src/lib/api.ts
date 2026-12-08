@@ -59,8 +59,9 @@ export type FileItem = {
   name: string;
   mime: string;
   size: number;
-  width: number | null;
-  height: number | null;
+  /** 0 when the file is not an image. */
+  width: number;
+  height: number;
   /** Path on the server, e.g. `/api/files/abc.png`. */
   url: string;
 };
@@ -136,16 +137,16 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
     invoke<boolean>("delete_record", { url, collection, id }),
 
   /** Uploads the library holds: files no record owns yet, newest first. */
-  listFiles: async (url: string, page = 1, perPage = 60) =>
-    unwrap<FilesPage>(
-      await fetch(`${origin(url)}/api/files?page=${page}&perPage=${perPage}`),
-    ),
+  listFiles: (url: string, page = 1, perPage = 60) =>
+    invoke<FilesPage>("list_files", { url, page, perPage }),
   uploadFile: async (url: string, file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return unwrap<FileItem>(
-      await fetch(`${origin(url)}/api/files`, { method: "POST", body: form }),
-    );
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return invoke<FileItem>("upload_file", {
+      url,
+      filename: file.name,
+      mimeType: file.type || "application/octet-stream",
+      data: toBase64(bytes),
+    });
   },
 
   watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
@@ -155,22 +156,19 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   },
 };
 
-/** A file's absolute URL; `size` asks for a `WxH` WebP copy. */
-export function fileSrc(url: string, path: string, size?: string) {
-  return `${origin(url)}${path}${size ? `/${size}` : ""}`;
+/** Where images load from: the app serves them over gRPC under this scheme. */
+export const FILE_SCHEME = "lz://localhost";
+
+/** A file's URL in the webview; `size` asks for a `WxH` WebP copy. */
+export function fileSrc(path: string, size?: string) {
+  return `${FILE_SCHEME}${path}${size ? `/${size}` : ""}`;
 }
 
-/** The server answers `{ code, message, data }`, as every REST route does. */
-async function unwrap<T>(response: Response): Promise<T> {
-  const body = (await response.json().catch(() => null)) as
-    | { message?: string; data?: T }
-    | null;
-  if (!response.ok || !body) {
-    throw new Error(body?.message ?? `${response.status} ${response.statusText}`);
+/** The IPC channel carries text more cheaply than an array of bytes. */
+function toBase64(bytes: Uint8Array) {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + 8192));
   }
-  return body.data as T;
-}
-
-function origin(url: string) {
-  return url.replace(/\/+$/, "");
+  return btoa(binary);
 }

@@ -111,7 +111,12 @@
           </div>
           <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
             <dt class="text-[13px] text-muted">Endpoint</dt>
+            <!-- gRPC; the studio itself never uses the REST port. -->
             <dd class="max-w-[280px] truncate font-mono text-[12px]">{app.project?.url}</dd>
+          </div>
+          <div class="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+            <dt class="text-[13px] text-muted">REST API</dt>
+            <dd class="max-w-[280px] truncate font-mono text-[12px]">{app.apiBase || "—"}</dd>
           </div>
         </dl>
         <div class="mt-4 flex justify-end">

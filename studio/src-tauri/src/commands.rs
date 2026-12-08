@@ -25,6 +25,28 @@ pub struct HealthInfo {
     pub api_port: u16,
 }
 
+/// A `_files` row, with the path a record stores.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileItem {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub width: u32,
+    pub height: u32,
+    pub url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesPage {
+    pub page: u32,
+    pub per_page: u32,
+    pub total_items: u64,
+    pub items: Vec<FileItem>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
@@ -501,6 +523,104 @@ pub async fn watch_logs(
     Ok(())
 }
 
+fn file_item(item: pb::FileItem) -> FileItem {
+    FileItem {
+        id: item.id,
+        name: item.name,
+        mime: item.mime_type,
+        size: item.size,
+        width: item.width,
+        height: item.height,
+        url: item.url,
+    }
+}
+
+#[tauri::command]
+pub async fn list_files(
+    client: State<'_, Client>,
+    url: String,
+    page: Option<u32>,
+    per_page: Option<u32>,
+) -> Result<FilesPage, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListFilesRequest {
+        page: page.unwrap_or(1),
+        per_page: per_page.unwrap_or(60),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_files(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(FilesPage {
+        page: reply.page,
+        per_page: reply.per_page,
+        total_items: reply.total_items,
+        items: reply.items.into_iter().map(file_item).collect(),
+    })
+}
+
+/// The bytes arrive base64 because the IPC channel carries text cheaply.
+#[tauri::command]
+pub async fn upload_file(
+    client: State<'_, Client>,
+    url: String,
+    filename: String,
+    mime_type: String,
+    data: String,
+) -> Result<FileItem, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("The upload is not valid base64: {e}"))?;
+    if bytes.is_empty() {
+        return Err("The file is empty.".to_owned());
+    }
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::UploadFileRequest {
+        filename,
+        mime_type,
+        data: bytes,
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .upload_file(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(file_item(reply))
+}
+
+/// Serves `/api/files/{name}[/{size}]` for the `lz://` scheme the webview loads.
+pub async fn read_file(app: &tauri::AppHandle, path: &str) -> Result<(String, Vec<u8>), String> {
+    use tauri::Manager;
+    let client = app.state::<Client>();
+    let url = client
+        .current_project()
+        .ok_or_else(|| "No project is open.".to_owned())?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut segments = path.trim_start_matches('/').splitn(4, '/');
+    // `/api/files/{name}` or `/api/files/{name}/{size}`
+    let _api = segments.next();
+    let _files = segments.next();
+    let name = segments.next().unwrap_or_default().to_owned();
+    let size = segments.next().unwrap_or_default().to_owned();
+    let mut request = Request::new(pb::ReadFileRequest { name, size });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .read_file(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok((reply.mime_type, reply.data))
+}
+
+/// A file travels in one gRPC message, so both directions need room for it.
+const MAX_FILE: usize = 32 * 1024 * 1024;
+
 async fn connect(url: &str) -> Result<StudioClient<GrpcChannel>, String> {
     let mut endpoint = Endpoint::from_shared(url.to_owned())
         .map_err(|e| format!("Invalid server URL: {e}"))?
@@ -514,7 +634,9 @@ async fn connect(url: &str) -> Result<StudioClient<GrpcChannel>, String> {
         .connect()
         .await
         .map_err(|e| format!("cannot reach {url}: {e}"))?;
-    Ok(StudioClient::new(channel))
+    Ok(StudioClient::new(channel)
+        .max_decoding_message_size(MAX_FILE + 4096)
+        .max_encoding_message_size(MAX_FILE + 4096))
 }
 
 async fn login(client: &Client, url: &str) -> Result<SessionInfo, String> {
@@ -552,6 +674,8 @@ async fn login(client: &Client, url: &str) -> Result<SessionInfo, String> {
 }
 
 async fn authed(client: &Client, url: &str) -> Result<(StudioClient<GrpcChannel>, String), String> {
+    // The `lz://` handler serves images for whichever project is open.
+    client.open_project(url);
     let token = match client.token(url) {
         Some(token) => token,
         None => {

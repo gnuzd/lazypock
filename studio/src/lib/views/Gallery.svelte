@@ -7,8 +7,7 @@
   import { toast } from "$lib/utils/toast.svelte";
   import { library } from "$lib/utils/library.svelte";
 
-  const shelf = library(() => app.apiBase);
-  const origin = $derived(app.apiBase);
+  const shelf = library(() => app.project?.url ?? "");
   let input: HTMLInputElement | undefined = $state();
   let copied = $state("");
 
@@ -21,9 +20,9 @@
   const isImage = (mime: string) => mime.startsWith("image/");
   const kb = (size: number) => (size < 1024 ? `${size} B` : `${Math.round(size / 1024)} kB`);
 
+  /** The path a record stores, made absolute so it opens anywhere. */
   async function copy(file: string, url: string) {
-    const full = fileSrc(origin, url);
-    await navigator.clipboard.writeText(full);
+    await navigator.clipboard.writeText(`${app.apiBase}${url}`);
     copied = file;
     toast.success("URL copied.");
     setTimeout(() => (copied = ""), 1200);
@@ -77,7 +76,7 @@
             <div class="relative aspect-square bg-base-200">
               {#if isImage(file.mime)}
                 <img
-                  src={fileSrc(origin, file.url, "400x400")}
+                  src={fileSrc(file.url, "400x400")}
                   alt={file.name}
                   class="size-full object-cover"
                   loading="lazy"

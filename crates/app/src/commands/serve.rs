@@ -64,8 +64,12 @@ pub async fn run(config: Config) -> Result<()> {
         .map_err(|err| Error::Internal(format!("http server error: {err}")))
     });
 
+    // A file travels in one message, so the 4 MiB default is not enough.
+    let limit = lazypock_api::files::MAX_UPLOAD + 4096;
     let grpc = Server::builder()
-        .add_service(StudioServer::new(StudioSvc::new(grpc_state)))
+        .add_service(
+            StudioServer::new(StudioSvc::new(grpc_state)).max_decoding_message_size(limit),
+        )
         .serve_with_shutdown(grpc_addr, shutdown::signal());
 
     tokio::select! {

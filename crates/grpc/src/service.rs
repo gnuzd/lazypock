@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lazypock_api::AppState;
+use lazypock_api::{AppState, files};
 use lazypock_core::Error;
 use lazypock_db::records::ListParams;
 use lazypock_db::{
@@ -19,6 +19,19 @@ use tonic::{Code, Request, Response, Status};
 use crate::logs::Logs;
 use crate::pb;
 use crate::pb::studio_server::Studio;
+
+/// A `_files` row as the studio sees it.
+fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
+    pb::FileItem {
+        id: row.id.clone(),
+        name: row.filename.clone(),
+        mime_type: row.mime_type.clone(),
+        size: row.size.max(0) as u64,
+        width: row.width.unwrap_or(0).max(0) as u32,
+        height: row.height.unwrap_or(0).max(0) as u32,
+        url: files::url("", "", "", &row.filename),
+    }
+}
 
 type WatchLogsStream =
     Pin<Box<dyn tokio_stream::Stream<Item = Result<pb::LogEntry, Status>> + Send + 'static>>;
@@ -382,6 +395,80 @@ impl Studio for StudioSvc {
             .await
             .map_err(map_err)?;
             Ok(Response::new(pb::DeleteRecordReply { deleted }))
+        })
+        .await
+    }
+
+    async fn list_files(
+        &self,
+        request: Request<pb::ListFilesRequest>,
+    ) -> Result<Response<pb::FilesPage>, Status> {
+        self.track("ListFiles", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let per_page = if req.per_page == 0 { 60 } else { req.per_page.clamp(1, 200) };
+            let page = req.page.max(1);
+            let (rows, total) = files::library(&self.state, per_page, (page - 1) * per_page)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::FilesPage {
+                page,
+                per_page,
+                total_items: total,
+                items: rows.iter().map(file_item).collect(),
+            }))
+        })
+        .await
+    }
+
+    async fn upload_file(
+        &self,
+        request: Request<pb::UploadFileRequest>,
+    ) -> Result<Response<pb::FileItem>, Status> {
+        self.track("UploadFile", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let row = files::store(
+                &self.state,
+                files::Upload {
+                    bytes: &req.data,
+                    filename: &req.filename,
+                    mime_type: if req.mime_type.is_empty() {
+                        "application/octet-stream"
+                    } else {
+                        &req.mime_type
+                    },
+                    collection: "",
+                    record: "",
+                    field: "",
+                },
+            )
+            .await
+            .map_err(map_err)?;
+            Ok(Response::new(file_item(&row)))
+        })
+        .await
+    }
+
+    async fn read_file(
+        &self,
+        request: Request<pb::ReadFileRequest>,
+    ) -> Result<Response<pb::ReadFileReply>, Status> {
+        self.track("ReadFile", async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            // A caller may hand over the whole `/api/files/{name}` path it stored.
+            let name = req
+                .name
+                .rsplit_once('/')
+                .map(|(_, name)| name)
+                .unwrap_or(&req.name)
+                .to_owned();
+            let row = files::by_name(&self.state, &name).await.map_err(map_err)?;
+            let (mime_type, data) = files::read(&self.state, &row, Some(&req.size))
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::ReadFileReply { mime_type, data }))
         })
         .await
     }

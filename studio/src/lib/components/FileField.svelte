@@ -20,9 +20,8 @@
 
   let picking = $state(false);
 
-  const origin = $derived(app.apiBase);
   const isImage = (name: string) => /\.(png|jpe?g|gif|webp|avif|svg)$/i.test(name);
-  const thumb = (name: string) => fileSrc(origin, `/api/files/${name}`, "200x200");
+  const thumb = (name: string) => fileSrc(`/api/files/${name}`, "200x200");
 
   function take(name: string) {
     picking = false;

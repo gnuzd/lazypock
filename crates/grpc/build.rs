@@ -8,7 +8,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     tonic_prost_build::configure()
         .build_server(true)
-        .build_client(false)
+        // The live test in tests/files.rs is a client of this very service.
+        .build_client(true)
         .compile_protos(&["../../proto/studio.proto"], &["../../proto"])?;
 
     println!("cargo:rerun-if-changed=../../proto/studio.proto");
