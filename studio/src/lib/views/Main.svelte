@@ -143,7 +143,7 @@
       </Button>
     </nav>
 
-    {#if app.section !== "logs"}
+    {#if app.section === "collections" || app.section === "settings"}
       <aside
         class="flex w-[232px] shrink-0 flex-col rounded-box shadow-xs bg-base-100 p-3"
       >

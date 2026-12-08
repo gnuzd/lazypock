@@ -105,6 +105,7 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::HealthReply {
                 version: env!("CARGO_PKG_VERSION").into(),
                 configured: self.state.auth.device_count() > 0,
+                api_port: self.state.config.client_addr().port().into(),
             }))
         })
         .await

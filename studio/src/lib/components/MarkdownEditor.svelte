@@ -26,7 +26,7 @@
   let image = $state<"menu" | "pick" | null>(null);
   let uploader: HTMLInputElement | undefined = $state();
 
-  const origin = $derived(app.project?.url ?? "");
+  const origin = $derived(app.apiBase);
   const html = $derived(toHtml(value, origin));
 
   async function focusSelection(start: number, end: number) {

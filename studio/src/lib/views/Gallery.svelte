@@ -7,8 +7,8 @@
   import { toast } from "$lib/utils/toast.svelte";
   import { library } from "$lib/utils/library.svelte";
 
-  const shelf = library(() => app.project?.url ?? "");
-  const origin = $derived(app.project?.url ?? "");
+  const shelf = library(() => app.apiBase);
+  const origin = $derived(app.apiBase);
   let input: HTMLInputElement | undefined = $state();
   let copied = $state("");
 

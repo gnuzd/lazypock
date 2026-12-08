@@ -8,7 +8,7 @@
 
   let { onpick }: { onpick: (file: FileItem) => void } = $props();
 
-  const shelf = library(() => app.project?.url ?? "");
+  const shelf = library(() => app.apiBase);
   let input: HTMLInputElement | undefined = $state();
 
   onMount(() => void shelf.more());
@@ -67,7 +67,7 @@
       >
         {#if isImage(file)}
           <img
-            src={fileSrc(app.project?.url ?? "", file.url, "200x200")}
+            src={fileSrc(app.apiBase, file.url, "200x200")}
             alt={file.name}
             class="size-full object-cover"
             loading="lazy"

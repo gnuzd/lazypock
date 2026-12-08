@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type Project = { name: string; url: string };
-export type HealthInfo = { version: string; configured: boolean };
+export type HealthInfo = { version: string; configured: boolean; apiPort: number };
 export type SessionInfo = { deviceId: string; deviceName: string; expiresAt: number };
 export type DeviceInfo = { deviceId: string; deviceName: string; publicKey: string };
 

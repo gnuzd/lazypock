@@ -22,6 +22,7 @@ use crate::store::{Client, DeviceInfo, Project, normalize_url, now_secs, signed_
 pub struct HealthInfo {
     pub version: String,
     pub configured: bool,
+    pub api_port: u16,
 }
 
 #[derive(Serialize)]
@@ -190,6 +191,7 @@ pub async fn health(url: String) -> Result<HealthInfo, String> {
     Ok(HealthInfo {
         version: reply.version,
         configured: reply.configured,
+        api_port: reply.api_port as u16,
     })
 }
 

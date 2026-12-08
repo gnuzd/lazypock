@@ -25,6 +25,8 @@ message HealthRequest {}
 message HealthReply {
   string version = 1;
   bool configured = 2;
+  // The port the REST API answers on; gRPC and records live on different ones.
+  uint32 api_port = 3;
 }
 
 message EnrollRequest {

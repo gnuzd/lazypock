@@ -33,6 +33,20 @@ class Studio {
     void this.boot();
   }
 
+  /// Where HTTP lives: the project URL is the gRPC port, the API answers on its own.
+  get apiBase(): string {
+    const url = this.project?.url ?? "";
+    const port = this.health?.apiPort;
+    if (!url || !port) return url;
+    try {
+      const base = new URL(url);
+      base.port = String(port);
+      return base.origin;
+    } catch {
+      return url;
+    }
+  }
+
   get currentCollection(): Collection | null {
     return this.collections.find((c) => c.name === this.collection) ?? null;
   }
