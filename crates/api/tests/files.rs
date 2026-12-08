@@ -191,6 +191,11 @@ async fn a_library_upload_lists_and_serves_by_name() {
     .unwrap();
     assert_eq!(row["photo"], name);
 
+    // The library keeps what no record owns, so the file is off that list now.
+    let (status, list) = read(&app, "/api/files").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["data"]["totalItems"], 0);
+
     // The file is as public as the record naming it. `photos` starts closed to
     // everyone, so the attached file is not served either.
     let id = row["id"].as_str().unwrap().to_owned();

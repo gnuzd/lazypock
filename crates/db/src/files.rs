@@ -162,7 +162,7 @@ pub async fn by_name(db: &Db, filename: &str) -> Result<Option<FileRow>> {
 pub async fn library(db: &Db, limit: u32, offset: u32) -> Result<(Vec<FileRow>, u64)> {
     let client = db.conn().await?;
     let sql = format!(
-        "select {COLUMNS} from \"_files\" where \"origin\" = 'library' \
+        "select {COLUMNS} from \"_files\" where \"origin\" = 'library' and \"collection_name\" = '' \
          order by \"created_at\" desc, \"id\" desc limit $1::bigint offset $2::bigint"
     );
     let (limit, offset): (i64, i64) = (limit.into(), offset.into());
@@ -172,7 +172,7 @@ pub async fn library(db: &Db, limit: u32, offset: u32) -> Result<(Vec<FileRow>, 
         .map_err(crate::error::pg_error)?;
     let counted = client
         .query_typed(
-            "select count(*) from \"_files\" where \"origin\" = 'library'",
+            "select count(*) from \"_files\" where \"origin\" = 'library' and \"collection_name\" = ''",
             &[],
         )
         .await

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { z } from "zod";
   import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
-  import { onMount } from "svelte";
   import { api, type FileRules } from "$lib/api";
   import RuleField from "$lib/components/RuleField.svelte";
   import { app } from "$lib/state.svelte";
@@ -60,8 +59,9 @@
     }
   }
 
-  onMount(() => {
-    if (app.settingsPane === "server") void loadRules();
+  // The card sits in the Server pane, which may already be open when this mounts.
+  $effect(() => {
+    if (app.settingsPane === "server" && app.project) void loadRules();
   });
 
   async function copyKey() {
