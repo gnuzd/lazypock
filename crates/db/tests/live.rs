@@ -17,7 +17,7 @@ use lazypock_db::migrate;
 use lazypock_db::pool::{Db, DbOptions};
 use lazypock_db::records::{self, ListParams};
 use lazypock_db::{
-    Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
+    logs, Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
 };
 use serde_json::json;
 
@@ -501,4 +501,38 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
 
     // The cache knows no collection is left.
     assert_eq!(store.cache().snapshot().len(), 0);
+
+    // ---- request logs: insert, page, retain, clear ---------------------------
+    logs::insert(
+        &db,
+        &logs::NewLog {
+            method: "GET".into(),
+            path: "/api/collections/notes/records".into(),
+            status: 200,
+            duration_ms: 1.5,
+            ip: Some("10.0.0.1".into()),
+            user_agent: Some("live-test".into()),
+            referer: None,
+            collection: Some("notes".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let page = logs::list(&db, 1, 10).await.unwrap();
+    assert_eq!(page.total_items, 1);
+    assert_eq!(page.items[0].ip.as_deref(), Some("10.0.0.1"));
+    assert!(
+        page.items[0].created_at.ends_with('Z'),
+        "{}",
+        page.items[0].created_at
+    );
+
+    logs::set_retention(&db, Some(30)).await.unwrap();
+    assert_eq!(logs::retention(&db).await.unwrap(), Some(30));
+    logs::set_retention(&db, Some(0)).await.unwrap();
+    assert_eq!(logs::retention(&db).await.unwrap(), None);
+    assert_eq!(logs::purge(&db, Some(7)).await.unwrap(), 0);
+
+    assert_eq!(logs::clear(&db).await.unwrap(), 1);
+    assert_eq!(logs::list(&db, 1, 10).await.unwrap().total_items, 0);
 }

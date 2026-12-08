@@ -6,8 +6,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::State;
-use tauri::ipc::Channel as IpcChannel;
-use tokio_stream::StreamExt;
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel as GrpcChannel, ClientTlsConfig, Endpoint};
 use tonic::{Code, Request};
@@ -136,16 +134,30 @@ pub struct RecordsPage {
     pub items: Vec<Value>,
 }
 
-#[derive(Clone, Serialize)]
+/// One recorded `/api/*` request.
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LogEntry {
-    pub at_ms: u64,
-    pub level: String,
+pub struct LogRow {
+    pub id: u64,
     pub method: String,
     pub path: String,
     pub status: u32,
-    pub duration_ms: u32,
-    pub message: String,
+    pub duration_ms: f64,
+    pub ip: String,
+    pub user_agent: String,
+    pub referer: String,
+    pub collection: String,
+    /// RFC 3339, UTC.
+    pub created_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogsPage {
+    pub page: u32,
+    pub per_page: u32,
+    pub total_items: u64,
+    pub items: Vec<LogRow>,
 }
 
 #[tauri::command]
@@ -485,42 +497,93 @@ pub async fn delete_record(
     Ok(reply.deleted)
 }
 
-/// Streams the server's call log. The command returns once the stream is set up;
-/// the task sends entries until the frontend drops the channel.
+/// A page of request logs, newest first.
 #[tauri::command]
-pub async fn watch_logs(
+pub async fn list_logs(
     client: State<'_, Client>,
     url: String,
-    on_event: IpcChannel<LogEntry>,
-) -> Result<(), String> {
+    page: u32,
+    per_page: u32,
+) -> Result<LogsPage, String> {
     let url = normalize_url(&url)?;
     let (mut grpc, token) = authed(&client, &url).await?;
-    let mut request = Request::new(pb::WatchLogsRequest {});
+    let mut request = Request::new(pb::ListLogsRequest { page, per_page });
     attach(&mut request, &token)?;
-    let mut stream = grpc
-        .watch_logs(request)
+    let reply = grpc
+        .list_logs(request)
         .await
         .map_err(|e| auth_error(&client, &url, e))?
         .into_inner();
+    Ok(LogsPage {
+        page: reply.page,
+        per_page: reply.per_page,
+        total_items: reply.total_items,
+        items: reply
+            .items
+            .into_iter()
+            .map(|item| LogRow {
+                id: item.id,
+                method: item.method,
+                path: item.path,
+                status: item.status,
+                duration_ms: item.duration_ms,
+                ip: item.ip,
+                user_agent: item.user_agent,
+                referer: item.referer,
+                collection: item.collection,
+                created_at: item.created_at,
+            })
+            .collect(),
+    })
+}
 
-    tokio::spawn(async move {
-        while let Some(item) = stream.next().await {
-            let Ok(entry) = item else { break };
-            let done = on_event.send(LogEntry {
-                at_ms: entry.at_ms,
-                level: entry.level,
-                method: entry.method,
-                path: entry.path,
-                status: entry.status,
-                duration_ms: entry.duration_ms,
-                message: entry.message,
-            });
-            if done.is_err() {
-                break;
-            }
-        }
-    });
-    Ok(())
+/// Deletes every stored log entry.
+#[tauri::command]
+pub async fn clear_logs(client: State<'_, Client>, url: String) -> Result<u64, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ClearLogsRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .clear_logs(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.deleted)
+}
+
+/// Auto-clean in days, 0 when off.
+#[tauri::command]
+pub async fn log_retention(client: State<'_, Client>, url: String) -> Result<i32, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetLogRetentionRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_log_retention(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.days)
+}
+
+/// Sets auto-clean; 0 turns it off.
+#[tauri::command]
+pub async fn set_log_retention(
+    client: State<'_, Client>,
+    url: String,
+    days: i32,
+) -> Result<i32, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetLogRetentionRequest { days });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_log_retention(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.days)
 }
 
 /// Who may read and write library uploads; `None` is nobody but the studio.

@@ -4,6 +4,7 @@ pub mod error;
 pub mod files;
 pub mod filter;
 pub mod ident;
+pub mod logs;
 pub mod migrate;
 pub mod params;
 pub mod pool;

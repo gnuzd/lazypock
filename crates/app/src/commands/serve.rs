@@ -34,8 +34,14 @@ pub async fn run(config: Config) -> Result<()> {
     let state = AppState::new(config, auth, db, schemas);
     // Deleting a file only queues its bytes; nothing else drains that queue.
     tokio::spawn(reap_bytes(state.clone()));
+    tokio::spawn(purge_logs(state.clone()));
     let grpc_state = state.clone();
-    let app = router().with_state(state);
+    let app = router()
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            lazypock_api::logs::record,
+        ));
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -94,6 +100,25 @@ async fn reap_bytes(state: AppState) {
             Ok(removed) if removed > 0 => tracing::info!(removed, "file bytes deleted"),
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "could not drain the file deletion queue"),
+        }
+    }
+}
+
+/// Applies the configured log retention at startup and then hourly.
+async fn purge_logs(state: AppState) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+    loop {
+        tick.tick().await;
+        match lazypock_db::logs::retention(&state.db).await {
+            Ok(Some(days)) => match lazypock_db::logs::purge(&state.db, Some(days)).await {
+                Ok(removed) if removed > 0 => {
+                    tracing::info!(removed, days, "request logs purged")
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "could not purge request logs"),
+            },
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "could not read the log retention"),
         }
     }
 }

@@ -1,11 +1,9 @@
 use std::collections::HashSet;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lazypock_api::{files, AppState};
 use lazypock_core::Error;
+use lazypock_db::logs;
 use lazypock_db::records::ListParams;
 use lazypock_db::settings;
 use lazypock_db::{
@@ -13,11 +11,8 @@ use lazypock_db::{
     RequestContext, Rules,
 };
 use serde_json::{json, Map, Value};
-use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::StreamExt;
 use tonic::{Code, Request, Response, Status};
 
-use crate::logs::Logs;
 use crate::pb;
 use crate::pb::studio_server::Studio;
 
@@ -39,26 +34,15 @@ fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
     }
 }
 
-type WatchLogsStream =
-    Pin<Box<dyn tokio_stream::Stream<Item = Result<pb::LogEntry, Status>> + Send + 'static>>;
-
 /// The whole Studio API. Auth and schema work live in `lazypock-api` / `lazypock-db`;
 /// this is the thin gRPC shell around them.
 pub struct StudioSvc {
     state: AppState,
-    logs: Logs,
 }
 
 impl StudioSvc {
     pub fn new(state: AppState) -> Self {
-        StudioSvc {
-            state,
-            logs: Logs::new(),
-        }
-    }
-
-    pub fn with_logs(state: AppState, logs: Logs) -> Self {
-        StudioSvc { state, logs }
+        StudioSvc { state }
     }
 
     /// The collection an RPC names, or `NotFound`.
@@ -67,34 +51,6 @@ impl StudioSvc {
             .schemas
             .get(name)
             .ok_or_else(|| Status::not_found(format!("collection {name:?} does not exist")))
-    }
-
-    /// Record one finished call in the log stream and pass the result through.
-    async fn track<T>(
-        &self,
-        method: &'static str,
-        call: impl Future<Output = Result<Response<T>, Status>>,
-    ) -> Result<Response<T>, Status> {
-        let started = Instant::now();
-        let result = call.await;
-        let status = result
-            .as_ref()
-            .map(|_| 0)
-            .unwrap_or_else(|e| e.code() as i32);
-        self.logs.record(pb::LogEntry {
-            at_ms: now_ms(),
-            level: if status == 0 { "info" } else { "error" }.into(),
-            method: method.into(),
-            path: format!("/lazypock.studio.v1.Studio/{method}"),
-            status: status as u32,
-            duration_ms: started.elapsed().as_millis() as u32,
-            message: result
-                .as_ref()
-                .err()
-                .map(|e| e.message().to_owned())
-                .unwrap_or_default(),
-        });
-        result
     }
 
     fn authorize<T>(&self, request: &Request<T>) -> Result<(), Status> {
@@ -120,13 +76,13 @@ impl Studio for StudioSvc {
         &self,
         _request: Request<pb::HealthRequest>,
     ) -> Result<Response<pb::HealthReply>, Status> {
-        self.track("Health", async {
+        async {
             Ok(Response::new(pb::HealthReply {
                 version: env!("CARGO_PKG_VERSION").into(),
                 configured: self.state.auth.device_count() > 0,
                 api_port: self.state.config.client_addr().port().into(),
             }))
-        })
+        }
         .await
     }
 
@@ -134,7 +90,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::EnrollRequest>,
     ) -> Result<Response<pb::EnrollReply>, Status> {
-        self.track("Enroll", async {
+        async {
             let req = request.into_inner();
             let device = self
                 .state
@@ -145,7 +101,7 @@ impl Studio for StudioSvc {
                 device_id: device.id,
                 device_name: device.name,
             }))
-        })
+        }
         .await
     }
 
@@ -153,14 +109,14 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::NonceRequest>,
     ) -> Result<Response<pb::NonceReply>, Status> {
-        self.track("Nonce", async {
+        async {
             let (nonce, expires_at) = self
                 .state
                 .auth
                 .issue_nonce(&request.into_inner().device_id)
                 .map_err(map_err)?;
             Ok(Response::new(pb::NonceReply { nonce, expires_at }))
-        })
+        }
         .await
     }
 
@@ -168,7 +124,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::SessionRequest>,
     ) -> Result<Response<pb::SessionReply>, Status> {
-        self.track("Session", async {
+        async {
             let req = request.into_inner();
             let (token, expires_at) = self
                 .state
@@ -182,7 +138,7 @@ impl Studio for StudioSvc {
                 )
                 .map_err(map_err)?;
             Ok(Response::new(pb::SessionReply { token, expires_at }))
-        })
+        }
         .await
     }
 
@@ -190,7 +146,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::ListCollectionsRequest>,
     ) -> Result<Response<pb::ListCollectionsReply>, Status> {
-        self.track("ListCollections", async {
+        async {
             self.authorize(&request)?;
             let mut items: Vec<Collection> = self
                 .state
@@ -204,7 +160,7 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::ListCollectionsReply {
                 items: items.iter().map(collection_to_pb).collect(),
             }))
-        })
+        }
         .await
     }
 
@@ -212,7 +168,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::CreateCollectionRequest>,
     ) -> Result<Response<pb::Collection>, Status> {
-        self.track("CreateCollection", async {
+        async {
             self.authorize(&request)?;
             let input = request
                 .into_inner()
@@ -229,7 +185,7 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(collection_to_pb(&created)))
-        })
+        }
         .await
     }
 
@@ -237,7 +193,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::UpdateCollectionRequest>,
     ) -> Result<Response<pb::Collection>, Status> {
-        self.track("UpdateCollection", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let from = Ident::new(&req.name).map_err(map_err)?;
@@ -268,17 +224,15 @@ impl Studio for StudioSvc {
 
             let collection = self.schema(&name)?;
             Ok(Response::new(collection_to_pb(&collection)))
-        })
+        }
         .await
     }
-
-    type WatchLogsStream = WatchLogsStream;
 
     async fn list_records(
         &self,
         request: Request<pb::ListRecordsRequest>,
     ) -> Result<Response<pb::RecordsPage>, Status> {
-        self.track("ListRecords", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
@@ -304,7 +258,7 @@ impl Studio for StudioSvc {
                 total_items: page.total_items as u64,
                 items: page.items.iter().map(Value::to_string).collect(),
             }))
-        })
+        }
         .await
     }
 
@@ -312,7 +266,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::GetRecordRequest>,
     ) -> Result<Response<pb::RecordReply>, Status> {
-        self.track("GetRecord", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
@@ -328,7 +282,7 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::RecordReply {
                 json: record.to_string(),
             }))
-        })
+        }
         .await
     }
 
@@ -336,7 +290,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::CreateRecordRequest>,
     ) -> Result<Response<pb::RecordReply>, Status> {
-        self.track("CreateRecord", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
@@ -353,7 +307,7 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::RecordReply {
                 json: stored.to_string(),
             }))
-        })
+        }
         .await
     }
 
@@ -361,7 +315,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::UpdateRecordRequest>,
     ) -> Result<Response<pb::RecordReply>, Status> {
-        self.track("UpdateRecord", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
@@ -380,7 +334,7 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::RecordReply {
                 json: stored.to_string(),
             }))
-        })
+        }
         .await
     }
 
@@ -388,7 +342,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::DeleteRecordRequest>,
     ) -> Result<Response<pb::DeleteRecordReply>, Status> {
-        self.track("DeleteRecord", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
@@ -401,7 +355,7 @@ impl Studio for StudioSvc {
             .await
             .map_err(map_err)?;
             Ok(Response::new(pb::DeleteRecordReply { deleted }))
-        })
+        }
         .await
     }
 
@@ -409,7 +363,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::ListFilesRequest>,
     ) -> Result<Response<pb::FilesPage>, Status> {
-        self.track("ListFiles", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let per_page = if req.per_page == 0 {
@@ -427,7 +381,7 @@ impl Studio for StudioSvc {
                 total_items: total,
                 items: rows.iter().map(file_item).collect(),
             }))
-        })
+        }
         .await
     }
 
@@ -435,7 +389,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::UploadFileRequest>,
     ) -> Result<Response<pb::FileItem>, Status> {
-        self.track("UploadFile", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             let row = files::store(
@@ -456,7 +410,7 @@ impl Studio for StudioSvc {
             .await
             .map_err(map_err)?;
             Ok(Response::new(file_item(&row)))
-        })
+        }
         .await
     }
 
@@ -464,7 +418,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::ReadFileRequest>,
     ) -> Result<Response<pb::ReadFileReply>, Status> {
-        self.track("ReadFile", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             // A caller may hand over the whole `/api/files/{name}` path it stored.
@@ -479,7 +433,7 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::ReadFileReply { mime_type, data }))
-        })
+        }
         .await
     }
 
@@ -487,14 +441,14 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::DeleteFileRequest>,
     ) -> Result<Response<pb::DeleteFileReply>, Status> {
-        self.track("DeleteFile", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner();
             files::delete(&self.state, &req.name)
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::DeleteFileReply { deleted: true }))
-        })
+        }
         .await
     }
 
@@ -502,13 +456,13 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::GetFileRulesRequest>,
     ) -> Result<Response<pb::FileRules>, Status> {
-        self.track("GetFileRules", async {
+        async {
             self.authorize(&request)?;
             let rules = settings::file_rules(&self.state.db)
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(file_rules(rules.read, rules.write)))
-        })
+        }
         .await
     }
 
@@ -516,7 +470,7 @@ impl Studio for StudioSvc {
         &self,
         request: Request<pb::SetFileRulesRequest>,
     ) -> Result<Response<pb::FileRules>, Status> {
-        self.track("SetFileRules", async {
+        async {
             self.authorize(&request)?;
             let req = request.into_inner().rules.unwrap_or_default();
             let rules = settings::FileRules {
@@ -527,23 +481,73 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(file_rules(rules.read, rules.write)))
-        })
+        }
         .await
     }
 
-    async fn watch_logs(
+    async fn list_logs(
         &self,
-        request: Request<pb::WatchLogsRequest>,
-    ) -> Result<Response<Self::WatchLogsStream>, Status> {
-        self.track("WatchLogs", async {
+        request: Request<pb::ListLogsRequest>,
+    ) -> Result<Response<pb::LogsPage>, Status> {
+        async {
             self.authorize(&request)?;
-            let recent = self.logs.recent();
-            let live =
-                BroadcastStream::new(self.logs.subscribe()).filter_map(|entry| entry.ok().map(Ok));
-            let stream =
-                tokio_stream::iter(recent.into_iter().map(Ok::<pb::LogEntry, Status>)).chain(live);
-            Ok(Response::new(Box::pin(stream) as Self::WatchLogsStream))
-        })
+            let req = request.into_inner();
+            let page = logs::list(&self.state.db, req.page, req.per_page)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::LogsPage {
+                page: page.page,
+                per_page: page.per_page,
+                total_items: page.total_items.max(0) as u64,
+                items: page.items.iter().map(log_item).collect(),
+            }))
+        }
+        .await
+    }
+
+    async fn clear_logs(
+        &self,
+        request: Request<pb::ClearLogsRequest>,
+    ) -> Result<Response<pb::ClearLogsReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let deleted = logs::clear(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(pb::ClearLogsReply { deleted }))
+        }
+        .await
+    }
+
+    async fn get_log_retention(
+        &self,
+        request: Request<pb::GetLogRetentionRequest>,
+    ) -> Result<Response<pb::LogRetention>, Status> {
+        async {
+            self.authorize(&request)?;
+            let days = logs::retention(&self.state.db)
+                .await
+                .map_err(map_err)?
+                .unwrap_or(0);
+            Ok(Response::new(pb::LogRetention { days: days as i32 }))
+        }
+        .await
+    }
+
+    async fn set_log_retention(
+        &self,
+        request: Request<pb::SetLogRetentionRequest>,
+    ) -> Result<Response<pb::LogRetention>, Status> {
+        async {
+            self.authorize(&request)?;
+            let days = request.into_inner().days;
+            logs::set_retention(&self.state.db, Some(days as i64))
+                .await
+                .map_err(map_err)?;
+            let days = logs::retention(&self.state.db)
+                .await
+                .map_err(map_err)?
+                .unwrap_or(0);
+            Ok(Response::new(pb::LogRetention { days: days as i32 }))
+        }
         .await
     }
 }
@@ -675,11 +679,19 @@ fn record_body(json: &str) -> Result<Value, Status> {
     Ok(value)
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or_default()
+fn log_item(row: &lazypock_db::logs::LogRow) -> pb::RequestLog {
+    pb::RequestLog {
+        id: row.id.max(0) as u64,
+        method: row.method.clone(),
+        path: row.path.clone(),
+        status: row.status.max(0) as u32,
+        duration_ms: row.duration_ms,
+        ip: row.ip.clone().unwrap_or_default(),
+        user_agent: row.user_agent.clone().unwrap_or_default(),
+        referer: row.referer.clone().unwrap_or_default(),
+        collection: row.collection.clone().unwrap_or_default(),
+        created_at: row.created_at.clone(),
+    }
 }
 
 fn options(json: &str) -> Result<Map<String, Value>, Status> {

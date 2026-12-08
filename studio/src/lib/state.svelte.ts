@@ -1,5 +1,5 @@
 import { toast } from "./utils/toast.svelte";
-import { api, type Collection, type DeviceInfo, type HealthInfo, type LogEntry, type Project, type RuleSet, type SessionInfo } from "./api";
+import { api, type Collection, type DeviceInfo, type HealthInfo, type Project, type RuleSet, type SessionInfo } from "./api";
 
 export type Route = "welcome" | "connect" | "main";
 export type Section = "collections" | "gallery" | "logs" | "settings";
@@ -27,7 +27,6 @@ class Studio {
   busy = $state(false);
   collections = $state<Collection[]>([]);
   collectionsLoaded = $state(false);
-  logs = $state<LogEntry[]>([]);
 
   constructor() {
     void this.boot();
@@ -177,20 +176,6 @@ class Studio {
     this.section = section;
     // The Collections rail button doubles as "back to the overview".
     if (section === "collections") this.collection = null;
-    if (section === "logs") void this.startLogs();
-  }
-
-  async startLogs() {
-    const project = this.project;
-    if (!project) return;
-    this.logs = [];
-    try {
-      await api.watchLogs(project.url, (entry) => {
-        this.logs = [...this.logs.slice(-499), entry];
-      });
-    } catch (error) {
-      toast.error(String(error));
-    }
   }
 
   async saveProject(name: string, url: string) {
@@ -233,7 +218,6 @@ class Studio {
     this.device = null;
     this.collections = [];
     this.collectionsLoaded = false;
-    this.logs = [];
     this.error = "";
     this.route = "welcome";
   }

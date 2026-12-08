@@ -62,7 +62,10 @@ pub fn run() {
             commands::delete_file,
             commands::get_file_rules,
             commands::set_file_rules,
-            commands::watch_logs,
+            commands::list_logs,
+            commands::clear_logs,
+            commands::log_retention,
+            commands::set_log_retention,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

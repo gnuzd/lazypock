@@ -23,7 +23,10 @@ service Studio {
   rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply);
   rpc GetFileRules(GetFileRulesRequest) returns (FileRules);
   rpc SetFileRules(SetFileRulesRequest) returns (FileRules);
-  rpc WatchLogs(WatchLogsRequest) returns (stream LogEntry);
+  rpc ListLogs(ListLogsRequest) returns (LogsPage);
+  rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
+  rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
+  rpc SetLogRetention(SetLogRetentionRequest) returns (LogRetention);
 }
 
 message HealthRequest {}
@@ -244,16 +247,47 @@ message DeleteRecordReply {
   bool deleted = 1;
 }
 
-message WatchLogsRequest {}
+message ListLogsRequest {
+  uint32 page = 1;
+  uint32 per_page = 2;
+}
 
-message LogEntry {
-  uint64 at_ms = 1;
-  string level = 2;
-  // gRPC method, e.g. /lazypock.studio.v1.Studio/Health.
-  string method = 3;
-  string path = 4;
-  // gRPC status code; 0 is OK.
-  uint32 status = 5;
-  uint32 duration_ms = 6;
-  string message = 7;
+// One recorded `/api/*` request. Empty strings mean the field was absent.
+message RequestLog {
+  uint64 id = 1;
+  string method = 2;
+  string path = 3;
+  uint32 status = 4;
+  double duration_ms = 5;
+  string ip = 6;
+  string user_agent = 7;
+  string referer = 8;
+  string collection = 9;
+  // RFC 3339, UTC.
+  string created_at = 10;
+}
+
+message LogsPage {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  uint64 total_items = 3;
+  repeated RequestLog items = 4;
+}
+
+message ClearLogsRequest {}
+
+message ClearLogsReply {
+  uint64 deleted = 1;
+}
+
+message GetLogRetentionRequest {}
+
+message SetLogRetentionRequest {
+  // 0 turns auto-clean off.
+  int32 days = 1;
+}
+
+message LogRetention {
+  // 0 means auto-clean is off.
+  int32 days = 1;
 }

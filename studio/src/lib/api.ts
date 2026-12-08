@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
 export type Project = { name: string; url: string };
 export type HealthInfo = { version: string; configured: boolean; apiPort: number };
@@ -87,14 +87,26 @@ export type RecordsPage = {
   items: RecordRow[];
 };
 
-export type LogEntry = {
-  atMs: number;
-  level: "info" | "warn" | "error";
+/** One recorded `/api/*` request. */
+export type LogRow = {
+  id: number;
   method: string;
   path: string;
   status: number;
   durationMs: number;
-  message: string;
+  ip: string;
+  userAgent: string;
+  referer: string;
+  collection: string;
+  /** RFC 3339, UTC. */
+  createdAt: string;
+};
+
+export type LogsPage = {
+  page: number;
+  perPage: number;
+  totalItems: number;
+  items: LogRow[];
 };
 
 export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
@@ -161,11 +173,12 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   saveFileRules: (url: string, rules: FileRules) =>
     invoke<FileRules>("set_file_rules", { url, rules }),
 
-  watchLogs: (url: string, onLog: (entry: LogEntry) => void) => {
-    const channel = new Channel<LogEntry>();
-    channel.onmessage = onLog;
-    return invoke<void>("watch_logs", { url, onEvent: channel });
-  },
+  listLogs: (url: string, page = 1, perPage = 100) =>
+    invoke<LogsPage>("list_logs", { url, page, perPage }),
+  clearLogs: (url: string) => invoke<number>("clear_logs", { url }),
+  logRetention: (url: string) => invoke<number>("log_retention", { url }),
+  setLogRetention: (url: string, days: number) =>
+    invoke<number>("set_log_retention", { url, days }),
 };
 
 /** Where images load from: the app serves them over gRPC under this scheme. */
