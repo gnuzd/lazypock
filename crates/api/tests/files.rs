@@ -91,7 +91,7 @@ async fn a_library_upload_lists_and_serves_by_name() {
         db.clone(),
         schemas.clone(),
     );
-    let app = router(&state.config).with_state(state.clone());
+    let app = router(&state.cors).with_state(state.clone());
 
     // Nobody but the studio, until a rule says otherwise: the default of both rules.
     let (status, body) = upload(&app, "photo.png", "image/png").await;

@@ -627,6 +627,40 @@ pub async fn set_realtime(
     Ok(reply.enabled)
 }
 
+/// Every origin a browser page may call the API from; `*` alone allows any.
+#[tauri::command]
+pub async fn cors(client: State<'_, Client>, url: String) -> Result<Vec<String>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetCorsRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_cors(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.origins)
+}
+
+/// Replaces the list whole; the reply is the list as the server stored it.
+#[tauri::command]
+pub async fn set_cors(
+    client: State<'_, Client>,
+    url: String,
+    origins: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetCorsRequest { origins });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_cors(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.origins)
+}
+
 /// One stored API key. The raw value is returned only by [`create_api_key`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

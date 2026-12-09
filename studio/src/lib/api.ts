@@ -282,6 +282,11 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   setRealtime: (url: string, enabled: boolean) =>
     invoke<boolean>("set_realtime", { url, enabled }),
 
+  /** Browser origins allowed to call the API; `*` alone allows any. */
+  cors: (url: string) => invoke<string[]>("cors", { url }),
+  saveCors: (url: string, origins: string[]) =>
+    invoke<string[]>("set_cors", { url, origins }),
+
   /** Outgoing auth mail; an empty `password` keeps the stored one. */
   mailSettings: (url: string) => invoke<MailSettings>("get_mail_settings", { url }),
   saveMailSettings: (url: string, settings: MailSettings, password: string) =>

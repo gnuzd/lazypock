@@ -99,7 +99,7 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
         db.clone(),
         schemas.clone(),
     );
-    let app = router(&state.config).with_state(state);
+    let app = router(&state.cors).with_state(state);
 
     // Sign-up: a create with a password, answered with the record and no credential.
     let signed_up = call(

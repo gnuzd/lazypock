@@ -120,7 +120,7 @@ async fn records_are_served_by_name_and_governed_by_rules() {
         db,
         schemas,
     );
-    let app = router(&state.config).with_state(state);
+    let app = router(&state.cors).with_state(state);
 
     // The name is a path segment: an unknown one is a 404, not a new route.
     let missing = call(&app, "GET", "/api/collections/nope/records", None).await;

@@ -118,7 +118,7 @@ async fn an_api_key_reads_the_schema_until_it_is_revoked() {
         db.clone(),
         schemas,
     );
-    let app = router(&state.config).with_state(state);
+    let app = router(&state.cors).with_state(state);
 
     // No credential: the schema stays private.
     assert_eq!(

@@ -770,6 +770,37 @@ impl Studio for StudioSvc {
         .await
     }
 
+    async fn get_cors(
+        &self,
+        request: Request<pb::GetCorsRequest>,
+    ) -> Result<Response<pb::CorsSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            Ok(Response::new(pb::CorsSetting {
+                origins: self.state.cors.origins(),
+            }))
+        }
+        .await
+    }
+
+    async fn set_cors(
+        &self,
+        request: Request<pb::SetCorsRequest>,
+    ) -> Result<Response<pb::CorsSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            // The shared cell changes first, so the next request already sees it;
+            // the row is written second so a reload after a restart agrees.
+            let origins = self.state.cors.set(request.into_inner().origins);
+            settings::put(&self.state.db, settings::CORS, &json!(origins))
+                .await
+                .map_err(map_err)?;
+            tracing::info!(?origins, "cors allowlist changed");
+            Ok(Response::new(pb::CorsSetting { origins }))
+        }
+        .await
+    }
+
     async fn list_api_keys(
         &self,
         request: Request<pb::ListApiKeysRequest>,

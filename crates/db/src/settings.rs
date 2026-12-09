@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 /// The `files` row: `{"rules": …, "write": …}`.
 pub const FILES: &str = "files";
 
+/// The `cors_origins` row: a JSON array of browser origins, `["*"]` for any.
+pub const CORS: &str = "cors_origins";
+
 /// The `realtime` row: `{"enabled": bool}`, absent means enabled.
 pub const REALTIME: &str = "realtime";
 

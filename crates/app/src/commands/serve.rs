@@ -39,9 +39,14 @@ pub async fn run(config: Config) -> Result<()> {
     state
         .realtime
         .set_enabled(lazypock_db::settings::realtime_enabled(&state.db).await?);
+    // The configured list seeds it; a saved one wins.
+    state
+        .cors
+        .load(&state.db, &state.config.auth.allowed_origins)
+        .await?;
     tokio::spawn(state.realtime.clone().listen(state.db.clone()));
     let grpc_state = state.clone();
-    let app = router(&state.config).with_state(state.clone()).layer(
+    let app = router(&state.cors).with_state(state.clone()).layer(
         axum::middleware::from_fn_with_state(state, lazypock_api::logs::record),
     );
 

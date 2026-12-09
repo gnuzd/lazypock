@@ -5,6 +5,7 @@ use lazypock_db::{Db, SchemaStore};
 use lazypock_files::Files;
 
 use crate::auth::limit::Limits;
+use crate::cors::Cors;
 use crate::device::Auth;
 use crate::realtime::Realtime;
 
@@ -21,6 +22,8 @@ pub struct AppState {
     pub limits: Arc<Limits>,
     /// Fan-out for `/api/realtime`; one database listener feeds it (see `serve`).
     pub realtime: Realtime,
+    /// Browser origins allowed to call the API; reloaded by `serve` and by a save.
+    pub cors: Cors,
 }
 
 impl AppState {
@@ -34,6 +37,7 @@ impl AppState {
             files,
             limits: Arc::new(Limits::default()),
             realtime: Realtime::new(),
+            cors: Cors::default(),
         }
     }
 }

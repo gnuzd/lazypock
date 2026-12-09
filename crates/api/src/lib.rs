@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod cors;
 pub mod crons;
 pub mod device;
 pub mod error;

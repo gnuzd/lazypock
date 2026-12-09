@@ -10,6 +10,7 @@ lazypock-core = { workspace = true }
 lazypock-db = { workspace = true }
 prost = "0.14"
 serde_json = { workspace = true }
+tracing = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tonic = "0.14.9"

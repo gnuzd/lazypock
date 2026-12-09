@@ -60,6 +60,8 @@
 
   let rules = $state<FileRules | null>(null);
   let realtime = $state<boolean | null>(null);
+  // One origin per line in the box; the server takes a list.
+  let corsOrigins = $state<string | null>(null);
   let mail = $state<MailSettings | null>(null);
   // Port and password are drafts: both are strings in the form, the server takes
   // a number, and an empty password means "keep the stored one".
@@ -107,6 +109,7 @@
     try {
       rules = await api.fileRules(app.project.url);
       realtime = await api.realtime(app.project.url);
+      corsOrigins = (await api.cors(app.project.url)).join("\n");
     } catch (cause) {
       toast.error(String(cause));
     }
@@ -118,6 +121,20 @@
     try {
       realtime = await api.setRealtime(app.project.url, realtime);
       toast.success(realtime ? "Realtime enabled." : "Realtime disabled.");
+    } catch (cause) {
+      toast.error(String(cause));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function saveCors() {
+    if (!app.project || corsOrigins === null) return;
+    const origins = corsOrigins.split(/[\s,]+/).filter(Boolean);
+    saving = true;
+    try {
+      corsOrigins = (await api.saveCors(app.project.url, origins)).join("\n");
+      toast.success("Allowed origins saved.");
     } catch (cause) {
       toast.error(String(cause));
     } finally {
@@ -289,6 +306,28 @@
                   <Switch bind:checked={realtime} label="Enable realtime" />
                 </div>
               </SettingRow>
+            </SettingsCard>
+          {/if}
+
+          {#if corsOrigins !== null}
+            <SettingsCard
+              title="Cross-origin requests"
+              description="Browser origins allowed to call the API. One per line, scheme and port included; `*` alone allows any."
+            >
+              {#snippet footer()}
+                <Button disabled={saving} onclick={() => void saveCors()}>
+                  {saving ? "Saving…" : "Save origins"}
+                </Button>
+              {/snippet}
+              <div class="px-5 py-4">
+                <textarea
+                  bind:value={corsOrigins}
+                  rows="4"
+                  spellcheck="false"
+                  class="w-full rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] focus:border-primary focus:outline-none"
+                  placeholder="https://app.example.com"
+                ></textarea>
+              </div>
             </SettingsCard>
           {/if}
         {:else if serverTab === "mail"}

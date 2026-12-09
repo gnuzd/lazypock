@@ -31,6 +31,8 @@ service Studio {
   rpc SetLogRetention(SetLogRetentionRequest) returns (LogRetention);
   rpc GetRealtime(GetRealtimeRequest) returns (RealtimeSetting);
   rpc SetRealtime(SetRealtimeRequest) returns (RealtimeSetting);
+  rpc GetCors(GetCorsRequest) returns (CorsSetting);
+  rpc SetCors(SetCorsRequest) returns (CorsSetting);
   rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysReply);
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
   rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
@@ -323,6 +325,17 @@ message SetRealtimeRequest {
 
 message RealtimeSetting {
   bool enabled = 1;
+}
+
+/// Browser origins allowed to call the API; `*` alone allows any.
+message CorsSetting {
+  repeated string origins = 1;
+}
+
+message GetCorsRequest {}
+
+message SetCorsRequest {
+  repeated string origins = 1;
 }
 
 message ListApiKeysRequest {}

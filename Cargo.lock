@@ -2671,6 +2671,7 @@ dependencies = [
 name = "lazypock-api"
 version = "0.30.0"
 dependencies = [
+ "arc-swap",
  "argon2",
  "axum",
  "chrono",
@@ -2758,6 +2759,7 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "tracing",
 ]
 
 [[package]]
