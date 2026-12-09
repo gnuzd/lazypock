@@ -23,10 +23,8 @@ pub const BATCH: i64 = 20;
 /// A cron HTTP request may not hang the ticker.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The actions this server can take. `hook` is in the table's check constraint
-/// (the schema predates this server's hook story) but there is no hook runtime
-/// here, so it is refused rather than stored as a job that can never run.
-const ACTIONS: [&str; 2] = ["http", "sql"];
+/// The actions a job can take, as the table's check constraint has them.
+const ACTIONS: [&str; 3] = ["http", "sql", "hook"];
 
 /// What the studio sends when it saves a job. Every field is the form's value, so
 /// there is no merge to get wrong.
@@ -115,7 +113,10 @@ fn validate_action(action: &str, config: &Value) -> Result<()> {
         "sql" if text("statement").trim().is_empty() => {
             Err(Error::Validation("a sql job needs a `statement`".into()))
         }
-        "http" | "sql" => Ok(()),
+        "hook" if text("event").trim().is_empty() => {
+            Err(Error::Validation("a hook job needs an `event`".into()))
+        }
+        "http" | "sql" | "hook" => Ok(()),
         other => Err(Error::Validation(format!(
             "unknown action {other:?}; expected one of {}",
             ACTIONS.join(", ")
@@ -300,6 +301,12 @@ async fn execute(state: &AppState, job: &Row) -> (String, Option<String>) {
                 Err(e) => ("error".to_string(), Some(e.to_string())),
             }
         }
+        // Hooks have no runtime yet (README: "Not implemented yet: … hooks"), so
+        // the run is recorded as failed instead of silently doing nothing.
+        "hook" => (
+            "error".to_string(),
+            Some("hooks are not implemented yet, nothing was run".to_string()),
+        ),
         other => (
             "error".to_string(),
             Some(format!("unknown action {other:?}, nothing was run")),
@@ -349,8 +356,8 @@ mod tests {
     fn the_action_set_matches_what_this_server_runs() {
         assert!(validate_action("http", &json!({ "url": "https://example.com" })).is_ok());
         assert!(validate_action("sql", &json!({ "statement": "select 1" })).is_ok());
-        // A job that cannot run is refused rather than stored dead.
-        assert!(validate_action("hook", &json!({ "event": "record.create" })).is_err());
+        assert!(validate_action("hook", &json!({ "event": "record.create" })).is_ok());
+        assert!(validate_action("hook", &json!({})).is_err());
         assert!(validate_action("http", &json!({})).is_err());
     }
 

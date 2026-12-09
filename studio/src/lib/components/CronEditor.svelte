@@ -2,6 +2,7 @@
   import { Loader } from "@lucide/svelte";
   import { api, type CronInput, type CronJob } from "$lib/api";
   import Button from "$lib/components/ui/Button.svelte";
+  import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
   import { app } from "$lib/state.svelte";
@@ -31,6 +32,7 @@
       method: String(stored.method ?? "POST"),
       body: String(stored.body ?? ""),
       statement: String(stored.statement ?? ""),
+      event: String(stored.event ?? ""),
     };
   })();
 
@@ -43,26 +45,72 @@
   let method = $state(initial.method);
   let body = $state(initial.body);
   let statement = $state(initial.statement);
+  let event = $state(initial.event);
 
   let saving = $state(false);
   let previewing = $state(false);
   let runs = $state<string[]>([]);
   let previewError = $state("");
 
-  /** Timezones worth offering; the server accepts any IANA name, so the job's
-   * own zone is kept even when it is not in this list. */
+  /** Timezones worth offering; the server accepts any IANA name, so a job's own
+   * zone is kept even when it is not in this list. */
   const ZONES = [
     "UTC",
-    "Europe/London",
-    "Europe/Berlin",
-    "America/New_York",
+    "Africa/Cairo",
+    "Africa/Johannesburg",
+    "Africa/Lagos",
+    "America/Argentina/Buenos_Aires",
+    "America/Bogota",
     "America/Chicago",
     "America/Denver",
+    "America/Halifax",
     "America/Los_Angeles",
+    "America/Mexico_City",
+    "America/New_York",
+    "America/Phoenix",
+    "America/Sao_Paulo",
+    "America/St_Johns",
+    "Asia/Bangkok",
+    "Asia/Dhaka",
+    "Asia/Dubai",
+    "Asia/Hong_Kong",
+    "Asia/Jakarta",
+    "Asia/Karachi",
+    "Asia/Kolkata",
+    "Asia/Manila",
+    "Asia/Riyadh",
+    "Asia/Seoul",
+    "Asia/Shanghai",
     "Asia/Singapore",
+    "Asia/Taipei",
     "Asia/Tokyo",
+    "Atlantic/Reykjavik",
+    "Australia/Adelaide",
     "Australia/Sydney",
+    "Australia/Melbourne",
+    "Australia/Perth",
+    "Australia/Sydney",
+    "Europe/Amsterdam",
+    "Europe/Athens",
+    "Europe/Berlin",
+    "Europe/Bucharest",
+    "Europe/Dublin",
+    "Europe/Helsinki",
+    "Europe/Istanbul",
+    "Europe/Lisbon",
+    "Europe/London",
+    "Europe/Madrid",
+    "Europe/Moscow",
+    "Europe/Paris",
+    "Europe/Prague",
+    "Europe/Rome",
+    "Europe/Stockholm",
+    "Europe/Warsaw",
+    "Europe/Zurich",
+    "Pacific/Honolulu",
+    "Pacific/Auckland",
   ];
+
   const zones = () => (ZONES.includes(timezone) ? ZONES : [timezone, ...ZONES]);
 
   const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -74,6 +122,7 @@
 
   const config = (): Record<string, unknown> => {
     if (action === "sql") return { statement };
+    if (action === "hook") return { event };
     return body.trim() ? { url, method, body } : { url, method };
   };
 
@@ -131,17 +180,16 @@
       <span class="mb-1 block text-[11px] text-muted-2">Name</span>
       <Input bind:value={name} placeholder="Nightly cleanup" />
     </label>
-    <label>
+    <div>
       <span class="mb-1 block text-[11px] text-muted-2">Timezone</span>
-      <select
+      <Dropdown
         bind:value={timezone}
-        class="h-8 w-full rounded-field border bg-base-100 px-2.5 text-[13px] focus:border-primary focus:outline-none"
-      >
-        {#each zones() as zone (zone)}
-          <option value={zone}>{zone}</option>
-        {/each}
-      </select>
-    </label>
+        options={zones().map((zone) => ({ value: zone, label: zone }))}
+        searchable
+        clearable={false}
+        aria-label="Timezone"
+      />
+    </div>
   </div>
 
   <div>
@@ -167,38 +215,17 @@
     </div>
   </div>
 
-  <div class="flex items-center justify-between gap-3 rounded-field border px-3 py-2">
-    <Switch bind:checked={enabled}>
-      <span class="text-[12px]">Enabled</span>
-    </Switch>
-    <div class="inline-flex rounded-field border p-0.5">
-      {#each ["http", "sql"] as kind (kind)}
-        <button
-          type="button"
-          onclick={() => (action = kind)}
-          class="h-7 rounded-[6px] px-2.5 text-[12px] transition-colors {action === kind
-            ? 'bg-base-300 text-base-content'
-            : 'text-muted-2 hover:text-base-content'}"
-        >
-          {kind === "http" ? "HTTP request" : "SQL"}
-        </button>
-      {/each}
-    </div>
-  </div>
-
   {#if action === "http"}
     <div class="grid gap-3 sm:grid-cols-[100px_minmax(0,1fr)]">
-      <label>
+      <div>
         <span class="mb-1 block text-[11px] text-muted-2">Method</span>
-        <select
+        <Dropdown
           bind:value={method}
-          class="h-8 w-full rounded-field border bg-base-100 px-2 text-[13px] focus:border-primary focus:outline-none"
-        >
-          {#each METHODS as item (item)}
-            <option value={item}>{item}</option>
-          {/each}
-        </select>
-      </label>
+          options={METHODS.map((item) => ({ value: item, label: item }))}
+          clearable={false}
+          aria-label="Method"
+        />
+      </div>
       <label>
         <span class="mb-1 block text-[11px] text-muted-2">URL</span>
         <Input bind:value={url} mono placeholder="https://example.com/hook" />
@@ -213,7 +240,7 @@
         placeholder="&#123;&quot;source&quot;:&quot;cron&quot;&#125;"
       ></textarea>
     </label>
-  {:else}
+  {:else if action === "sql"}
     <label class="block">
       <span class="mb-1 block text-[11px] text-muted-2">Statement</span>
       <textarea
@@ -226,7 +253,35 @@
     <p class="text-[11px] text-muted-2">
       Runs as the server's own database role. Only what the statement says changes.
     </p>
+  {:else if action === "hook"}
+    <label class="block">
+      <span class="mb-1 block text-[11px] text-muted-2">Event</span>
+      <Input bind:value={event} mono placeholder="record.create" />
+    </label>
+    <p class="text-[11px] text-muted-2">
+      Hooks have no runtime yet: the job is stored and scheduled, but a run records an error
+      instead of doing anything.
+    </p>
   {/if}
+
+  <div class="flex items-center justify-between gap-3 rounded-field border px-3 py-2">
+    <Switch bind:checked={enabled}>
+      <span class="text-[12px]">Enabled</span>
+    </Switch>
+    <div class="inline-flex rounded-field border p-0.5">
+      {#each ["http", "sql", "hook"] as kind (kind)}
+        <button
+          type="button"
+          onclick={() => (action = kind)}
+          class="h-7 rounded-[6px] px-2.5 text-[12px] transition-colors {action === kind
+            ? 'bg-base-300 text-base-content'
+            : 'text-muted-2 hover:text-base-content'}"
+        >
+          {kind === "http" ? "HTTP request" : kind === "sql" ? "SQL" : "Hook"}
+        </button>
+      {/each}
+    </div>
+  </div>
 </div>
 
 <div class="flex justify-end gap-2 border-t bg-base-200/40 px-5 py-3">
