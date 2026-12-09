@@ -6,6 +6,7 @@ use lazypock_files::Files;
 
 use crate::auth::limit::Limits;
 use crate::device::Auth;
+use crate::realtime::Realtime;
 
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -18,6 +19,8 @@ pub struct AppState {
     pub files: Files,
     /// In-memory attempt counters for sign-in and reset (per node).
     pub limits: Arc<Limits>,
+    /// Fan-out for `/api/realtime`; one database listener feeds it (see `serve`).
+    pub realtime: Realtime,
 }
 
 impl AppState {
@@ -30,6 +33,7 @@ impl AppState {
             schemas,
             files,
             limits: Arc::new(Limits::default()),
+            realtime: Realtime::new(),
         }
     }
 }

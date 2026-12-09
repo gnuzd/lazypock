@@ -2552,6 +2552,7 @@ dependencies = [
  "argon2",
  "axum",
  "ed25519-dalek",
+ "futures-util",
  "hex",
  "lazypock-core",
  "lazypock-db",

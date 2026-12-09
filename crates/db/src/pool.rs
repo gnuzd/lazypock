@@ -12,6 +12,9 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long an idle connection may stay in the pool.
 pub const DEFAULT_RECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The `pg_notify` channel the change-event trigger publishes on.
+pub const REALTIME_CHANNEL: &str = "lazypock_rt";
+
 #[derive(Clone, Debug)]
 pub struct DbOptions {
     pub pool_size: u32,
@@ -134,11 +137,56 @@ fn tls_connector() -> Result<MakeRustlsConnect> {
 impl Db {
     /// URL the pool connects to (the PgDog endpoint).
     ///
-    /// `LISTEN` should use this same endpoint: PgDog implements `LISTEN/NOTIFY`
+    /// `LISTEN` uses this same endpoint: PgDog implements `LISTEN/NOTIFY`
     /// natively in transaction mode, so no separate direct PostgreSQL URL is
     /// required.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Listen until the session ends, calling `on_payload` for every
+    /// notification on [`REALTIME_CHANNEL`].
+    ///
+    /// A listener cannot come from the pool: `LISTEN` is session state and the
+    /// pool may hand its connection to someone else. The caller reconnects when
+    /// this returns.
+    pub async fn listen<F>(&self, mut on_payload: F) -> Result<()>
+    where
+        F: FnMut(&str),
+    {
+        let mut config: tokio_postgres::Config = self
+            .url
+            .parse()
+            .map_err(|err| Error::Config(format!("invalid database URL: {err}")))?;
+        config.application_name("lazypock-realtime");
+        let (client, mut connection) = config
+            .connect(tls_connector()?)
+            .await
+            .map_err(crate::error::pg_error)?;
+        let listen_sql = format!("listen {REALTIME_CHANNEL}");
+        let mut listen = std::pin::pin!(client.batch_execute(&listen_sql));
+        let mut listening = false;
+        loop {
+            tokio::select! {
+                // The connection future must run while LISTEN executes.
+                result = &mut listen, if !listening => {
+                    result.map_err(crate::error::pg_error)?;
+                    listening = true;
+                }
+                message = std::future::poll_fn(|cx| connection.poll_message(cx)) => {
+                    let Some(message) = message else {
+                        return Ok(());
+                    };
+                    match message.map_err(crate::error::pg_error)? {
+                        tokio_postgres::AsyncMessage::Notification(notification) => {
+                            on_payload(notification.payload());
+                        }
+                        tokio_postgres::AsyncMessage::Notice(_) => {}
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     /// Check out a connection.

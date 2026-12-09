@@ -109,9 +109,11 @@ async fn create(
     State(state): State<AppState>,
     Path(collection): Path<String>,
     caller: Caller,
+    headers: axum::http::HeaderMap,
     body: axum::Json<Value>,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
+    let connection_id = crate::extract::connection_id(&headers).unwrap_or_default();
     let mut body = body.0;
 
     // Sign-up: the password becomes a credential column, which only the server writes.
@@ -135,8 +137,14 @@ async fn create(
         }
     }
     let extra = extra(hash.as_deref());
-    let record =
-        records::create_as(&state.db, &schema, &caller.context(&schema), &body, &extra).await?;
+    let record = records::create_as(
+        &state.db,
+        &schema,
+        &caller.context_with_connection_id(&schema, &connection_id),
+        &body,
+        &extra,
+    )
+    .await?;
     Ok(ok(record))
 }
 
@@ -149,9 +157,11 @@ async fn update(
     State(state): State<AppState>,
     Path((collection, id)): Path<(String, String)>,
     caller: Caller,
+    headers: axum::http::HeaderMap,
     body: axum::Json<Value>,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
+    let connection_id = crate::extract::connection_id(&headers).unwrap_or_default();
     let mut body = body.0;
     // shortcut: a password change here leaves the account's other sessions alive; the
     // reset flow, which cannot be started by a signed-in session alone, ends them all.
@@ -160,7 +170,7 @@ async fn update(
     let record = records::update_as(
         &state.db,
         &schema,
-        &caller.context(&schema),
+        &caller.context_with_connection_id(&schema, &connection_id),
         &id,
         &body,
         &extra,
@@ -175,9 +185,18 @@ async fn remove(
     State(state): State<AppState>,
     Path((collection, id)): Path<(String, String)>,
     caller: Caller,
+    headers: axum::http::HeaderMap,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
-    if !records::delete_as(&state.db, &schema, &caller.context(&schema), &id).await? {
+    let connection_id = crate::extract::connection_id(&headers).unwrap_or_default();
+    if !records::delete_as(
+        &state.db,
+        &schema,
+        &caller.context_with_connection_id(&schema, &connection_id),
+        &id,
+    )
+    .await?
+    {
         return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
     }
     Ok(ok(json!({ "deleted": true })))

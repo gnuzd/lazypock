@@ -594,6 +594,39 @@ pub async fn set_log_retention(
     Ok(reply.days)
 }
 
+/// Whether `/api/realtime` accepts connections.
+#[tauri::command]
+pub async fn realtime(client: State<'_, Client>, url: String) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetRealtimeRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_realtime(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.enabled)
+}
+
+#[tauri::command]
+pub async fn set_realtime(
+    client: State<'_, Client>,
+    url: String,
+    enabled: bool,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetRealtimeRequest { enabled });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_realtime(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.enabled)
+}
+
 /// Who may read and write library uploads; `None` is nobody but the studio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileRules {

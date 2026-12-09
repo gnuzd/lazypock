@@ -104,7 +104,16 @@ pub fn create_table(c: &Collection) -> Result<Vec<String>> {
     if c.ty.is_auth() {
         out.push(create_auth_email_index(&c.name));
     }
+    out.push(create_change_trigger(&c.name));
     Ok(out)
+}
+
+/// The trigger that appends to `_rt_log` and notifies `lazypock_rt`.
+pub fn create_change_trigger(table: &Ident) -> String {
+    format!(
+        "create trigger lazypock_change_event after insert or update or delete on {} for each row execute function lazypock_change_event()",
+        table.quoted()
+    )
 }
 
 pub fn create_unique_index(table: &Ident, column: &Ident) -> String {
@@ -277,7 +286,12 @@ mod tests {
             sql[1],
             "create unique index \"idx_posts_slug\" on \"posts\" (\"slug\")"
         );
-        assert_eq!(sql.len(), 2);
+        assert!(
+            sql[2].contains("create trigger lazypock_change_event"),
+            "{}",
+            sql[2]
+        );
+        assert_eq!(sql.len(), 3);
     }
 
     #[test]
@@ -294,9 +308,13 @@ mod tests {
             assert!(sql[0].contains(col), "{col} in {}", sql[0]);
         }
         assert!(
+            sql.iter()
+                .any(|s| s.contains("(lower(\"email\")) where \"email\" is not null"))
+        );
+        assert!(
             sql.last()
                 .unwrap()
-                .contains("(lower(\"email\")) where \"email\" is not null")
+                .contains("create trigger lazypock_change_event")
         );
     }
 

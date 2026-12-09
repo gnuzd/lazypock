@@ -27,6 +27,8 @@ service Studio {
   rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
   rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
   rpc SetLogRetention(SetLogRetentionRequest) returns (LogRetention);
+  rpc GetRealtime(GetRealtimeRequest) returns (RealtimeSetting);
+  rpc SetRealtime(SetRealtimeRequest) returns (RealtimeSetting);
 }
 
 message HealthRequest {}
@@ -294,4 +296,14 @@ message SetLogRetentionRequest {
 message LogRetention {
   // 0 means auto-clean is off.
   int32 days = 1;
+}
+
+message GetRealtimeRequest {}
+
+message SetRealtimeRequest {
+  bool enabled = 1;
+}
+
+message RealtimeSetting {
+  bool enabled = 1;
 }

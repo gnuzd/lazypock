@@ -102,6 +102,8 @@
     allowSignup: initial?.options?.allowSignup !== false,
     allowPasswordReset: initial?.options?.allowPasswordReset !== false,
   });
+  // Absent means on, like the auth switches.
+  let realtime = $state(initial?.options?.realtime !== false);
   let showRulesInfo = $state(false);
   let tab = $state<"fields" | "rules">("fields");
   let error = $state("");
@@ -201,6 +203,7 @@
     // What the editor does not touch is sent back as it was read.
     const options = {
       ...(initial?.options ?? {}),
+      realtime,
       ...(type === "auth" ? authOptions : {}),
     };
     error = "";
@@ -365,6 +368,15 @@
           </div>
         </div>
       {/if}
+      <div class="mb-3 rounded-md border bg-base-300/40 p-2 text-[11px]">
+        <label class="flex items-center gap-1.5">
+          <input type="checkbox" bind:checked={realtime} />
+          Realtime
+          <span class="text-muted-2"
+            >— off: writes here publish no change events</span
+          >
+        </label>
+      </div>
       <div class="flex flex-col gap-1.5" bind:this={listEl}>
         {#each fields as field, index (field.key)}
           {@const Icon = typeIcon(field.type)}

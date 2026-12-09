@@ -35,6 +35,10 @@ pub async fn run(config: Config) -> Result<()> {
     // Deleting a file only queues its bytes; nothing else drains that queue.
     tokio::spawn(reap_bytes(state.clone()));
     tokio::spawn(purge_logs(state.clone()));
+    state
+        .realtime
+        .set_enabled(lazypock_db::settings::realtime_enabled(&state.db).await?);
+    tokio::spawn(state.realtime.clone().listen(state.db.clone()));
     let grpc_state = state.clone();
     let app = router(&state.config).with_state(state.clone()).layer(
         axum::middleware::from_fn_with_state(state, lazypock_api::logs::record),
@@ -106,6 +110,23 @@ async fn purge_logs(state: AppState) {
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
     loop {
         tick.tick().await;
+        // The change log only backs live subscribers, so a day is plenty.
+        match state.db.conn().await {
+            Ok(conn) => match conn
+                .execute(
+                    "delete from _rt_log where created < now() - interval '1 day'",
+                    &[],
+                )
+                .await
+            {
+                Ok(removed) if removed > 0 => {
+                    tracing::info!(removed, "realtime change log purged")
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "could not purge the realtime change log"),
+            },
+            Err(error) => tracing::warn!(%error, "could not purge the realtime change log"),
+        }
         match lazypock_db::logs::retention(&state.db).await {
             Ok(Some(days)) => match lazypock_db::logs::purge(&state.db, Some(days)).await {
                 Ok(removed) if removed > 0 => {

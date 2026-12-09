@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use serde_json::Value;
 
@@ -94,6 +95,16 @@ impl Caller {
         }
     }
 
+    /// [`Caller::context`] plus the device id that caused the write, so realtime
+    /// can skip that device's own stream.
+    pub fn context_with_connection_id(
+        &self,
+        c: &Collection,
+        connection_id: &str,
+    ) -> RequestContext {
+        self.context(c).with_connection_id(connection_id)
+    }
+
     pub fn user(&self) -> Option<&User> {
         match self {
             Caller::User(u) => Some(u),
@@ -124,6 +135,16 @@ impl FromRequestParts<AppState> for Caller {
         }
         session_of(state, &presented.token).await
     }
+}
+
+/// The `X-Connection-Id` header, if the client supplied one.
+pub fn connection_id(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-connection-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// Resolve a raw session token to its user; a stale token is a 401, not an anonymous

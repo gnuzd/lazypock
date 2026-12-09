@@ -1,5 +1,6 @@
 pub mod files;
 pub mod health;
+pub mod realtime;
 pub mod records;
 
 use crate::error::not_found;
@@ -15,6 +16,7 @@ const CONFIGS: &[Config] = &[
     health::config,
     files::config,
     records::config,
+    realtime::config,
     crate::auth::config,
 ];
 

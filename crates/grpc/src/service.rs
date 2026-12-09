@@ -578,6 +578,37 @@ impl Studio for StudioSvc {
         }
         .await
     }
+
+    async fn get_realtime(
+        &self,
+        request: Request<pb::GetRealtimeRequest>,
+    ) -> Result<Response<pb::RealtimeSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            let enabled = settings::realtime_enabled(&self.state.db)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::RealtimeSetting { enabled }))
+        }
+        .await
+    }
+
+    async fn set_realtime(
+        &self,
+        request: Request<pb::SetRealtimeRequest>,
+    ) -> Result<Response<pb::RealtimeSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            let enabled = request.into_inner().enabled;
+            settings::set_realtime_enabled(&self.state.db, enabled)
+                .await
+                .map_err(map_err)?;
+            // End this node's open streams now; other nodes pick it up on restart.
+            self.state.realtime.set_enabled(enabled);
+            Ok(Response::new(pb::RealtimeSetting { enabled }))
+        }
+        .await
+    }
 }
 
 /// Bring a collection's user fields in line with `items`.

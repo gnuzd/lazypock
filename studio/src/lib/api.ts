@@ -193,6 +193,9 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   logRetention: (url: string) => invoke<number>("log_retention", { url }),
   setLogRetention: (url: string, days: number) =>
     invoke<number>("set_log_retention", { url, days }),
+  realtime: (url: string) => invoke<boolean>("realtime", { url }),
+  setRealtime: (url: string, enabled: boolean) =>
+    invoke<boolean>("set_realtime", { url, enabled }),
 };
 
 /** Where images load from: the app serves them over gRPC under this scheme. */

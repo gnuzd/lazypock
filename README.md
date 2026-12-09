@@ -20,6 +20,10 @@ SvelteKit) talks to the same server over gRPC for administration.
   as a bearer token or an `HttpOnly` cookie. Per collection, `allowSignup` and
   `allowPasswordReset` in its options close those two doors (both on unless set to
   `false`); Studio has a switch for each under Fields.
+- **Realtime** — server-sent change events over `GET /api/realtime`. A write may
+  carry `X-Connection-Id`; that connection's own stream skips its changes while
+  another device receives them. Disable a collection with `options.realtime:
+  false`, or every collection from Studio's Server settings.
 - **Files** — upload, serve, delete; image size variants generated on first
   request; per-collection serve rules; record-owned files.
 - **Studio** — project list, collection editor, records table with an inline
@@ -27,8 +31,8 @@ SvelteKit) talks to the same server over gRPC for administration.
   short-lived sessions.
 - **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
 
-Not implemented yet: view collections, OAuth2 sign-in, email change, realtime
-subscriptions, hooks, remote file storage, a browser-based admin UI.
+Not implemented yet: view collections, OAuth2 sign-in, email change, hooks,
+remote file storage, a browser-based admin UI.
 
 ## Architecture
 
@@ -104,6 +108,7 @@ Read from the environment, with `.env` loaded if present.
 | `GET` | `/api/collections/{collection}/records/{id}` |
 | `PATCH` | `/api/collections/{collection}/records/{id}` |
 | `DELETE` | `/api/collections/{collection}/records/{id}` |
+| `GET` | `/api/realtime` — SSE; `collection=posts,notes`, `connectionId` |
 | `POST` / `GET` | `/api/files` |
 | `GET` / `DELETE` | `/api/files/{name}` |
 | `GET` | `/api/files/{name}/{size}` |
@@ -127,6 +132,17 @@ Uploads are capped at 32 MiB. Every records request may send
 `Authorization: Bearer <token>`; without one the rules treat it as anonymous, so a
 collection whose rules say nothing is still closed. A cookie-authenticated write
 must also carry an `Origin` from `LAZYPOCK_ALLOWED_ORIGINS` (the CSRF check).
+
+Realtime is `text/event-stream`: each event's `event:` is `create`, `update` or
+`delete`, and `data:` is `{"collection": …, "id": …, "record": …}`. `record`
+is the affected row (the old row for a delete), omitted when the row is too large
+for a Postgres notification. Subscribe with an optional
+comma-separated `collection` filter and a device's own `connectionId`; send the
+same value as `X-Connection-Id` on writes. A writer's own stream then skips its
+changes, while another device's connection receives them. Writes with no
+connection id (Studio, SQL) are delivered to every stream. A collection opts out
+with `options.realtime: false`; the Server settings in Studio turn realtime off
+globally.
 
 `lazypock healthcheck` calls `GET /api/health` on the running server and exits
 non-zero when it is unhealthy (for example, the database is unreachable).

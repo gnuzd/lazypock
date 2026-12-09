@@ -61,8 +61,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     drop(conn);
 
     let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
-    assert_eq!(first.applied, (1..=21).collect::<Vec<i64>>());
-    assert_eq!(first.current, Some(21));
+    assert_eq!(first.applied, (1..=23).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(23));
 
     // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
     let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();
@@ -281,6 +281,60 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         .await
         .unwrap();
     assert_eq!(all.total_items, 2);
+
+    // ---- realtime: the trigger records the writing connection -----------------
+    let conn = db.conn().await.unwrap();
+    let logged: Option<String> = conn
+        .query_one(
+            "select origin from _rt_log where record_id = $1 and op = 'create'",
+            &[&mine["id"].as_str().unwrap()],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(logged, None, "a write without a device id has no origin");
+
+    let device = RequestContext::owner().with_connection_id("device-a");
+    let extra = records::create_as(
+        &db,
+        notes,
+        &device,
+        &json!({"title": "realtime scratch"}),
+        &[],
+    )
+    .await
+    .unwrap();
+    let id = extra["id"].as_str().unwrap();
+    records::update_as(
+        &db,
+        notes,
+        &device,
+        id,
+        &json!({"title": "realtime scratch 2"}),
+        &[],
+    )
+    .await
+    .unwrap();
+    records::delete_as(&db, notes, &device, id).await.unwrap();
+
+    let origins: Vec<Option<String>> = conn
+        .query(
+            "select origin from _rt_log where record_id = $1 order by id",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        origins,
+        vec![
+            Some("device-a".to_string()),
+            Some("device-a".to_string()),
+            Some("device-a".to_string())
+        ]
+    );
 
     // The studio's records table pages through these: 1-based page, total count.
     let first = records::list_as(
@@ -560,4 +614,48 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         .unwrap()
         .get(0);
     assert_eq!(bare, 0, "a system table is missing created or updated");
+}
+
+#[tokio::test]
+async fn listen_receives_notifications() {
+    use std::time::Duration;
+
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let listening = db.clone();
+    let task = tokio::spawn(async move {
+        let _ = listening
+            .listen(move |payload| {
+                let _ = tx.send(payload.to_string());
+            })
+            .await;
+    });
+
+    for _ in 0..20 {
+        conn.simple_query("select pg_notify('lazypock_rt', 'probe')")
+            .await
+            .unwrap();
+        if let Ok(Some(payload)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await
+        {
+            assert_eq!(payload, "probe");
+            task.abort();
+            return;
+        }
+    }
+    task.abort();
+    panic!("listener did not receive a notification");
 }

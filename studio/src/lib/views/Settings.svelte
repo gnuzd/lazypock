@@ -35,14 +35,29 @@
   }
 
   let rules = $state<FileRules | null>(null);
+  let realtime = $state<boolean | null>(null);
   let saving = $state(false);
 
   async function loadRules() {
     if (!app.project) return;
     try {
       rules = await api.fileRules(app.project.url);
+      realtime = await api.realtime(app.project.url);
     } catch (cause) {
       toast.error(String(cause));
+    }
+  }
+
+  async function saveRealtime() {
+    if (!app.project || realtime === null) return;
+    saving = true;
+    try {
+      realtime = await api.setRealtime(app.project.url, realtime);
+      toast.success(realtime ? "Realtime enabled." : "Realtime disabled.");
+    } catch (cause) {
+      toast.error(String(cause));
+    } finally {
+      saving = false;
     }
   }
 
@@ -178,6 +193,24 @@
           <div class="mt-4 flex justify-end">
             <Button disabled={saving} onclick={() => void saveRules()}>
               {saving ? "Saving…" : "Save access"}
+            </Button>
+          </div>
+        </div>
+      {/if}
+
+      {#if realtime !== null}
+        <div class="mt-4 max-w-[520px] rounded-box border bg-base-100 p-5">
+          <h2 class="text-[13px] font-semibold">Realtime</h2>
+          <p class="mt-1 text-[11px] leading-4 text-muted-2">
+            Change events over `/api/realtime`. Collections can opt out individually.
+          </p>
+          <label class="mt-3 flex items-center gap-2 text-[13px]">
+            <input type="checkbox" bind:checked={realtime} />
+            Enable realtime
+          </label>
+          <div class="mt-4 flex justify-end">
+            <Button disabled={saving} onclick={() => void saveRealtime()}>
+              {saving ? "Saving…" : "Save realtime"}
             </Button>
           </div>
         </div>

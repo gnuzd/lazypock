@@ -4,6 +4,7 @@ pub mod error;
 pub mod extract;
 pub mod files;
 pub mod logs;
+pub mod realtime;
 pub mod routes;
 pub mod state;
 

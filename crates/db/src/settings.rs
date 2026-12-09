@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 /// The `files` row: `{"rules": …, "write": …}`.
 pub const FILES: &str = "files";
 
+/// The `realtime` row: `{"enabled": bool}`, absent means enabled.
+pub const REALTIME: &str = "realtime";
+
 pub async fn get(db: &Db, key: &str) -> Result<Option<Value>> {
     let client = db.conn().await?;
     let row = client
@@ -74,6 +77,22 @@ pub async fn set_file_rules(db: &Db, rules: &FileRules) -> Result<()> {
     put(db, FILES, &rules.to_value()).await
 }
 
+/// Whether `/api/realtime` accepts subscribers and change events are delivered.
+pub async fn realtime_enabled(db: &Db) -> Result<bool> {
+    Ok(enabled_in(get(db, REALTIME).await?.as_ref()))
+}
+
+fn enabled_in(value: Option<&Value>) -> bool {
+    value
+        .and_then(|v| v.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+pub async fn set_realtime_enabled(db: &Db, enabled: bool) -> Result<()> {
+    put(db, REALTIME, &json!({ "enabled": enabled })).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,6 +102,14 @@ mod tests {
         let rules = FileRules::from_value(&json!({}));
         assert_eq!(rules, FileRules::default());
         assert_eq!(rules.read, None);
+    }
+
+    #[test]
+    fn realtime_is_off_only_when_written_false() {
+        assert!(enabled_in(None));
+        assert!(enabled_in(Some(&json!({}))));
+        assert!(!enabled_in(Some(&json!({ "enabled": false }))));
+        assert!(enabled_in(Some(&json!({ "enabled": true }))));
     }
 
     #[test]

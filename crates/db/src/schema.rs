@@ -231,6 +231,11 @@ impl Collection {
         self.option_flag("allowPasswordReset")
     }
 
+    /// Whether writes to this collection emit realtime events.
+    pub fn realtime_enabled(&self) -> bool {
+        self.option_flag("realtime")
+    }
+
     /// Structural checks, then a dry-run compile of every rule so a bad rule is
     /// rejected when it is saved, not when the first request hits it.
     pub fn validate(&self) -> Result<()> {
