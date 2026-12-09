@@ -77,7 +77,11 @@ pub async fn create(db: &Db, expires_in_days: Option<i64>) -> Result<(String, Ap
                               else now() + $3::int8 * interval '1 day' end) \
                  returning {COLUMNS}"
             ),
-            &[typed!(id, TEXT), typed!(digest(&raw), TEXT), typed!(days, INT8)],
+            &[
+                typed!(id, TEXT),
+                typed!(digest(&raw), TEXT),
+                typed!(days, INT8),
+            ],
         )
         .await
         .pg()?

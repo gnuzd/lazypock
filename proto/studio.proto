@@ -34,6 +34,10 @@ service Studio {
   rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysReply);
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
   rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
+  // The whole database as one zip, streamed in chunks.
+  rpc ExportBackup(ExportBackupRequest) returns (stream BackupChunk);
+  // The inverse: chunks in, one report out.
+  rpc ImportBackup(stream ImportChunk) returns (ImportResult);
 }
 
 message HealthRequest {}
@@ -367,4 +371,29 @@ message SetMailSettingsRequest {
   MailSettings settings = 1;
   /// Empty keeps the stored password.
   string password = 2;
+}
+
+
+message ExportBackupRequest {}
+
+/// A slice of the archive. The stream ends when the zip is complete.
+message BackupChunk {
+  bytes data = 1;
+}
+
+/// A slice of an upload; `delete_missing` is read from the first chunk only.
+message ImportChunk {
+  bytes data = 1;
+  /// Drop collections and fields the archive leaves out. Off unless asked.
+  bool delete_missing = 2;
+}
+
+message ImportResult {
+  uint64 collections_created = 1;
+  uint64 collections_updated = 2;
+  uint64 records_created = 3;
+  uint64 records_updated = 4;
+  uint64 files = 5;
+  /// What was left alone, one line each.
+  repeated string notes = 6;
 }

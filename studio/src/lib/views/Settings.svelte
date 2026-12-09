@@ -3,6 +3,7 @@
   import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
   import { api, type FileRules, type MailSettings } from "$lib/api";
   import ApiKeys from "$lib/components/ApiKeys.svelte";
+  import Backup from "$lib/components/Backup.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
@@ -354,12 +355,7 @@
         {:else if serverTab === "keys"}
           <ApiKeys />
         {:else if serverTab === "backup"}
-          <SettingsCard
-            title="Import / Export"
-            description="Schema and records as NDJSON — one JSON object per line."
-          >
-            <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>
-          </SettingsCard>
+          <Backup />
         {:else if serverTab === "cron"}
           <SettingsCard title="Cron" description="Scheduled jobs that run on the server.">
             <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>

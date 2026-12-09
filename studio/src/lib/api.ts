@@ -112,6 +112,32 @@ export type ApiKey = {
   revoked: boolean;
 };
 
+/** One collection as a backup file describes it. */
+export type BackupCollection = {
+  name: string;
+  type: string;
+  records: number;
+};
+
+/** A backup file's manifest, read before anything is restored. */
+export type BackupPreview = {
+  /** RFC 3339, UTC. */
+  createdAt: string;
+  records: number;
+  files: number;
+  collections: BackupCollection[];
+};
+
+export type ImportResult = {
+  collectionsCreated: number;
+  collectionsUpdated: number;
+  recordsCreated: number;
+  recordsUpdated: number;
+  files: number;
+  /** What was left alone, one line each. */
+  notes: string[];
+};
+
 export type CreatedApiKey = {
   /** The raw key. Shown once, at creation. */
   key: string;
@@ -237,6 +263,15 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
     invoke<CreatedApiKey>("create_api_key", { url, expiresInDays }),
   revokeApiKey: (url: string, id: string) =>
     invoke<boolean>("revoke_api_key", { url, id }),
+
+  /** Reads a backup file's manifest; changes nothing. */
+  previewBackup: (path: string) => invoke<BackupPreview>("preview_backup", { path }),
+  /** Streams the whole database into `path`; returns the bytes written. */
+  exportBackup: (url: string, path: string) =>
+    invoke<number>("export_backup", { url, path }),
+  /** Restores a backup; `deleteMissing` drops what the file leaves out. */
+  importBackup: (url: string, path: string, deleteMissing: boolean) =>
+    invoke<ImportResult>("import_backup", { url, path, deleteMissing }),
 };
 
 /** Where images load from: the app serves them over gRPC under this scheme. */

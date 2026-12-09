@@ -18,10 +18,7 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route("/api/collections", get(list))
 }
 
-async fn list(
-    State(state): State<AppState>,
-    _reader: SchemaReader,
-) -> ApiResult<Json<Vec<Value>>> {
+async fn list(State(state): State<AppState>, _reader: SchemaReader) -> ApiResult<Json<Vec<Value>>> {
     let mut items: Vec<Collection> = state
         .schemas
         .cache()

@@ -1,11 +1,14 @@
 use std::collections::HashSet;
+use std::io::Write;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use lazypock_api::auth::password;
 use lazypock_api::{AppState, files};
 use lazypock_core::Error;
-use lazypock_db::logs;
+use lazypock_core::id::new_id;
 use lazypock_db::api_keys;
+use lazypock_db::logs;
 use lazypock_db::records::ListParams;
 use lazypock_db::settings;
 use lazypock_db::{
@@ -13,10 +16,59 @@ use lazypock_db::{
     normalize_field_input, records,
 };
 use serde_json::{Map, Value, json};
+use tokio::io::AsyncWriteExt;
+use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio_stream::{Stream, StreamExt};
 use tonic::{Code, Request, Response, Status};
 
 use crate::pb;
 use crate::pb::studio_server::Studio;
+
+/// Bytes per streamed message: large enough that an archive is not thousands of tiny
+/// messages, small enough that the first one leaves at once.
+const CHUNK: usize = 64 * 1024;
+
+/// The largest archive an import accepts.
+const MAX_IMPORT_BYTES: u64 = 512 * 1024 * 1024;
+
+/// `Write` into a channel: the zip writer streams to the client with no temp file
+/// and no `Seek`, and the buffer is flushed on drop so the tail is not lost.
+struct ChunkSink {
+    tx: tokio::sync::mpsc::UnboundedSender<Result<Vec<u8>, String>>,
+    buf: Vec<u8>,
+}
+
+impl ChunkSink {
+    fn flush_buf(&mut self) -> std::io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let chunk = std::mem::take(&mut self.buf);
+        self.tx.send(Ok(chunk)).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the client went away")
+        })
+    }
+}
+
+impl Write for ChunkSink {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        if self.buf.len() >= CHUNK {
+            self.flush_buf()?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf()
+    }
+}
+
+impl Drop for ChunkSink {
+    fn drop(&mut self) {
+        let _ = self.flush_buf();
+    }
+}
 
 /// The two library-file rules as the studio sees them.
 fn file_rules(read: Option<String>, write: Option<String>) -> pb::FileRules {
@@ -725,6 +777,95 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::RevokeApiKeyReply { revoked }))
         }
         .await
+    }
+
+    type ExportBackupStream = Pin<Box<dyn Stream<Item = Result<pb::BackupChunk, Status>> + Send>>;
+
+    async fn export_backup(
+        &self,
+        request: Request<pb::ExportBackupRequest>,
+    ) -> Result<Response<Self::ExportBackupStream>, Status> {
+        self.authorize(&request)?;
+        let db = self.state.db.clone();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Vec<u8>, String>>();
+        // The zip is written on the async runtime, but its `Write` side only moves
+        // buffers into the channel, so nothing blocks and nothing is buffered whole.
+        tokio::spawn(async move {
+            let sink = ChunkSink {
+                tx: tx.clone(),
+                buf: Vec::with_capacity(CHUNK),
+            };
+            if let Err(e) = lazypock_db::backup::export(&db, sink).await {
+                let _ = tx.send(Err(e.to_string()));
+            }
+        });
+        let stream = UnboundedReceiverStream::new(rx).map(|item| {
+            item.map(|data| pb::BackupChunk { data })
+                .map_err(Status::internal)
+        });
+        Ok(Response::new(Box::pin(stream)))
+    }
+
+    async fn import_backup(
+        &self,
+        request: Request<tonic::Streaming<pb::ImportChunk>>,
+    ) -> Result<Response<pb::ImportResult>, Status> {
+        self.authorize(&request)?;
+        let mut stream = request.into_inner();
+
+        let path = std::env::temp_dir().join(format!("lazypock-import-{}.zip", new_id()));
+        let mut file = tokio::fs::File::create(&path)
+            .await
+            .map_err(|e| Status::internal(format!("temp file: {e}")))?;
+        let mut delete_missing = false;
+        let mut total: u64 = 0;
+        let mut first = true;
+        while let Some(chunk) = stream.message().await? {
+            if first {
+                delete_missing = chunk.delete_missing;
+                first = false;
+            }
+            total += chunk.data.len() as u64;
+            if total > MAX_IMPORT_BYTES {
+                tokio::fs::remove_file(&path).await.ok();
+                return Err(Status::resource_exhausted(format!(
+                    "an import is limited to {} MiB",
+                    MAX_IMPORT_BYTES / (1024 * 1024)
+                )));
+            }
+            file.write_all(&chunk.data)
+                .await
+                .map_err(|e| Status::internal(format!("temp file: {e}")))?;
+        }
+        file.flush().await.ok();
+        drop(file);
+        if total == 0 {
+            tokio::fs::remove_file(&path).await.ok();
+            return Err(Status::invalid_argument("the upload was empty"));
+        }
+
+        // `ZipArchive` wants a seekable reader, so the file is complete before the
+        // parse starts. Reading it happens on this thread: one restore at a time,
+        // and the local file is warm in the page cache.
+        let result = match std::fs::File::open(&path) {
+            Ok(f) => {
+                let opts = lazypock_db::backup::ImportOptions { delete_missing };
+                lazypock_db::backup::import(&self.state.db, &self.state.schemas, f, &opts)
+                    .await
+                    .map_err(map_err)
+            }
+            Err(e) => Err(Status::internal(format!("temp file: {e}"))),
+        };
+        tokio::fs::remove_file(&path).await.ok();
+        let report = result?;
+        Ok(Response::new(pb::ImportResult {
+            collections_created: report.collections_created as u64,
+            collections_updated: report.collections_updated as u64,
+            records_created: report.records_created,
+            records_updated: report.records_updated,
+            files: report.files,
+            notes: report.notes,
+        }))
     }
 }
 

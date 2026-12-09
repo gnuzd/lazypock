@@ -21,7 +21,10 @@ use lazypock_api::{AppState, router};
 use lazypock_core::Config;
 use lazypock_core::log::{LogFormat, LogLevel};
 use lazypock_db::pool::{Db, DbOptions};
-use lazypock_db::{Collection, CollectionType, Ident, RequestContext, Rules, SchemaStore, api_keys, migrate, records};
+use lazypock_db::{
+    Collection, CollectionType, Ident, RequestContext, Rules, SchemaStore, api_keys, migrate,
+    records,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -93,15 +96,9 @@ async fn an_api_key_reads_the_schema_until_it_is_revoked() {
         )
         .await
         .unwrap();
-    records::create_as(
-        &db,
-        &notes,
-        &RequestContext::owner(),
-        &json!({}),
-        &[],
-    )
-    .await
-    .unwrap();
+    records::create_as(&db, &notes, &RequestContext::owner(), &json!({}), &[])
+        .await
+        .unwrap();
 
     let dir = std::env::temp_dir().join(format!("lazypock-api-keys-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -124,7 +121,10 @@ async fn an_api_key_reads_the_schema_until_it_is_revoked() {
     let app = router(&state.config).with_state(state);
 
     // No credential: the schema stays private.
-    assert_eq!(call(&app, "/api/collections", None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(&app, "/api/collections", None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 
     let (raw, key) = api_keys::create(&db, Some(7)).await.unwrap();
     assert!(raw.starts_with(api_keys::PREFIX));

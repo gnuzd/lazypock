@@ -1,5 +1,6 @@
 pub mod api_keys;
 pub mod auth;
+pub mod backup;
 pub mod collections;
 pub mod ddl;
 pub mod error;

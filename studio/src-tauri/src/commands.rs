@@ -656,10 +656,7 @@ fn api_key(item: pb::ApiKey) -> ApiKey {
 }
 
 #[tauri::command]
-pub async fn list_api_keys(
-    client: State<'_, Client>,
-    url: String,
-) -> Result<Vec<ApiKey>, String> {
+pub async fn list_api_keys(client: State<'_, Client>, url: String) -> Result<Vec<ApiKey>, String> {
     let url = normalize_url(&url)?;
     let (mut grpc, token) = authed(&client, &url).await?;
     let mut request = Request::new(pb::ListApiKeysRequest {});
@@ -1096,4 +1093,200 @@ fn field_out(field: &pb::Field) -> FieldOut {
             .unwrap_or_else(|_| Value::Object(Map::new())),
         position: field.position,
     }
+}
+
+// ============================================================================
+// Backup
+// ============================================================================
+
+/// What a backup file says it holds, read from its `manifest.json` alone.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPreview {
+    pub created_at: String,
+    pub records: u64,
+    pub files: u64,
+    pub collections: Vec<BackupCollection>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCollection {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    pub records: u64,
+}
+
+/// Read the manifest of a local archive, so the form can show what it will import
+/// before a single byte goes to the server.
+#[tauri::command]
+pub async fn preview_backup(path: String) -> Result<BackupPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || read_manifest(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn read_manifest(path: &str) -> Result<BackupPreview, String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).map_err(|e| format!("Cannot open the file: {e}"))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|_| "That file is not a backup archive.".to_string())?;
+    let mut entry = zip
+        .by_name("manifest.json")
+        .map_err(|_| "The archive has no manifest.json.".to_string())?;
+    let mut text = String::new();
+    entry
+        .read_to_string(&mut text)
+        .map_err(|e| format!("Cannot read manifest.json: {e}"))?;
+    let manifest: Value =
+        serde_json::from_str(&text).map_err(|e| format!("manifest.json is not valid JSON: {e}"))?;
+    if manifest.get("format").and_then(Value::as_str) != Some("lazypock-archive") {
+        return Err("That file is not a lazypock backup.".to_string());
+    }
+
+    let collections: Vec<BackupCollection> = manifest
+        .get("collections")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| BackupCollection {
+                    name: item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    ty: item
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("base")
+                        .to_string(),
+                    records: item.get("records").and_then(Value::as_u64).unwrap_or(0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(BackupPreview {
+        created_at: manifest
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        records: collections.iter().map(|c| c.records).sum(),
+        files: manifest.get("files").and_then(Value::as_u64).unwrap_or(0),
+        collections,
+    })
+}
+
+/// Download the server's archive to `path`, a chunk at a time.
+#[tauri::command]
+pub async fn export_backup(
+    client: State<'_, Client>,
+    url: String,
+    path: String,
+) -> Result<u64, String> {
+    use tokio::io::AsyncWriteExt;
+
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ExportBackupRequest {});
+    attach(&mut request, &token)?;
+    let mut stream = grpc
+        .export_backup(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+
+    let mut file = tokio::fs::File::create(&path)
+        .await
+        .map_err(|e| format!("Cannot write {path}: {e}"))?;
+    let mut written = 0u64;
+    while let Some(chunk) = stream.message().await.map_err(grpc_error)? {
+        written += chunk.data.len() as u64;
+        file.write_all(&chunk.data)
+            .await
+            .map_err(|e| format!("Cannot write {path}: {e}"))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Cannot write {path}: {e}"))?;
+    Ok(written)
+}
+
+/// What a restore did.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub collections_created: u64,
+    pub collections_updated: u64,
+    pub records_created: u64,
+    pub records_updated: u64,
+    pub files: u64,
+    pub notes: Vec<String>,
+}
+
+/// Upload a local archive and apply it.
+#[tauri::command]
+pub async fn import_backup(
+    client: State<'_, Client>,
+    url: String,
+    path: String,
+    delete_missing: bool,
+) -> Result<ImportResult, String> {
+    use tokio::io::AsyncReadExt;
+
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+
+    let size = std::fs::metadata(&path)
+        .map_err(|e| format!("Cannot read {path}: {e}"))?
+        .len();
+    if size == 0 {
+        return Err("That file is empty.".to_string());
+    }
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<pb::ImportChunk>(8);
+    let upload = path.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut file = match tokio::fs::File::open(&upload).await {
+            Ok(f) => f,
+            Err(_) => return,
+        };
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut first = true;
+        loop {
+            let n = match file.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => break,
+            };
+            let chunk = pb::ImportChunk {
+                data: buf[..n].to_vec(),
+                delete_missing: first && delete_missing,
+            };
+            first = false;
+            if tx.send(chunk).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut request = Request::new(tokio_stream::wrappers::ReceiverStream::new(rx));
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .import_backup(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(ImportResult {
+        collections_created: reply.collections_created,
+        collections_updated: reply.collections_updated,
+        records_created: reply.records_created,
+        records_updated: reply.records_updated,
+        files: reply.files,
+        notes: reply.notes,
+    })
 }

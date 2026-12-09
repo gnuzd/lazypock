@@ -13,6 +13,7 @@ use tauri::http::{Response, StatusCode, header};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(store::Client::new(dir));
@@ -73,6 +74,9 @@ pub fn run() {
             commands::list_api_keys,
             commands::create_api_key,
             commands::revoke_api_key,
+            commands::preview_backup,
+            commands::export_backup,
+            commands::import_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

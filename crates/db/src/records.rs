@@ -153,6 +153,21 @@ fn for_owner<'a>(c: &'a Collection, ctx: &RequestContext) -> std::borrow::Cow<'a
     std::borrow::Cow::Owned(owned)
 }
 
+/// Whether a row with this id exists. Rules still apply; use it as the owner.
+pub async fn exists_as(db: &Db, c: &Collection, ctx: &RequestContext, id: &str) -> Result<bool> {
+    let c = for_owner(c, ctx);
+    let c = c.as_ref();
+    let mut conn = db.conn().await?;
+    let tx = rls::begin(&mut conn, &ctx.clone().with_action(Action::List)).await?;
+    let sql = format!(
+        "select exists(select 1 from {} where \"id\" = $1::text)",
+        c.name.quoted()
+    );
+    let rows = tx.query_typed(&sql, &[typed!(id, TEXT)]).await.pg()?;
+    tx.commit().await.pg()?;
+    Ok(rows.first().map(|r| r.get(0)).unwrap_or(false))
+}
+
 /// Convenience: one connection, one transaction, the right role and action.
 pub async fn list_as(
     db: &Db,
@@ -710,11 +725,10 @@ fn checked<'a>(
     Ok(out)
 }
 
+/// The shape [`lazypock_core::id::new_id`] makes, so a generated id is always a
+/// legal one to send back (an import does exactly that).
 fn valid_id(id: &str) -> bool {
-    id.len() == 15
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    id.len() == 15 && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn select_list(c: &Collection, columns: &[&str]) -> String {
@@ -774,7 +788,7 @@ pub async fn create(
         None => new_id(),
         Some(v) => match v.as_str() {
             Some(s) if valid_id(s) => s.to_string(),
-            _ => return Err(bad("id must be 15 lowercase letters or digits")),
+            _ => return Err(bad("id must be 15 letters or digits")),
         },
     };
     check_refs(db, tx, c, &given, Some(&id)).await?;
@@ -1227,8 +1241,8 @@ mod write_tests {
     fn ids_and_placeholders() {
         assert!(
             valid_id("abcde12345fghij")
+                && valid_id("ABCDE12345FGHIJ")
                 && !valid_id("short")
-                && !valid_id("ABCDE12345FGHIJ")
                 && !valid_id("abcde12345fghi!")
         );
         let (mut marks, mut params) = (vec![], vec![Some("id".to_string())]);

@@ -27,3 +27,4 @@ sea-query = { workspace = true }
 pest = { workspace = true }
 pest_derive = { workspace = true }
 regex = "1.13.2"
+zip = { workspace = true }
