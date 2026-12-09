@@ -197,18 +197,21 @@
       <span class="mb-1 block text-[11px] text-muted-2">Expression</span>
       <Input bind:value={expression} mono placeholder="0 0 * * *" />
     </label>
-    <div class="mt-2 rounded-field border bg-base-200/40 px-3 py-2">
-      {#if previewing}
-        <span class="flex items-center gap-2 text-[11px] text-muted-2">
+    <!-- A fixed height, so the modal does not jump when the preview arrives. -->
+    <div
+      class="mt-2 h-[124px] overflow-hidden rounded-field border bg-base-200/40 px-3 py-2"
+    >
+      <p class="text-[11px] leading-4 text-muted-2">Next runs</p>
+      {#if previewing && runs.length === 0}
+        <span class="mt-1 flex items-center gap-2 text-[11px] leading-4 text-muted-2">
           <Loader size={12} class="animate-spin" /> Reading the schedule…
         </span>
       {:else if previewError}
-        <p class="text-[11px] text-error">{previewError}</p>
+        <p class="mt-1 line-clamp-5 text-[11px] leading-4 text-error">{previewError}</p>
       {:else}
-        <p class="text-[11px] text-muted-2">Next runs</p>
         <ul class="mt-1 space-y-0.5">
           {#each runs as run (run)}
-            <li class="font-mono text-[11px] text-muted">{fmt(run)}</li>
+            <li class="font-mono text-[11px] leading-4 text-muted">{fmt(run)}</li>
           {/each}
         </ul>
       {/if}
