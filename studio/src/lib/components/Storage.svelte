@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { fly } from "svelte/transition";
   import { api, type StorageSetting } from "$lib/api";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
@@ -11,7 +12,6 @@
 
   const url = () => app.project?.url ?? "";
 
-  let stored = $state<StorageSetting | null>(null);
   let form = $state<StorageSetting | null>(null);
   let secret = $state("");
   /** Presigning is seconds; kept as text so an empty field means off. */
@@ -21,7 +21,6 @@
   let result = $state<{ ok: boolean; error: string } | null>(null);
 
   function load(setting: StorageSetting) {
-    stored = setting;
     form = { ...setting, secretAccessKey: "" };
     secret = "";
     presign = setting.presignTtl ? String(setting.presignTtl) : "";
@@ -123,74 +122,82 @@
       </div>
     </SettingRow>
 
-    {#if form.backend === "local"}
-      <div class="grid gap-3 px-5 py-4">
-        <label class="min-w-0">
-          <span class={label}>Directory</span>
-          <Input bind:value={form.dir} placeholder="files/ — the server's default" />
-          <span class="mt-1 block text-[11px] text-muted-2">
-            Files already stored elsewhere are not moved when this changes.
-          </span>
-        </label>
+    {#key form.backend}
+      <div in:fly={{ y: 4, duration: 140 }}>
+        {#if form.backend === "local"}
+          <div class="grid gap-3 px-5 py-4">
+            <label class="min-w-0">
+              <span class={label}>Directory</span>
+              <Input bind:value={form.dir} placeholder="files/ — the server's default" />
+              <span class="mt-1 block text-[11px] text-muted-2">
+                Files already stored elsewhere are not moved when this changes.
+              </span>
+            </label>
+          </div>
+        {:else}
+          <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
+            <label class="min-w-0">
+              <span class={label}>Endpoint *</span>
+              <Input bind:value={form.endpoint} placeholder="https://s3.example.com" />
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Region</span>
+              <Input bind:value={form.region} placeholder="us-east-1" />
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Bucket *</span>
+              <Input bind:value={form.bucket} placeholder="lazypock" />
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Prefix</span>
+              <Input bind:value={form.prefix} placeholder="uploads/ — the bucket root" />
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Access key ID</span>
+              <Input bind:value={form.accessKeyId} autocomplete="off" />
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Secret access key</span>
+              <Input
+                bind:value={secret}
+                type="password"
+                autocomplete="new-password"
+                placeholder={form.hasSecret ? "Stored — leave empty to keep" : ""}
+              />
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Public base URL</span>
+              <Input bind:value={form.publicBaseUrl} placeholder="https://files.example.com" />
+              <span class="mt-1 block text-[11px] text-muted-2">
+                Reads are sent here instead of being served by this server. Empty means a
+                presigned URL.
+              </span>
+            </label>
+            <label class="min-w-0">
+              <span class={label}>Presign expiry (seconds)</span>
+              <Input
+                bind:value={presign}
+                inputmode="numeric"
+                placeholder="900 — empty turns it off"
+              />
+              <span class="mt-1 block text-[11px] text-muted-2">
+                How long a presigned read stays valid, up to seven days.
+              </span>
+            </label>
+          </div>
+          <div class="px-5 py-2">
+            <Switch bind:checked={form.forcePathStyle}>
+              <span class="text-[13px]">
+                Path-style requests <span class="text-muted-2">(MinIO and R2 want this)</span>
+              </span>
+            </Switch>
+          </div>
+        {/if}
       </div>
-    {:else}
-      <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
-        <label class="min-w-0">
-          <span class={label}>Endpoint *</span>
-          <Input bind:value={form.endpoint} placeholder="https://s3.example.com" />
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Region</span>
-          <Input bind:value={form.region} placeholder="us-east-1" />
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Bucket *</span>
-          <Input bind:value={form.bucket} placeholder="lazypock" />
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Prefix</span>
-          <Input bind:value={form.prefix} placeholder="uploads/ — the bucket root" />
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Access key ID</span>
-          <Input bind:value={form.accessKeyId} autocomplete="off" />
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Secret access key</span>
-          <Input
-            bind:value={secret}
-            type="password"
-            autocomplete="new-password"
-            placeholder={form.hasSecret ? "Stored — leave empty to keep" : ""}
-          />
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Public base URL</span>
-          <Input bind:value={form.publicBaseUrl} placeholder="https://files.example.com" />
-          <span class="mt-1 block text-[11px] text-muted-2">
-            Reads are sent here instead of being served by this server. Empty means a presigned
-            URL.
-          </span>
-        </label>
-        <label class="min-w-0">
-          <span class={label}>Presign expiry (seconds)</span>
-          <Input bind:value={presign} inputmode="numeric" placeholder="900 — empty turns it off" />
-          <span class="mt-1 block text-[11px] text-muted-2">
-            How long a presigned read stays valid, up to seven days.
-          </span>
-        </label>
-      </div>
-      <div class="px-5 py-2">
-        <Switch bind:checked={form.forcePathStyle}>
-          <span class="text-[13px]">
-            Path-style requests <span class="text-muted-2">(MinIO and R2 want this)</span>
-          </span>
-        </Switch>
-      </div>
-    {/if}
+    {/key}
 
     {#if result}
-      <div class="px-5 py-3">
+      <div class="px-5 py-3" in:fly={{ y: 4, duration: 140 }}>
         {#if result.ok}
           <p class="rounded-md bg-success/10 px-3 py-2 text-[12px] text-success">
             Wrote, read back and removed a probe object. The settings work.
