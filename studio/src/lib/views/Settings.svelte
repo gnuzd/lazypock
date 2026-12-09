@@ -2,6 +2,7 @@
   import { z } from "zod";
   import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
   import { api, type FileRules } from "$lib/api";
+  import ApiKeys from "$lib/components/ApiKeys.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
@@ -251,9 +252,7 @@
             </div>
           </SettingsCard>
         {:else if serverTab === "keys"}
-          <SettingsCard title="API keys" description="Keys the SDK generator uses.">
-            <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>
-          </SettingsCard>
+          <ApiKeys />
         {:else if serverTab === "backup"}
           <SettingsCard
             title="Import / Export"

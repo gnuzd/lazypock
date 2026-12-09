@@ -19,6 +19,7 @@ use axum::http::request::Parts;
 use serde_json::Value;
 
 use lazypock_core::Error;
+use lazypock_db::api_keys;
 use lazypock_db::auth as db_auth;
 use lazypock_db::records;
 use lazypock_db::{Collection, RequestContext};
@@ -48,6 +49,57 @@ impl FromRequestParts<AppState> for Superuser {
             .ok_or_else(|| Error::Unauthorized("a bearer token is required".into()))?;
         Ok(Superuser(state.auth.verify_session(token)?))
     }
+}
+
+/// A caller who may read every collection's definition: the enrolled studio device,
+/// or a valid API key.
+///
+/// An API key is a *scoped* credential — it reads the schema (all the SDK generator
+/// needs) and nothing else. It is not a superuser and carries no record identity.
+pub struct SchemaReader;
+
+impl FromRequestParts<AppState> for SchemaReader {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let presented = bearer(&parts.headers).or_else(|| query_param(&parts.uri, "api_key"));
+        let Some(token) = presented else {
+            return Err(
+                Error::Unauthorized("a bearer token or an api_key is required".into()).into(),
+            );
+        };
+        // Only a value carrying the key prefix is looked up, so a device token never
+        // pays for a key query.
+        if token.starts_with(api_keys::PREFIX) {
+            if api_keys::verify(&state.db, &token).await? {
+                return Ok(SchemaReader);
+            }
+            return Err(Error::Unauthorized("the API key is invalid or revoked".into()).into());
+        }
+        state.auth.verify_session(&token)?;
+        Ok(SchemaReader)
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+}
+
+/// `?api_key=…`. Generated keys are hex, so no percent-decoding is needed.
+fn query_param(uri: &axum::http::Uri, name: &str) -> Option<String> {
+    uri.query()?.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name && !value.is_empty()).then(|| value.to_owned())
+    })
 }
 
 /// A signed-in end user.

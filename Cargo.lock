@@ -2587,6 +2587,7 @@ dependencies = [
  "arc-swap",
  "deadpool",
  "deadpool-postgres",
+ "getrandom 0.3.4",
  "lazypock-core",
  "pest",
  "pest_derive",

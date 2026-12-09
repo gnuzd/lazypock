@@ -627,6 +627,94 @@ pub async fn set_realtime(
     Ok(reply.enabled)
 }
 
+/// One stored API key. The raw value is returned only by [`create_api_key`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKey {
+    pub id: String,
+    /// RFC 3339, UTC.
+    pub created: String,
+    /// RFC 3339, UTC; `None` when the key does not expire.
+    pub expires_at: Option<String>,
+    pub revoked: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedApiKey {
+    pub key: String,
+    pub item: ApiKey,
+}
+
+fn api_key(item: pb::ApiKey) -> ApiKey {
+    ApiKey {
+        id: item.id,
+        created: item.created,
+        expires_at: (!item.expires_at.is_empty()).then_some(item.expires_at),
+        revoked: item.revoked,
+    }
+}
+
+#[tauri::command]
+pub async fn list_api_keys(
+    client: State<'_, Client>,
+    url: String,
+) -> Result<Vec<ApiKey>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListApiKeysRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_api_keys(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.items.into_iter().map(api_key).collect())
+}
+
+#[tauri::command]
+pub async fn create_api_key(
+    client: State<'_, Client>,
+    url: String,
+    expires_in_days: i32,
+) -> Result<CreatedApiKey, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::CreateApiKeyRequest { expires_in_days });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .create_api_key(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    let item = reply
+        .item
+        .map(api_key)
+        .ok_or_else(|| "the server returned no key".to_string())?;
+    Ok(CreatedApiKey {
+        key: reply.key,
+        item,
+    })
+}
+
+#[tauri::command]
+pub async fn revoke_api_key(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::RevokeApiKeyRequest { id });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .revoke_api_key(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.revoked)
+}
+
 /// Who may read and write library uploads; `None` is nobody but the studio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileRules {

@@ -90,6 +90,22 @@ export type RecordsPage = {
   items: RecordRow[];
 };
 
+/** One stored API key; the raw value is only returned when it is created. */
+export type ApiKey = {
+  id: string;
+  /** RFC 3339, UTC. */
+  created: string;
+  /** RFC 3339, UTC; `null` when the key does not expire. */
+  expiresAt: string | null;
+  revoked: boolean;
+};
+
+export type CreatedApiKey = {
+  /** The raw key. Shown once, at creation. */
+  key: string;
+  item: ApiKey;
+};
+
 /** One recorded `/api/*` request. */
 export type LogRow = {
   id: number;
@@ -196,6 +212,14 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   realtime: (url: string) => invoke<boolean>("realtime", { url }),
   setRealtime: (url: string, enabled: boolean) =>
     invoke<boolean>("set_realtime", { url, enabled }),
+
+  /** Keys the SDK generator uses to read the schema. */
+  listApiKeys: (url: string) => invoke<ApiKey[]>("list_api_keys", { url }),
+  /** `expiresInDays` of 0 means the key never expires. */
+  createApiKey: (url: string, expiresInDays: number) =>
+    invoke<CreatedApiKey>("create_api_key", { url, expiresInDays }),
+  revokeApiKey: (url: string, id: string) =>
+    invoke<boolean>("revoke_api_key", { url, id }),
 };
 
 /** Where images load from: the app serves them over gRPC under this scheme. */

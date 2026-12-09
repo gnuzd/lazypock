@@ -29,6 +29,9 @@ service Studio {
   rpc SetLogRetention(SetLogRetentionRequest) returns (LogRetention);
   rpc GetRealtime(GetRealtimeRequest) returns (RealtimeSetting);
   rpc SetRealtime(SetRealtimeRequest) returns (RealtimeSetting);
+  rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysReply);
+  rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
+  rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
 }
 
 message HealthRequest {}
@@ -306,4 +309,39 @@ message SetRealtimeRequest {
 
 message RealtimeSetting {
   bool enabled = 1;
+}
+
+message ListApiKeysRequest {}
+
+/// One stored key. The raw value is never part of this.
+message ApiKey {
+  string id = 1;
+  /// RFC 3339, UTC.
+  string created = 2;
+  /// RFC 3339, UTC; empty when the key does not expire.
+  string expires_at = 3;
+  bool revoked = 4;
+}
+
+message ListApiKeysReply {
+  repeated ApiKey items = 1;
+}
+
+message CreateApiKeyRequest {
+  /// 0 = no expiry.
+  int32 expires_in_days = 1;
+}
+
+message CreatedApiKey {
+  /// The raw key. Returned here and never again.
+  string key = 1;
+  ApiKey item = 2;
+}
+
+message RevokeApiKeyRequest {
+  string id = 1;
+}
+
+message RevokeApiKeyReply {
+  bool revoked = 1;
 }

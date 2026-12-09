@@ -1,3 +1,4 @@
+pub mod collections;
 pub mod files;
 pub mod health;
 pub mod realtime;
@@ -14,6 +15,7 @@ use tower_http::cors::{Any, CorsLayer};
 type Config = fn(Router<AppState>) -> Router<AppState>;
 const CONFIGS: &[Config] = &[
     health::config,
+    collections::config,
     files::config,
     records::config,
     realtime::config,

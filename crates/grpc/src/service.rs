@@ -5,6 +5,7 @@ use lazypock_api::auth::password;
 use lazypock_api::{AppState, files};
 use lazypock_core::Error;
 use lazypock_db::logs;
+use lazypock_db::api_keys;
 use lazypock_db::records::ListParams;
 use lazypock_db::settings;
 use lazypock_db::{
@@ -32,6 +33,16 @@ fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
         width: row.width.unwrap_or(0).max(0) as u32,
         height: row.height.unwrap_or(0).max(0) as u32,
         url: files::url("", "", "", &row.filename),
+    }
+}
+
+/// A stored key as the studio sees it: no digest, no raw value.
+fn api_key_to_pb(key: &api_keys::ApiKey) -> pb::ApiKey {
+    pb::ApiKey {
+        id: key.id.clone(),
+        created: key.created.clone(),
+        expires_at: key.expires_at.clone().unwrap_or_default(),
+        revoked: key.revoked,
     }
 }
 
@@ -606,6 +617,54 @@ impl Studio for StudioSvc {
             // End this node's open streams now; other nodes pick it up on restart.
             self.state.realtime.set_enabled(enabled);
             Ok(Response::new(pb::RealtimeSetting { enabled }))
+        }
+        .await
+    }
+
+    async fn list_api_keys(
+        &self,
+        request: Request<pb::ListApiKeysRequest>,
+    ) -> Result<Response<pb::ListApiKeysReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let keys = api_keys::list(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(pb::ListApiKeysReply {
+                items: keys.iter().map(api_key_to_pb).collect(),
+            }))
+        }
+        .await
+    }
+
+    async fn create_api_key(
+        &self,
+        request: Request<pb::CreateApiKeyRequest>,
+    ) -> Result<Response<pb::CreatedApiKey>, Status> {
+        async {
+            self.authorize(&request)?;
+            let days = request.into_inner().expires_in_days;
+            let expires_in_days = (days > 0).then_some(days as i64);
+            let (key, item) = api_keys::create(&self.state.db, expires_in_days)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::CreatedApiKey {
+                key,
+                item: Some(api_key_to_pb(&item)),
+            }))
+        }
+        .await
+    }
+
+    async fn revoke_api_key(
+        &self,
+        request: Request<pb::RevokeApiKeyRequest>,
+    ) -> Result<Response<pb::RevokeApiKeyReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let id = request.into_inner().id;
+            let revoked = api_keys::revoke(&self.state.db, &id)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::RevokeApiKeyReply { revoked }))
         }
         .await
     }

@@ -68,6 +68,9 @@ pub fn run() {
             commands::set_log_retention,
             commands::realtime,
             commands::set_realtime,
+            commands::list_api_keys,
+            commands::create_api_key,
+            commands::revoke_api_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
