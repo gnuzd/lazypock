@@ -1,7 +1,7 @@
 <script lang="ts">
   import { z } from "zod";
   import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
-  import { api, type FileRules } from "$lib/api";
+  import { api, type FileRules, type MailSettings } from "$lib/api";
   import ApiKeys from "$lib/components/ApiKeys.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
@@ -57,7 +57,47 @@
 
   let rules = $state<FileRules | null>(null);
   let realtime = $state<boolean | null>(null);
+  let mail = $state<MailSettings | null>(null);
+  // Port and password are drafts: both are strings in the form, the server takes
+  // a number, and an empty password means "keep the stored one".
+  let mailPort = $state("");
+  let mailPassword = $state("");
   let saving = $state(false);
+
+  async function loadMail() {
+    if (!app.project) return;
+    try {
+      mail = await api.mailSettings(app.project.url);
+      mailPort = String(mail.port);
+      mailPassword = "";
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
+
+  async function saveMail() {
+    if (!app.project || !mail) return;
+    const port = Number(mailPort.trim());
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      toast.error("Port is a whole number between 1 and 65535.");
+      return;
+    }
+    saving = true;
+    try {
+      mail = await api.saveMailSettings(
+        app.project.url,
+        { ...mail, port },
+        mailPassword,
+      );
+      mailPort = String(mail.port);
+      mailPassword = "";
+      toast.success("Mail settings saved.");
+    } catch (cause) {
+      toast.error(String(cause));
+    } finally {
+      saving = false;
+    }
+  }
 
   async function loadRules() {
     if (!app.project) return;
@@ -97,7 +137,10 @@
 
   // The card sits in the Server pane, which may already be open when this mounts.
   $effect(() => {
-    if (app.settingsPane === "server" && app.project) void loadRules();
+    if (app.settingsPane === "server" && app.project) {
+      void loadRules();
+      void loadMail();
+    }
   });
 
   async function copyKey() {
@@ -244,12 +287,65 @@
             </SettingsCard>
           {/if}
         {:else if serverTab === "mail"}
-          <SettingsCard title="Mail" description="SMTP for auth mail and password resets.">
-            <div class="px-5 py-5 text-[12px] leading-5 text-muted-2">
-              Not built yet. Until then set
-              <code class="font-mono text-muted">LAZYPOCK_SMTP_URL</code>; unset logs the token
-              instead.
-            </div>
+          <SettingsCard
+            title="Mail"
+            description="Configure common settings for sending emails — verification and password resets."
+          >
+            {#snippet footer()}
+              <Button disabled={saving || !mail} onclick={() => void saveMail()}>
+                {saving ? "Saving…" : "Save changes"}
+              </Button>
+            {/snippet}
+            {#if mail}
+              <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
+                <label class="min-w-0">
+                  <span class="mb-1 block text-[11px] text-muted-2">Sender name</span>
+                  <Input bind:value={mail.senderName} placeholder="John Doe" />
+                </label>
+                <label class="min-w-0">
+                  <span class="mb-1 block text-[11px] text-muted-2">Sender address</span>
+                  <Input bind:value={mail.senderAddress} placeholder="noreply@example.com" />
+                </label>
+              </div>
+              <label class="flex items-center gap-3 px-5 py-3.5">
+                <input type="checkbox" class="size-4" bind:checked={mail.smtpEnabled} />
+                <span class="text-[13px]">
+                  Use SMTP mail server <span class="text-muted-2">(recommended)</span>
+                </span>
+              </label>
+              {#if mail.smtpEnabled}
+                <div class="grid gap-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <label class="min-w-0">
+                    <span class="mb-1 block text-[11px] text-muted-2">SMTP server host *</span>
+                    <Input bind:value={mail.host} placeholder="smtp.example.com" />
+                  </label>
+                  <label class="min-w-0">
+                    <span class="mb-1 block text-[11px] text-muted-2">Port *</span>
+                    <Input bind:value={mailPort} inputmode="numeric" placeholder="587" />
+                  </label>
+                  <label class="min-w-0">
+                    <span class="mb-1 block text-[11px] text-muted-2">Username</span>
+                    <Input bind:value={mail.username} autocomplete="off" />
+                  </label>
+                  <label class="min-w-0">
+                    <span class="mb-1 block text-[11px] text-muted-2">Password</span>
+                    <Input
+                      bind:value={mailPassword}
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder={mail.hasPassword ? "Stored — leave empty to keep" : ""}
+                    />
+                  </label>
+                </div>
+              {:else}
+                <p class="px-5 py-3.5 text-[12px] leading-5 text-muted-2">
+                  SMTP is off: the token is written to the server log instead of mailed. That is a
+                  development setup only.
+                </p>
+              {/if}
+            {:else}
+              <div class="px-5 py-5 text-[12px] text-muted-2">Loading mail settings…</div>
+            {/if}
           </SettingsCard>
         {:else if serverTab === "keys"}
           <ApiKeys />

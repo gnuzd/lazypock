@@ -23,6 +23,8 @@ service Studio {
   rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply);
   rpc GetFileRules(GetFileRulesRequest) returns (FileRules);
   rpc SetFileRules(SetFileRulesRequest) returns (FileRules);
+  rpc GetMailSettings(GetMailSettingsRequest) returns (MailSettings);
+  rpc SetMailSettings(SetMailSettingsRequest) returns (MailSettings);
   rpc ListLogs(ListLogsRequest) returns (LogsPage);
   rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
   rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
@@ -344,4 +346,25 @@ message RevokeApiKeyRequest {
 
 message RevokeApiKeyReply {
   bool revoked = 1;
+}
+
+/// Outgoing auth mail. The password is written but never read back: only
+/// `has_password` says whether one is stored.
+message MailSettings {
+  string sender_name = 1;
+  string sender_address = 2;
+  /// Off logs the token instead of sending it (development).
+  bool smtp_enabled = 3;
+  string host = 4;
+  int32 port = 5;
+  string username = 6;
+  bool has_password = 7;
+}
+
+message GetMailSettingsRequest {}
+
+message SetMailSettingsRequest {
+  MailSettings settings = 1;
+  /// Empty keeps the stored password.
+  string password = 2;
 }

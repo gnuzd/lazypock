@@ -715,6 +715,79 @@ pub async fn revoke_api_key(
     Ok(reply.revoked)
 }
 
+/// Outgoing auth mail. The password is written but never read back; `hasPassword`
+/// only says whether one is stored.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailSettings {
+    pub sender_name: String,
+    pub sender_address: String,
+    pub smtp_enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub has_password: bool,
+}
+
+fn mail_settings(settings: pb::MailSettings) -> MailSettings {
+    MailSettings {
+        sender_name: settings.sender_name,
+        sender_address: settings.sender_address,
+        smtp_enabled: settings.smtp_enabled,
+        host: settings.host,
+        port: settings.port.max(0) as u16,
+        username: settings.username,
+        has_password: settings.has_password,
+    }
+}
+
+#[tauri::command]
+pub async fn get_mail_settings(
+    client: State<'_, Client>,
+    url: String,
+) -> Result<MailSettings, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetMailSettingsRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_mail_settings(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(mail_settings(reply))
+}
+
+#[tauri::command]
+pub async fn set_mail_settings(
+    client: State<'_, Client>,
+    url: String,
+    settings: MailSettings,
+    password: String,
+) -> Result<MailSettings, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetMailSettingsRequest {
+        settings: Some(pb::MailSettings {
+            sender_name: settings.sender_name,
+            sender_address: settings.sender_address,
+            smtp_enabled: settings.smtp_enabled,
+            host: settings.host,
+            port: settings.port as i32,
+            username: settings.username,
+            has_password: settings.has_password,
+        }),
+        password,
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_mail_settings(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(mail_settings(reply))
+}
+
 /// Who may read and write library uploads; `None` is nobody but the studio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileRules {

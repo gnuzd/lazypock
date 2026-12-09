@@ -95,8 +95,9 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` \| `json` |
 | `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
-| `LAZYPOCK_SMTP_URL` | — | `smtp://user:pass@host:587` for auth mail; unset logs the token instead |
-| `LAZYPOCK_MAIL_FROM` | `lazypock@localhost` | `From:` on auth mail |
+
+Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under
+Server > Mail and stored in the database; with SMTP off the token is logged instead.
 
 ## HTTP API
 

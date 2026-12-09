@@ -29,7 +29,7 @@ pub struct Config {
     pub log_level: LogLevel,
     pub log_format: LogFormat,
 
-    /// End-user auth: sessions, browser origins, outbound mail.
+    /// End-user auth: sessions, browser origins.
     pub auth: AuthConfig,
 }
 
@@ -43,13 +43,6 @@ pub struct AuthConfig {
     /// cookie-authenticated write needs its own origin on this list (that is the
     /// CSRF check: a cross-site page cannot forge the header).
     pub allowed_origins: Vec<String>,
-
-    /// `smtp://user:pass@host:587` for verification and reset mail. Unset logs the
-    /// token instead of mailing it, which is a development setup only.
-    pub smtp_url: Option<String>,
-
-    /// The `From:` address on outgoing auth mail.
-    pub mail_from: String,
 }
 
 impl Default for AuthConfig {
@@ -60,8 +53,6 @@ impl Default for AuthConfig {
                 "http://localhost:1420".to_string(),
                 "http://localhost:5173".to_string(),
             ],
-            smtp_url: None,
-            mail_from: "lazypock@localhost".to_string(),
         }
     }
 }
@@ -92,18 +83,9 @@ impl AuthConfig {
             Err(_) => default.allowed_origins,
         };
 
-        let smtp_url = env::var("LAZYPOCK_SMTP_URL")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty());
-
-        let mail_from = env::var("LAZYPOCK_MAIL_FROM").unwrap_or(default.mail_from);
-
         Ok(AuthConfig {
             session_ttl_days,
             allowed_origins,
-            smtp_url,
-            mail_from,
         })
     }
 

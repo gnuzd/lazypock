@@ -62,6 +62,18 @@ export type FileRules = {
   write: string | null;
 };
 
+/** Outgoing auth mail. The password is written but never read back. */
+export type MailSettings = {
+  senderName: string;
+  senderAddress: string;
+  smtpEnabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  /** Whether a password is stored; the value never leaves the server. */
+  hasPassword: boolean;
+};
+
 export type FileItem = {
   id: string;
   /** The stored name; a record `file` field holds exactly this. */
@@ -212,6 +224,11 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   realtime: (url: string) => invoke<boolean>("realtime", { url }),
   setRealtime: (url: string, enabled: boolean) =>
     invoke<boolean>("set_realtime", { url, enabled }),
+
+  /** Outgoing auth mail; an empty `password` keeps the stored one. */
+  mailSettings: (url: string) => invoke<MailSettings>("get_mail_settings", { url }),
+  saveMailSettings: (url: string, settings: MailSettings, password: string) =>
+    invoke<MailSettings>("set_mail_settings", { url, settings, password }),
 
   /** Keys the SDK generator uses to read the schema. */
   listApiKeys: (url: string) => invoke<ApiKey[]>("list_api_keys", { url }),

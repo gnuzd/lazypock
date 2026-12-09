@@ -14,7 +14,7 @@
 //! read it. `auth-refresh` rotates the token within the same family, so a stolen copy
 //! is worth exactly one request.
 //!
-//! Mail is optional: without `LAZYPOCK_SMTP_URL` the token is logged (development).
+//! Mail is optional: with SMTP off in Studio the token is logged (development).
 
 pub mod limit;
 pub mod mail;
@@ -305,7 +305,7 @@ async fn request_verification(
     )
     .await?;
     mail::send(
-        &state.config.auth,
+        &state.db,
         &user.email,
         "Confirm your email address",
         format!("Your confirmation token is {token}\nIt expires in {OTP_TTL_HOURS} hours."),
@@ -370,7 +370,7 @@ async fn request_password_reset(
         )
         .await?;
         if let Err(e) = mail::send(
-            &state.config.auth,
+            &state.db,
             &email,
             "Reset your password",
             format!("Your password reset token is {token}\nIt expires in {OTP_TTL_HOURS} hours."),

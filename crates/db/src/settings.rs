@@ -15,6 +15,10 @@ pub const FILES: &str = "files";
 /// The `realtime` row: `{"enabled": bool}`, absent means enabled.
 pub const REALTIME: &str = "realtime";
 
+/// The `mail` row: outgoing auth mail. The studio writes it; the API reads it
+/// when a verification or reset token has to be sent.
+pub const MAIL: &str = "mail";
+
 pub async fn get(db: &Db, key: &str) -> Result<Option<Value>> {
     let client = db.conn().await?;
     let row = client
@@ -93,6 +97,85 @@ pub async fn set_realtime_enabled(db: &Db, enabled: bool) -> Result<()> {
     put(db, REALTIME, &json!({ "enabled": enabled })).await
 }
 
+/// Where outgoing auth mail goes. Off by default: with SMTP disabled the token
+/// is logged at `warn`, which is a development setup and nobody else's mail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailSettings {
+    pub sender_name: String,
+    pub sender_address: String,
+    pub smtp_enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// Empty when unset. Stored, never sent back to a client.
+    pub password: String,
+}
+
+impl Default for MailSettings {
+    fn default() -> Self {
+        MailSettings {
+            sender_name: String::new(),
+            sender_address: String::new(),
+            smtp_enabled: false,
+            host: String::new(),
+            port: 587,
+            username: String::new(),
+            password: String::new(),
+        }
+    }
+}
+
+impl MailSettings {
+    pub fn from_value(v: &Value) -> Self {
+        let text = |key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        MailSettings {
+            sender_name: text("senderName"),
+            sender_address: text("senderAddress"),
+            smtp_enabled: v
+                .get("smtpEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            host: text("host"),
+            port: v
+                .get("port")
+                .and_then(Value::as_u64)
+                .and_then(|p| u16::try_from(p).ok())
+                .unwrap_or(587),
+            username: text("username"),
+            password: text("password"),
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({
+            "senderName": self.sender_name,
+            "senderAddress": self.sender_address,
+            "smtpEnabled": self.smtp_enabled,
+            "host": self.host,
+            "port": self.port,
+            "username": self.username,
+            "password": self.password,
+        })
+    }
+}
+
+pub async fn mail(db: &Db) -> Result<MailSettings> {
+    Ok(get(db, MAIL)
+        .await?
+        .as_ref()
+        .map(MailSettings::from_value)
+        .unwrap_or_default())
+}
+
+pub async fn set_mail(db: &Db, settings: &MailSettings) -> Result<()> {
+    put(db, MAIL, &settings.to_value()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +202,22 @@ mod tests {
         assert_eq!(rules.read.as_deref(), Some(""));
         assert_eq!(rules.write.as_deref(), Some("@request.auth.id != ''"));
         assert_eq!(FileRules::from_value(&rules.to_value()), rules);
+    }
+
+    #[test]
+    fn mail_round_trips_and_defaults_to_off() {
+        assert!(!MailSettings::from_value(&json!({})).smtp_enabled);
+        assert_eq!(MailSettings::from_value(&json!({})).port, 587);
+
+        let settings = MailSettings {
+            sender_name: "John Doe".into(),
+            sender_address: "noreply@example.com".into(),
+            smtp_enabled: true,
+            host: "smtp.example.com".into(),
+            port: 465,
+            username: "john".into(),
+            password: "secret".into(),
+        };
+        assert_eq!(MailSettings::from_value(&settings.to_value()), settings);
     }
 }

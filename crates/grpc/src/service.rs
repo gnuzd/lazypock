@@ -23,6 +23,19 @@ fn file_rules(read: Option<String>, write: Option<String>) -> pb::FileRules {
     pb::FileRules { read, write }
 }
 
+/// Outgoing mail as the studio sees it: the password only as a flag.
+fn mail_settings(settings: settings::MailSettings) -> pb::MailSettings {
+    pb::MailSettings {
+        sender_name: settings.sender_name,
+        sender_address: settings.sender_address,
+        smtp_enabled: settings.smtp_enabled,
+        host: settings.host,
+        port: settings.port as i32,
+        username: settings.username,
+        has_password: !settings.password.is_empty(),
+    }
+}
+
 /// A `_files` row as the studio sees it.
 fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
     pb::FileItem {
@@ -520,6 +533,51 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(file_rules(rules.read, rules.write)))
+        }
+        .await
+    }
+
+    async fn get_mail_settings(
+        &self,
+        request: Request<pb::GetMailSettingsRequest>,
+    ) -> Result<Response<pb::MailSettings>, Status> {
+        async {
+            self.authorize(&request)?;
+            let settings = settings::mail(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(mail_settings(settings)))
+        }
+        .await
+    }
+
+    async fn set_mail_settings(
+        &self,
+        request: Request<pb::SetMailSettingsRequest>,
+    ) -> Result<Response<pb::MailSettings>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            let incoming = request.settings.unwrap_or_default();
+            let mut settings = settings::mail(&self.state.db).await.map_err(map_err)?;
+            settings.sender_name = incoming.sender_name;
+            settings.sender_address = incoming.sender_address;
+            settings.smtp_enabled = incoming.smtp_enabled;
+            settings.host = incoming.host;
+            settings.port = u16::try_from(incoming.port).unwrap_or(settings.port);
+            settings.username = incoming.username;
+            if !request.password.is_empty() {
+                settings.password = request.password;
+            }
+            if settings.smtp_enabled
+                && (settings.host.trim().is_empty() || settings.sender_address.trim().is_empty())
+            {
+                return Err(Status::invalid_argument(
+                    "SMTP needs a host and a sender address",
+                ));
+            }
+            settings::set_mail(&self.state.db, &settings)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(mail_settings(settings)))
         }
         .await
     }
