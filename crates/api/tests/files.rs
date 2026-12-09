@@ -9,21 +9,21 @@
 //!
 //! Without a reachable database the test reports and passes, as the records one does.
 
-use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lazypock_api::auth::Auth;
-use lazypock_api::{router, AppState};
-use lazypock_core::log::{LogFormat, LogLevel};
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use lazypock_api::device::Auth;
+use lazypock_api::{AppState, router};
 use lazypock_core::Config;
+use lazypock_core::log::{LogFormat, LogLevel};
 use lazypock_db::migrate;
 use lazypock_db::pool::{Db, DbOptions};
 use lazypock_db::settings;
 use lazypock_db::{
-    records, Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules,
-    SchemaStore,
+    Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
+    records,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
@@ -85,12 +85,13 @@ async fn a_library_upload_lists_and_serves_by_name() {
             files_dir: dir.join("files"),
             log_level: LogLevel::Warn,
             log_format: LogFormat::Text,
+            auth: Default::default(),
         },
         Auth::load(dir.join("devices.json")).unwrap(),
         db.clone(),
         schemas.clone(),
     );
-    let app = router().with_state(state.clone());
+    let app = router(&state.config).with_state(state.clone());
 
     // Nobody but the studio, until a rule says otherwise: the default of both rules.
     let (status, body) = upload(&app, "photo.png", "image/png").await;

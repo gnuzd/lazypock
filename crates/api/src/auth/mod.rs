@@ -1,0 +1,409 @@
+//! End-user auth: email + password, sessions, and the email-token flows.
+//!
+//! This is deliberately *not* [`crate::device`], which authenticates the studio's
+//! enrolled key over a nonce signature. The two share nothing: a device token lives in
+//! memory and lasts minutes, a user session lives in `_sessions` and lasts days.
+//!
+//! Sign-in is the only place a password is checked, and the only way a session is
+//! minted. Sign-up is not an endpoint: it is a `create` on an auth collection with a
+//! `password` field, so `createRule` decides who may register (see
+//! [`crate::routes::records`]).
+//!
+//! Sessions are opaque tokens. The database stores SHA-256 of the token, never the
+//! token, and a browser also gets it as an `HttpOnly` cookie so a page script cannot
+//! read it. `auth-refresh` rotates the token within the same family, so a stolen copy
+//! is worth exactly one request.
+//!
+//! Mail is optional: without `LAZYPOCK_SMTP_URL` the token is logged (development).
+
+pub mod limit;
+pub mod mail;
+pub mod password;
+pub mod session;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use lazypock_core::{AuthConfig, Error};
+use lazypock_db::Collection;
+use lazypock_db::auth as db_auth;
+use lazypock_db::records;
+
+use crate::error::{ApiResult, ok, too_many_requests};
+use crate::extract::{Caller, User};
+use crate::state::AppState;
+
+/// How long a verification or reset token stays good for.
+const OTP_TTL_HOURS: i64 = 24;
+
+pub fn config(r: Router<AppState>) -> Router<AppState> {
+    r.route(
+        "/api/collections/{collection}/auth-with-password",
+        post(with_password),
+    )
+    .route("/api/collections/{collection}/auth-refresh", post(refresh))
+    .route(
+        "/api/collections/{collection}/auth-sign-out",
+        post(sign_out),
+    )
+    .route("/api/collections/{collection}/auth-session", get(current))
+    .route(
+        "/api/collections/{collection}/auth-request-verification",
+        post(request_verification),
+    )
+    .route(
+        "/api/collections/{collection}/auth-confirm-verification",
+        post(confirm_verification),
+    )
+    .route(
+        "/api/collections/{collection}/auth-request-password-reset",
+        post(request_password_reset),
+    )
+    .route(
+        "/api/collections/{collection}/auth-confirm-password-reset",
+        post(confirm_password_reset),
+    )
+}
+
+/// A session lasts as long as configured; nothing else reads this.
+fn ttl(config: &AuthConfig) -> i64 {
+    (config.session_ttl_days as i64) * 24 * 3600
+}
+
+/// The auth collection behind a path segment. A base collection has no end users, so
+/// every route here answers the same 404 as an unknown name.
+fn collection(state: &AppState, name: &str) -> ApiResult<Arc<Collection>> {
+    let c = state
+        .schemas
+        .get(name)
+        .ok_or_else(|| Error::NotFound(format!("collection {name:?}")))?;
+    if !c.ty.is_auth() {
+        return Err(Error::NotFound(format!("collection {name:?} has no end users")).into());
+    }
+    Ok(c)
+}
+
+/// The record as the owner reads it: the body of every successful auth response, with
+/// credentials already omitted by the column list.
+async fn record(state: &AppState, c: &Collection, id: &str) -> ApiResult<Value> {
+    let conn = state.db.conn().await?;
+    Ok(records::view(&**conn, c, id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")))?)
+}
+
+fn user_agent(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// `{token, record}`, plus the cookie a browser client keeps.
+fn signed_in(state: &AppState, token: &str, record: Value, headers: &HeaderMap) -> Response {
+    let mut response = ok(json!({ "token": token, "record": record })).into_response();
+    let cookie = session::cookie(token, ttl(&state.config.auth), session::is_secure(headers));
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, parse_header(&cookie));
+    response
+}
+
+/// A value we build ourselves: it is header-safe unless a configured origin or cookie
+/// name contains control characters, which the parse would reject.
+fn parse_header(value: &str) -> header::HeaderValue {
+    header::HeaderValue::from_str(value).unwrap_or_else(|_| header::HeaderValue::from_static(""))
+}
+
+#[derive(Deserialize)]
+struct PasswordSignIn {
+    /// PocketBase calls it `identity`; older clients call it `email`.
+    #[serde(default)]
+    identity: String,
+    #[serde(default)]
+    email: String,
+    password: String,
+}
+
+/// Sign in with an email and a password.
+async fn with_password(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<PasswordSignIn>,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    let identity = if body.identity.trim().is_empty() {
+        body.email.trim().to_string()
+    } else {
+        body.identity.trim().to_string()
+    };
+    if identity.is_empty() {
+        return Err(Error::BadRequest("an email (identity) is required".into()).into());
+    }
+
+    let ip = session::client_ip(&headers);
+    if let Err(retry) = state.limits.check(&identity, ip.as_deref()) {
+        return Ok(too_many_requests(
+            retry,
+            "too many sign-in attempts; try again later",
+        ));
+    }
+
+    // An unknown email and a wrong password must cost the same and say the same.
+    let found = {
+        let conn = state.db.conn().await?;
+        db_auth::find_by_email(&**conn, &c, &identity).await?
+    };
+    let (id, matched) = match found {
+        Some((id, stored)) if !stored.is_empty() => {
+            let matched = password::verify(body.password.clone(), stored).await;
+            (Some(id), matched)
+        }
+        _ => {
+            password::verify_dummy(body.password.clone()).await;
+            (None, false)
+        }
+    };
+    let Some(id) = id.filter(|_| matched) else {
+        return Err(Error::Unauthorized("invalid email or password".into()).into());
+    };
+    state.limits.forgive(&identity);
+
+    let token = session::token();
+    db_auth::issue_session(
+        &state.db,
+        &c.id,
+        &id,
+        &session::hash(&token),
+        &session::family(),
+        ttl(&state.config.auth),
+        ip.as_deref(),
+        user_agent(&headers).as_deref(),
+    )
+    .await?;
+
+    let record = record(&state, &c, &id).await?;
+    Ok(signed_in(&state, &token, record, &headers))
+}
+
+/// Trade a live session for a fresh token in the same family.
+async fn refresh(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    let user = own_account(&caller, &c)?;
+
+    let token = session::token();
+    let rotated = db_auth::rotate_session(
+        &state.db,
+        &user.token_hash,
+        &session::hash(&token),
+        ttl(&state.config.auth),
+    )
+    .await?;
+    let Some(row) = rotated else {
+        return Err(Error::Unauthorized("the session has expired; sign in again".into()).into());
+    };
+
+    let record = record(&state, &c, &row.record_id).await?;
+    Ok(signed_in(&state, &token, record, &headers))
+}
+
+/// Sign out. Always 204, even when the token was already dead: the cookie is cleared
+/// either way, and a failed sign-out must not keep the browser holding a token.
+async fn sign_out(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    collection(&state, &name)?;
+    if let Some(user) = caller.user() {
+        db_auth::revoke_session(&state.db, &user.token_hash).await?;
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let cookie = session::clear_cookie(session::is_secure(&headers));
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, parse_header(&cookie));
+    Ok(response)
+}
+
+/// The signed-in record, for a client that reloaded and still has its token.
+async fn current(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+) -> ApiResult<axum::Json<Value>> {
+    let c = collection(&state, &name)?;
+    let user = own_account(&caller, &c)?;
+    Ok(ok(json!({ "record": user.record })))
+}
+
+/// The signed-in user, if this request has one for *this* collection.
+fn own_account<'a>(caller: &'a Caller, c: &Collection) -> ApiResult<&'a User> {
+    match caller.user() {
+        Some(user) if user.collection.id == c.id => Ok(user),
+        _ => Err(Error::Unauthorized("sign in to this collection first".into()).into()),
+    }
+}
+
+#[derive(Deserialize)]
+struct TokenBody {
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct EmailBody {
+    #[serde(default)]
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct ResetBody {
+    token: String,
+    password: String,
+    #[serde(rename = "passwordConfirm", default)]
+    password_confirm: String,
+}
+
+/// Mail a confirmation token to the signed-in account's address.
+async fn request_verification(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+) -> ApiResult<StatusCode> {
+    let c = collection(&state, &name)?;
+    let user = own_account(&caller, &c)?;
+    if user.record.get("verified").and_then(Value::as_bool) == Some(true) {
+        return Err(Error::BadRequest("this email is already verified".into()).into());
+    }
+    if user.email.is_empty() {
+        return Err(Error::BadRequest("this account has no email address".into()).into());
+    }
+
+    let token = session::token();
+    db_auth::issue_otp(
+        &state.db,
+        &c.id,
+        &user.id,
+        db_auth::VERIFICATION,
+        &session::hash(&token),
+        &user.email,
+        OTP_TTL_HOURS,
+    )
+    .await?;
+    mail::send(
+        &state.config.auth,
+        &user.email,
+        "Confirm your email address",
+        format!("Your confirmation token is {token}\nIt expires in {OTP_TTL_HOURS} hours."),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Spend a confirmation token. Works without a session: the token is the proof.
+async fn confirm_verification(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    axum::Json(body): axum::Json<TokenBody>,
+) -> ApiResult<StatusCode> {
+    let c = collection(&state, &name)?;
+    let token = session::hash(body.token.trim());
+    let confirmed = db_auth::confirm_verification(&state.db, &c, &token, OTP_TTL_HOURS).await?;
+    confirmed.ok_or_else(|| Error::Validation("invalid or expired token".into()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Mail a reset token. The answer never says whether the address exists: 204 either
+/// way, so this cannot be used to enumerate accounts.
+async fn request_password_reset(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<EmailBody>,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    if !c.allow_password_reset() {
+        return Err(
+            Error::Forbidden("password reset is disabled for this collection".into()).into(),
+        );
+    }
+    let email = body.email.trim().to_string();
+    if email.is_empty() {
+        return Err(Error::BadRequest("an email is required".into()).into());
+    }
+    let ip = session::client_ip(&headers);
+    if let Err(retry) = state.limits.check(&email, ip.as_deref()) {
+        return Ok(too_many_requests(
+            retry,
+            "too many reset requests; try again later",
+        ));
+    }
+
+    let found = {
+        let conn = state.db.conn().await?;
+        db_auth::find_by_email(&**conn, &c, &email).await?
+    };
+    if let Some((id, _)) = found {
+        let token = session::token();
+        db_auth::issue_otp(
+            &state.db,
+            &c.id,
+            &id,
+            db_auth::PASSWORD_RESET,
+            &session::hash(&token),
+            &email,
+            OTP_TTL_HOURS,
+        )
+        .await?;
+        if let Err(e) = mail::send(
+            &state.config.auth,
+            &email,
+            "Reset your password",
+            format!("Your password reset token is {token}\nIt expires in {OTP_TTL_HOURS} hours."),
+        )
+        .await
+        {
+            // The caller learns nothing; the operator must.
+            tracing::error!(error = %e, "could not mail a password reset");
+        }
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Spend a reset token: set the new password and end every session of the account.
+async fn confirm_password_reset(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    axum::Json(body): axum::Json<ResetBody>,
+) -> ApiResult<StatusCode> {
+    let c = collection(&state, &name)?;
+    if !c.allow_password_reset() {
+        return Err(
+            Error::Forbidden("password reset is disabled for this collection".into()).into(),
+        );
+    }
+    if body.password != body.password_confirm {
+        return Err(Error::Validation("the passwords do not match".into()).into());
+    }
+    password::check(&body.password)?;
+
+    let stored = password::hash(body.password).await?;
+    let token = session::hash(body.token.trim());
+    let reset = db_auth::reset_password(&state.db, &c, &token, &stored, OTP_TTL_HOURS).await?;
+    reset.ok_or_else(|| Error::Validation("invalid or expired token".into()))?;
+    Ok(StatusCode::NO_CONTENT)
+}

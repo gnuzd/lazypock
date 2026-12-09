@@ -50,8 +50,8 @@
       .then((days) => (retention = days))
       .catch(() => {});
     // The server writes logs from every request, so the page catches up quietly.
-    const timer = setInterval(() => void load(true), 5_000);
-    return () => clearInterval(timer);
+    // const timer = setInterval(() => void load(true), 5_000);
+    // return () => clearInterval(timer);
   });
 
   async function clean(days: number) {
@@ -189,10 +189,7 @@
               <td class="py-2 pr-6 pl-2 text-muted">{time(row.created)}</td>
             </tr>
             {#if expanded === row.id}
-              <tr
-                transition:slide
-                class="border-b border-base-300/60 bg-base-200/60"
-              >
+              <tr class="border-b border-base-300/60 bg-base-200/60">
                 <td colspan="7" class="px-6 py-3">
                   <dl
                     class="grid grid-cols-[110px_1fr] gap-x-4 gap-y-1.5 text-[11px]"

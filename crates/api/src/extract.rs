@@ -1,15 +1,30 @@
-//! Who is calling the admin API.
+//! Who is calling the API.
 //!
-//! The only role today is the enrolled superuser device (the studio): a
-//! short-lived bearer token obtained by signing a nonce (see [`crate::auth`]).
-//! A record-level caller — anonymous or a logged-in user of an auth collection
-//! — has no path in yet; when it lands, it goes here next to [`Superuser`].
+//! Two kinds of caller, and they never overlap:
+//! - [`Superuser`]: the enrolled studio device, a short-lived bearer token obtained by
+//!   signing a nonce (see [`crate::device`]). Never a cookie, never an end user.
+//! - [`Caller`]: an end user of an auth collection, or nobody. A session token is
+//!   looked up in `_sessions`, the record is read as the owner, and the visible
+//!   columns become the `@request.auth.*` claims the rules speak about.
+//!
+//! A user token presented for a collection it was not minted for is no identity
+//! there — [`Caller::context`] decides that per request, because the route knows which
+//! collection it is serving.
 
-use crate::error::ApiError;
-use crate::state::AppState;
+use std::sync::Arc;
+
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
+use serde_json::Value;
+
 use lazypock_core::Error;
+use lazypock_db::auth as db_auth;
+use lazypock_db::records;
+use lazypock_db::{Collection, RequestContext};
+
+use crate::auth::session;
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
 
 /// A verified superuser session. `0` is the id of the device that signed in.
 #[derive(Debug, Clone)]
@@ -32,4 +47,112 @@ impl FromRequestParts<AppState> for Superuser {
             .ok_or_else(|| Error::Unauthorized("a bearer token is required".into()))?;
         Ok(Superuser(state.auth.verify_session(token)?))
     }
+}
+
+/// A signed-in end user.
+#[derive(Debug, Clone)]
+pub struct User {
+    /// The auth collection the token was minted for.
+    pub collection: Arc<Collection>,
+    pub id: String,
+    pub email: String,
+    /// The record as the owner sees it: the source of `@request.auth.*`.
+    pub record: Value,
+    pub claims: String,
+    /// The presented token's hash, so the handler can revoke or rotate *this* session.
+    pub token_hash: String,
+}
+
+impl User {
+    fn context(&self) -> RequestContext {
+        RequestContext::authenticated(
+            self.id.clone(),
+            self.email.clone(),
+            self.collection.id.clone(),
+            self.collection.name.as_str(),
+        )
+        .with_auth_claims(self.claims.clone())
+    }
+}
+
+/// The caller of a record-level request: an end user, or nobody.
+#[derive(Debug, Clone)]
+pub enum Caller {
+    Anonymous,
+    User(User),
+}
+
+impl Caller {
+    /// The context for a request against `c`. A token minted for one auth collection
+    /// is not an identity on another, so a mismatch falls back to anonymous and the
+    /// collection's rules decide — exactly as if no token had been sent.
+    pub fn context(&self, c: &Collection) -> RequestContext {
+        match self {
+            Caller::Anonymous => RequestContext::anonymous(),
+            Caller::User(u) if u.collection.id == c.id => u.context(),
+            Caller::User(_) => RequestContext::anonymous(),
+        }
+    }
+
+    pub fn user(&self) -> Option<&User> {
+        match self {
+            Caller::User(u) => Some(u),
+            Caller::Anonymous => None,
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for Caller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Some(presented) = session::credentials(&parts.headers) else {
+            return Ok(Caller::Anonymous);
+        };
+        // A cookie is sent by the browser on its own, so a write has to prove the
+        // request came from a page we served. A bearer token is proof by itself.
+        if presented.from_cookie
+            && session::is_write(&parts.method)
+            && !session::origin_allowed(&parts.headers, &state.config.auth)
+        {
+            return Err(
+                Error::Forbidden("this origin may not write with a session cookie".into()).into(),
+            );
+        }
+        session_of(state, &presented.token).await
+    }
+}
+
+/// Resolve a raw session token to its user; a stale token is a 401, not an anonymous
+/// request, so the client knows to drop it.
+pub async fn session_of(state: &AppState, token: &str) -> ApiResult<Caller> {
+    let row = db_auth::session(&state.db, &session::hash(token))
+        .await?
+        .ok_or_else(|| Error::Unauthorized("the session has expired; sign in again".into()))?;
+    let collection = state.schemas.get(&row.collection).ok_or_else(|| {
+        Error::Unauthorized("the auth collection this session belongs to is gone".into())
+    })?;
+    if !collection.ty.is_auth() {
+        return Err(Error::Unauthorized("this collection has no end users".into()).into());
+    }
+    let conn = state.db.conn().await?;
+    let record = records::view(&**conn, &collection, &row.record_id)
+        .await?
+        .ok_or_else(|| Error::Unauthorized("this account no longer exists".into()))?;
+
+    Ok(Caller::User(User {
+        id: row.record_id.clone(),
+        email: record
+            .get("email")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        claims: record.to_string(),
+        record,
+        token_hash: session::hash(token),
+        collection,
+    }))
 }

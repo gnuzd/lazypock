@@ -190,6 +190,9 @@ message UpdateCollectionRequest {
   // Type and flags of an existing field are ignored (a column type cannot
   // change in place); set them on the field when it is added.
   optional FieldList fields = 4;
+  // The collection's whole `options` object, replacing what is stored. Omitted
+  // keeps it, which is what an editor that only touched fields wants.
+  optional string options_json = 5;
 }
 
 message FieldList {

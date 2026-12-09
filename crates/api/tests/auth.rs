@@ -1,0 +1,601 @@
+//! Live test for end-user auth: sign-up, sign-in, session, refresh, sign-out, and the
+//! two emailed-token flows, all through the router.
+//!
+//! Needs a Postgres to play with and empties `public`, so point it at a scratch
+//! database:
+//!
+//! ```sh
+//! docker run -d --name lazypock-test-db -p 55432:5432 \
+//!   -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=lazypock_test postgres:16-alpine
+//! cargo test -p lazypock-api --test auth
+//! ```
+//!
+//! Without a reachable database the test reports and passes, so `cargo test`
+//! still works on a machine that has no Postgres.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use lazypock_api::device::Auth;
+use lazypock_api::{AppState, router};
+use lazypock_core::Config;
+use lazypock_core::log::{LogFormat, LogLevel};
+use lazypock_db::auth as db_auth;
+use lazypock_db::pool::{Db, DbOptions};
+use lazypock_db::{
+    Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
+    migrate, records,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
+
+fn url() -> String {
+    std::env::var("LAZYPOCK_TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string())
+}
+
+fn rules(text: Value) -> Rules {
+    serde_json::from_value(text).unwrap()
+}
+
+#[tokio::test]
+async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+
+    let schemas = SchemaStore::new(db.clone());
+    let mut users = Collection::new("users", CollectionType::Auth).unwrap();
+    users.fields = vec![Field::new("name", FieldType::Text).unwrap()];
+    let users = schemas.create(&users).await.unwrap();
+    // Anyone may register; only a signed-in user may read the collection, and only of
+    // their own row may they change anything.
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({
+                "createRule": "",
+                "listRule": "@request.auth.id != ''",
+                "viewRule": "@request.auth.id != ''",
+                "updateRule": "@request.auth.id = id",
+                "deleteRule": "@request.auth.id = id",
+            })),
+        )
+        .await
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lazypock-api-auth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.config).with_state(state);
+
+    // Sign-up: a create with a password, answered with the record and no credential.
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "ada@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "correct horse",
+            "name": "Ada",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_up.status, StatusCode::OK);
+    assert_eq!(signed_up.body["data"]["name"], json!("Ada"));
+    assert!(signed_up.body.to_string().find("password_hash").is_none());
+    let ada = signed_up.body["data"]["id"].as_str().unwrap().to_string();
+
+    // The same address cannot be registered twice.
+    let duplicate = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "ADA@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "correct horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
+
+    // A mismatched confirmation is refused before anything is written.
+    let mismatch = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "grace@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "wrong horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(mismatch.status, StatusCode::BAD_REQUEST);
+
+    // A second account, for the rules below.
+    let grace = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "grace@example.test",
+            "password": "another horse",
+            "name": "Grace",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(grace.status, StatusCode::OK);
+    let grace = grace.body["data"]["id"].as_str().unwrap().to_string();
+
+    // Sign-in: the wrong password and an unknown address answer the same.
+    let wrong = sign_in(&app, "ada@example.test", "correct hors").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let unknown = sign_in(&app, "nobody@example.test", "correct horse").await;
+    assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
+
+    let signed_in = sign_in(&app, "ada@example.test", "correct horse").await;
+    assert_eq!(signed_in.status, StatusCode::OK);
+    let token = signed_in.body["data"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(signed_in.body["data"]["record"]["id"], json!(ada));
+    // A browser keeps the token as a cookie it cannot script.
+    let cookie = signed_in.cookie.expect("a sign-in sets a cookie");
+    assert!(cookie.contains("HttpOnly"), "{cookie}");
+    assert!(cookie.contains("SameSite=Lax"), "{cookie}");
+
+    // The session names the record.
+    let session = call(
+        &app,
+        "GET",
+        "/api/collections/users/auth-session",
+        None,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(session.status, StatusCode::OK);
+    assert_eq!(session.body["data"]["record"]["id"], json!(ada));
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            None
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Signed in, the list rule lets this account see the collection.
+    let listed = call(
+        &app,
+        "GET",
+        "/api/collections/users/records",
+        None,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["data"]["totalItems"], json!(2));
+    // Anonymous, the rule admits no row: the list is empty rather than refused, the
+    // same way a single hidden row is a 404.
+    let anonymous = call(&app, "GET", "/api/collections/users/records", None, None).await;
+    assert_eq!(anonymous.status, StatusCode::OK);
+    assert_eq!(anonymous.body["data"]["totalItems"], json!(0));
+
+    // `@request.auth.id = id`: own row yes, someone else's no.
+    let own = call(
+        &app,
+        "PATCH",
+        &format!("/api/collections/users/records/{ada}"),
+        Some(json!({"name": "Ada L."})),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(own.status, StatusCode::OK);
+    assert_eq!(own.body["data"]["name"], json!("Ada L."));
+    let other = call(
+        &app,
+        "PATCH",
+        &format!("/api/collections/users/records/{grace}"),
+        Some(json!({"name": "not mine"})),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+
+    // Refresh rotates the token: the presented one stops working.
+    let refreshed = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-refresh",
+        None,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(refreshed.status, StatusCode::OK);
+    let fresh = refreshed.body["data"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(fresh, token);
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&token)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Sign-out ends the session for good.
+    let signed_out = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-sign-out",
+        None,
+        Some(&fresh),
+    )
+    .await;
+    assert_eq!(signed_out.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&fresh)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Requesting a reset answers the same for a known and an unknown address.
+    for email in ["ada@example.test", "nobody@example.test"] {
+        let asked = call(
+            &app,
+            "POST",
+            "/api/collections/users/auth-request-password-reset",
+            Some(json!({ "email": email })),
+            None,
+        )
+        .await;
+        assert_eq!(asked.status, StatusCode::NO_CONTENT);
+    }
+
+    // The mail is off in this test, so the token is minted here; the confirm half is
+    // what the endpoint must get right.
+    let reset = "reset-token-for-the-test";
+    db_auth::issue_otp(
+        &db,
+        &users.id,
+        &ada,
+        db_auth::PASSWORD_RESET,
+        &lazypock_api::auth::session::hash(reset),
+        "ada@example.test",
+        24,
+    )
+    .await
+    .unwrap();
+    let confirmed = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-confirm-password-reset",
+        Some(json!({
+            "token": reset,
+            "password": "a brand new horse",
+            "passwordConfirm": "a brand new horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(confirmed.status, StatusCode::NO_CONTENT);
+    // Spent, so a second attempt fails.
+    let replay = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-confirm-password-reset",
+        Some(json!({
+            "token": reset,
+            "password": "another horse entirely",
+            "passwordConfirm": "another horse entirely",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::BAD_REQUEST);
+
+    // The old password is gone, the new one works.
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "correct horse")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "a brand new horse")
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    // A verification token from another flow cannot reset a password, and vice versa.
+    let wrong_flow = "verification-token-for-the-test";
+    db_auth::issue_otp(
+        &db,
+        &users.id,
+        &ada,
+        db_auth::VERIFICATION,
+        &lazypock_api::auth::session::hash(wrong_flow),
+        "ada@example.test",
+        24,
+    )
+    .await
+    .unwrap();
+    let refused = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-confirm-password-reset",
+        Some(json!({
+            "token": wrong_flow,
+            "password": "yet another horse",
+            "passwordConfirm": "yet another horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+    // Verifying an address marks the record, and only that flow spends the token.
+    let verified = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-confirm-verification",
+        Some(json!({ "token": wrong_flow })),
+        None,
+    )
+    .await;
+    assert_eq!(verified.status, StatusCode::NO_CONTENT);
+    let conn = db.conn().await.unwrap();
+    let rows = conn
+        .query_typed(
+            "select \"verified\" from \"users\" where \"id\" = $1::text",
+            &[(&ada, tokio_postgres::types::Type::TEXT)],
+        )
+        .await
+        .unwrap();
+    assert!(rows.first().unwrap().get::<_, bool>(0));
+    drop(conn);
+
+    // An unknown collection is a 404, like anywhere else.
+    let missing = call(
+        &app,
+        "POST",
+        "/api/collections/nope/auth-with-password",
+        Some(json!({"email": "ada@example.test", "password": "a brand new horse"})),
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // The Studio creates an account as the owner, with an email and no password: a
+    // password is only ever set by the account holder, by signing up or by resetting.
+    let invited = records::create_as(
+        &db,
+        &users,
+        &RequestContext::owner(),
+        &json!({"email": "invited@example.test"}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(invited["email"], "invited@example.test");
+    assert!(invited.get("password_hash").is_none());
+
+    // The two switches an admin owns: the owner sees and sets them, a client cannot.
+    let invited_id = invited["id"].as_str().unwrap();
+    let verified = records::update_as(
+        &db,
+        &users,
+        &RequestContext::owner(),
+        invited_id,
+        &json!({"verified": true, "emailVisibility": true}),
+        &[],
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(verified["verified"], true);
+    assert_eq!(verified["emailVisibility"], true);
+    let self_served = records::create_as(
+        &db,
+        &users,
+        &RequestContext::anonymous(),
+        &json!({"email": "sneaky@example.test", "verified": true}),
+        &[],
+    )
+    .await;
+    let refused = match self_served {
+        Ok(_) => panic!("a client must not set `verified`"),
+        Err(e) => e.to_string(),
+    };
+    assert!(refused.contains("not a field you can set"), "{refused}");
+
+    // The collection's switches close a door each, without touching its rules.
+    let users_ident = Ident::new("users").unwrap();
+    schemas
+        .set_options(&users_ident, &json!({"allowSignup": false}))
+        .await
+        .unwrap();
+    let closed = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "newcomer@example.test",
+            "password": "another horse",
+            "passwordConfirm": "another horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(closed.status, StatusCode::FORBIDDEN);
+
+    schemas
+        .set_options(&users_ident, &json!({"allowPasswordReset": false}))
+        .await
+        .unwrap();
+    let asked = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-request-password-reset",
+        Some(json!({"email": "grace@example.test"})),
+        None,
+    )
+    .await;
+    assert_eq!(asked.status, StatusCode::FORBIDDEN);
+    let confirmed = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-confirm-password-reset",
+        Some(json!({
+            "token": "any-token",
+            "password": "another horse",
+            "passwordConfirm": "another horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(confirmed.status, StatusCode::FORBIDDEN);
+
+    // Too many failures for one address is a 429, and it holds even for the right
+    // password: the block is on the address, not on the attempt.
+    let mut last = StatusCode::OK;
+    for _ in 0..12 {
+        last = sign_in(&app, "ada@example.test", "wrong horse")
+            .await
+            .status;
+        if last == StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "a brand new horse")
+            .await
+            .status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Another account is untouched: the counter is per address, not per node.
+    assert_eq!(
+        sign_in(&app, "grace@example.test", "another horse")
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn sign_in(app: &Router, email: &str, password: &str) -> Answer {
+    call(
+        app,
+        "POST",
+        "/api/collections/users/auth-with-password",
+        Some(json!({ "email": email, "password": password })),
+        None,
+    )
+    .await
+}
+
+struct Answer {
+    status: StatusCode,
+    body: Value,
+    cookie: Option<String>,
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+) -> Answer {
+    let mut request = Request::builder().method(method).uri(path);
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let request = match body {
+        Some(body) => request
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    }
+    .unwrap();
+
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let cookie = cookie(response.headers());
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        cookie,
+    }
+}
+
+fn cookie(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}

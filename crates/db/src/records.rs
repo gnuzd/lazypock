@@ -8,7 +8,7 @@ use crate::error::PgExt;
 use crate::filter::{self, Mode};
 use crate::params::query_values;
 use crate::pool::Db;
-use crate::rls::{self, Action, RequestContext};
+use crate::rls::{self, Action, RequestContext, Role};
 use crate::schema::Collection;
 use crate::sort;
 use crate::types::CollectionType;
@@ -135,6 +135,24 @@ pub async fn list<C: GenericClient>(
     })
 }
 
+/// The owner (the Studio) also sees and sets the auth columns the template hides from
+/// everybody else — `verified` and `emailVisibility`. Nothing else changes: an
+/// anonymous or signed-in caller still has no such column to read or write.
+fn for_owner<'a>(c: &'a Collection, ctx: &RequestContext) -> std::borrow::Cow<'a, Collection> {
+    if ctx.role != Role::Owner || !c.ty.is_auth() {
+        return std::borrow::Cow::Borrowed(c);
+    }
+    let mut owned = c.clone();
+    for f in &mut owned.fields {
+        if matches!(f.name.as_str(), "verified" | "emailVisibility")
+            && let Some(options) = f.options.as_object_mut()
+        {
+            options.remove("hidden");
+        }
+    }
+    std::borrow::Cow::Owned(owned)
+}
+
 /// Convenience: one connection, one transaction, the right role and action.
 pub async fn list_as(
     db: &Db,
@@ -142,6 +160,8 @@ pub async fn list_as(
     ctx: &RequestContext,
     p: &ListParams<'_>,
 ) -> Result<Page> {
+    let c = for_owner(c, ctx);
+    let c = c.as_ref();
     let mut conn = db.conn().await?;
     let tx = rls::begin(&mut conn, &ctx.clone().with_action(Action::List)).await?;
     let page = list(&tx, c, p).await?;
@@ -226,7 +246,10 @@ fn allowed_value(f: &Field, name: &str, value: &str) -> Result<()> {
 }
 
 fn option_string<'a>(f: &'a Field, key: &str) -> Option<&'a str> {
-    f.options.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+    f.options
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn option_list<'a>(f: &'a Field, key: &str) -> Vec<&'a str> {
@@ -240,9 +263,9 @@ fn option_list<'a>(f: &'a Field, key: &str) -> Vec<&'a str> {
 /// `host` against `exceptDomains` / `onlyDomains`; `onlyDomains` wins.
 fn domain_allowed(f: &Field, host: &str) -> bool {
     let listed = |entries: &[&str]| {
-        entries.iter().any(|domain| {
-            host == *domain || host.ends_with(&format!(".{domain}"))
-        })
+        entries
+            .iter()
+            .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
     };
     let only = option_list(f, "onlyDomains");
     if !only.is_empty() {
@@ -290,7 +313,11 @@ pub fn generate(pattern: &str) -> String {
             continue;
         }
         let start = i + 1;
-        let Some(end) = chars[start..].iter().position(|c| *c == ']').map(|p| p + start) else {
+        let Some(end) = chars[start..]
+            .iter()
+            .position(|c| *c == ']')
+            .map(|p| p + start)
+        else {
             out.push(chars[i]);
             i += 1;
             continue;
@@ -563,7 +590,10 @@ fn geo_point(name: &str, v: &Value) -> Result<String> {
         .get("coordinates")
         .and_then(Value::as_array)
         .ok_or_else(wrong)?;
-    let (Some(lon), Some(lat)) = (coords.first().and_then(Value::as_f64), coords.get(1).and_then(Value::as_f64)) else {
+    let (Some(lon), Some(lat)) = (
+        coords.first().and_then(Value::as_f64),
+        coords.get(1).and_then(Value::as_f64),
+    ) else {
         return Err(wrong());
     };
     if coords.len() != 2 || !(-180.0..=180.0).contains(&lon) || !(-90.0..=90.0).contains(&lat) {
@@ -620,8 +650,7 @@ async fn check_refs(
                     return Err(bad(format!("{name}: no file {value:?}")));
                 };
                 if !file.collection.is_empty()
-                    && (file.collection != c.name.as_str()
-                        || Some(file.record.as_str()) != id)
+                    && (file.collection != c.name.as_str() || Some(file.record.as_str()) != id)
                 {
                     return Err(bad(format!(
                         "{name}: {value:?} belongs to another record; upload a copy"
@@ -771,7 +800,12 @@ pub async fn create(
             continue;
         }
         cols.push(f.name.quoted());
-        push_value(&mut marks, &mut params, Some(generate(pattern)), cast_for(f));
+        push_value(
+            &mut marks,
+            &mut params,
+            Some(generate(pattern)),
+            cast_for(f),
+        );
     }
     for (name, value) in extra {
         cols.push(format!("\"{}\"", name.replace('"', "")));
@@ -931,7 +965,8 @@ pub async fn view_as(
     ctx: &RequestContext,
     id: &str,
 ) -> Result<Option<Value>> {
-    in_tx!(db, ctx, Action::View, |tx| view(&tx, c, id))
+    let c = for_owner(c, ctx);
+    in_tx!(db, ctx, Action::View, |tx| view(&tx, c.as_ref(), id))
 }
 
 /// [`view_as`] returning only `fields`.
@@ -942,7 +977,13 @@ pub async fn view_select_as(
     id: &str,
     fields: Option<&str>,
 ) -> Result<Option<Value>> {
-    in_tx!(db, ctx, Action::View, |tx| view_with(&tx, c, id, fields))
+    let c = for_owner(c, ctx);
+    in_tx!(db, ctx, Action::View, |tx| view_with(
+        &tx,
+        c.as_ref(),
+        id,
+        fields
+    ))
 }
 
 pub async fn create_as(
@@ -952,7 +993,14 @@ pub async fn create_as(
     body: &Value,
     extra: &[Extra<'_>],
 ) -> Result<Value> {
-    in_tx!(db, ctx, Action::Write, |tx| create(db, &tx, c, body, extra))
+    let c = for_owner(c, ctx);
+    in_tx!(db, ctx, Action::Write, |tx| create(
+        db,
+        &tx,
+        c.as_ref(),
+        body,
+        extra
+    ))
 }
 
 pub async fn update_as(
@@ -963,8 +1011,14 @@ pub async fn update_as(
     body: &Value,
     extra: &[Extra<'_>],
 ) -> Result<Option<Value>> {
+    let c = for_owner(c, ctx);
     in_tx!(db, ctx, Action::Update, |tx| update(
-        db, &tx, c, id, body, extra
+        db,
+        &tx,
+        c.as_ref(),
+        id,
+        body,
+        extra
     ))
 }
 
@@ -999,11 +1053,31 @@ mod write_tests {
                 json!({"values": ["a", "b"]}),
             ),
             field("code", FieldType::Text, false, json!({"min": 2, "max": 4})),
-            field("tag", FieldType::Text, false, json!({"pattern": "^[a-z]+$"})),
-            field("home", FieldType::Url, false, json!({"onlyDomains": ["example.com"]})),
-            field("nums", FieldType::Number, false, json!({"min": 1, "max": 9})),
+            field(
+                "tag",
+                FieldType::Text,
+                false,
+                json!({"pattern": "^[a-z]+$"}),
+            ),
+            field(
+                "home",
+                FieldType::Url,
+                false,
+                json!({"onlyDomains": ["example.com"]}),
+            ),
+            field(
+                "nums",
+                FieldType::Number,
+                false,
+                json!({"min": 1, "max": 9}),
+            ),
             field("blob", FieldType::Json, false, json!({"maxSize": 20})),
-            field("when", FieldType::Date, false, json!({"min": "2024-01-01", "max": "2024-12-31"})),
+            field(
+                "when",
+                FieldType::Date,
+                false,
+                json!({"min": "2024-01-01", "max": "2024-12-31"}),
+            ),
             field(
                 "many",
                 FieldType::Select,

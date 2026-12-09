@@ -27,6 +27,7 @@
   import FieldSettings from "$lib/components/FieldSettings.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import NewFieldButton from "$lib/components/NewFieldButton.svelte";
+  import Badge from "./ui/Badge.svelte";
 
   let {
     collection,
@@ -45,9 +46,17 @@
     { key: "deleteRule", label: "Delete rule" },
   ];
 
+  // An auth collection's own columns: the server makes them, the editor shows them
+  // read-only so the shape of the table is not a surprise.
+  const AUTH_FIELDS = [
+    { name: "email", type: "email", note: "required, unique" },
+    { name: "password", type: "text", note: "write-only" },
+    { name: "verified", type: "bool", note: "hidden, server-written" },
+    { name: "emailVisibility", type: "bool", note: "public?" },
+  ] as const;
+
   // Every type the server can store; the palette only offers the creatable ones.
-  const TYPES = [
-    { type: "text", label: "Text", icon: Type },
+  const TYPES = [    { type: "text", label: "Text", icon: Type },
     { type: "editor", label: "Editor", icon: FileCode },
     { type: "number", label: "Number", icon: Hash },
     { type: "bool", label: "Bool", icon: ToggleLeft },
@@ -88,6 +97,11 @@
       deleteRule: null,
     },
   );
+  // Auth collections: two switches, stored in `options`, absent means on.
+  let authOptions = $state({
+    allowSignup: initial?.options?.allowSignup !== false,
+    allowPasswordReset: initial?.options?.allowPasswordReset !== false,
+  });
   let showRulesInfo = $state(false);
   let tab = $state<"fields" | "rules">("fields");
   let error = $state("");
@@ -184,6 +198,11 @@
   async function save() {
     const url = app.project?.url;
     if (!url || busy) return;
+    // What the editor does not touch is sent back as it was read.
+    const options = {
+      ...(initial?.options ?? {}),
+      ...(type === "auth" ? authOptions : {}),
+    };
     error = "";
     if (!name.trim()) {
       error = "The collection needs a name.";
@@ -213,12 +232,14 @@
             next === collection.name ? null : next,
             rules,
             payload,
+            options,
           )
         : await api.createCollection(url, {
             name: next,
             type,
             fields: payload,
             rules: rules,
+            options,
           });
       await app.loadCollections();
       app.collection = saved.name;
@@ -236,39 +257,55 @@
   class="flex h-full flex-col"
   aria-label={collection ? `Edit ${collection.name}` : "New collection"}
 >
-  <header class="flex items-start gap-3 border-b px-5 py-4">
-    <div class="flex min-w-0 flex-1 items-end gap-2">
-      <label class="flex min-w-0 flex-1 flex-col gap-1">
-        <span
-          class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
-          >Name</span
-        >
-        <Input
-          mono
-          bind:value={name}
-          oninput={(event) => (name = slug(event.currentTarget.value))}
-          placeholder="posts"
-          spellcheck="false"
-          autocomplete="off"
-        />
-      </label>
-      <label class="flex w-[132px] flex-col gap-1">
-        <span
-          class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
-          >Type</span
-        >
-        <Dropdown
-          options={[
-            { value: "base", label: "base" },
-            { value: "auth", label: "auth" },
-          ]}
-          bind:value={type}
-          clearable={false}
-          disabled={collection !== null}
-          aria-label="Collection type"
-        />
-      </label>
+  <header class="space-y-3 border-b px-5 py-4">
+    <div class="flex items-start gap-3">
+      <div class="flex min-w-0 flex-1 items-end gap-2">
+        <label class="flex min-w-0 flex-1 flex-col gap-1">
+          <span
+            class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
+            >Name</span
+          >
+          <Input
+            mono
+            bind:value={name}
+            oninput={(event) => (name = slug(event.currentTarget.value))}
+            placeholder="posts"
+            spellcheck="false"
+            autocomplete="off"
+          />
+        </label>
+        <label class="flex w-[132px] flex-col gap-1">
+          <span
+            class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
+            >Type</span
+          >
+          <Dropdown
+            options={[
+              { value: "base", label: "base" },
+              { value: "auth", label: "auth" },
+            ]}
+            bind:value={type}
+            clearable={false}
+            disabled={collection !== null}
+            aria-label="Collection type"
+          />
+        </label>
+      </div>
     </div>
+
+    {#if type === "auth"}
+      <p
+        transition:slide={{ duration: 100 }}
+        class="text-muted text-xs leading-5"
+      >
+        Auth collections get <Badge>email</Badge>, <Badge
+          class="badge-soft badge-sm"
+        >
+          password
+        </Badge>, <Badge>verified</Badge> and <Badge>emailVisibility</Badge> from the
+        server; they are shown under Fields and cannot be edited.
+      </p>
+    {/if}
   </header>
 
   <nav class="flex shrink-0 gap-1 border-b px-3" aria-label="Sections">
@@ -293,6 +330,41 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
     {#if tab === "fields"}
+      {#if type === "auth"}
+        <div class="mb-3 flex flex-col gap-1.5">
+          {#each AUTH_FIELDS as field (field.name)}
+            {@const Icon = typeIcon(field.type)}
+            <div
+              class="flex items-center gap-2 rounded-md border border-dashed px-2 py-1.5 text-muted"
+              title="The server adds this field"
+            >
+              <span class="w-[22px]"></span>
+              <Icon size={14} class="shrink-0" />
+              <span class="flex-1 font-mono text-xs">{field.name}</span>
+              <span class="text-[11px] text-muted-2">{field.note}</span>
+            </div>
+          {/each}
+          <div
+            class="flex flex-col gap-1.5 rounded-md border bg-base-300/40 p-2 text-[11px]"
+          >
+            <label class="flex items-center gap-1.5">
+              <input type="checkbox" bind:checked={authOptions.allowSignup} />
+              Allow sign-up
+              <span class="text-muted-2"
+                >— off: a create that sets a password is refused</span
+              >
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                bind:checked={authOptions.allowPasswordReset}
+              />
+              Allow password reset
+              <span class="text-muted-2">— off: both reset endpoints are 403</span>
+            </label>
+          </div>
+        </div>
+      {/if}
       <div class="flex flex-col gap-1.5" bind:this={listEl}>
         {#each fields as field, index (field.key)}
           {@const Icon = typeIcon(field.type)}
@@ -332,7 +404,9 @@
               {#if field.type === "select" || field.type === "relation" || field.type === "file"}
                 <div
                   class="w-[86px] shrink-0"
-                  title={fixedShape ? "Single or multi is fixed once the column exists" : ""}
+                  title={fixedShape
+                    ? "Single or multi is fixed once the column exists"
+                    : ""}
                 >
                   <Dropdown
                     size="sm"
@@ -400,7 +474,8 @@
       <div class="flex flex-col gap-2">
         <div class="flex items-start gap-2 text-[11px] leading-4 text-muted">
           <span>
-            A rule is a filter: <code class="font-mono">field = 'value'</code>, combined with
+            A rule is a filter: <code class="font-mono">field = 'value'</code>,
+            combined with
             <code class="font-mono">&amp;&amp;</code> /
             <code class="font-mono">||</code> and grouped with parentheses.
           </span>

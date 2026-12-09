@@ -60,6 +60,7 @@ pub const SYSTEM: &[Migration] = &[
     migration!(18, "0018_grant_roles_to_owner"),
     migration!(19, "0019_revoke_system_tables"),
     migration!(20, "0020_uniform_timestamps"),
+    migration!(21, "0021_otp_purpose"),
 ];
 
 const LOCK_KEY: i64 = 0x6c70_6d69_6772; // "lpmigr"
@@ -206,7 +207,7 @@ mod tests {
     #[test]
     fn system_migrations_are_valid() {
         validate(SYSTEM).unwrap();
-        assert_eq!(SYSTEM.len(), 20);
+        assert_eq!(SYSTEM.len(), 21);
     }
 
     #[test]

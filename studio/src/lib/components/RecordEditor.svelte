@@ -25,11 +25,54 @@
 
   // The server owns system, password and autodate columns.
   const NOT_EDITABLE = new Set(["password", "autodate"]);
-  const fields = $derived(
-    collection.fields.filter(
+
+  // An auth collection's own columns are system fields, so the filter below drops
+  // them. The server hands these to the Studio (and nobody else): `email` and a new
+  // account's password are written like any column, `verified`/`emailVisibility` are
+  // the two switches an admin owns — the app itself can never set them.
+  const authInput = (
+    name: string,
+    type: string,
+    extra: Partial<Field> = {},
+  ): Field => ({
+    id: `auth_${name}`,
+    name,
+    type,
+    required: false,
+    unique: false,
+    system: false,
+    hidden: false,
+    options: {},
+    position: 0,
+    ...extra,
+  });
+
+  const AUTH_INPUTS: Field[] = $derived(
+    collection.type === "auth"
+      ? [
+          authInput("email", "email", { required: true, unique: true }),
+          // Only a new account gets its password here; an existing one changes it
+          // through the panel below, which asks for it twice.
+          ...(record
+            ? []
+            : [
+                authInput("password", "password", {
+                  required: true,
+                  options: { help: "At least 8 characters." },
+                }),
+              ]),
+          authInput("verified", "bool"),
+          authInput("emailVisibility", "bool"),
+        ]
+      : [],
+  );
+
+  const fields = $derived([
+    ...AUTH_INPUTS,
+    ...collection.fields.filter(
       (field) => !field.system && !field.hidden && !NOT_EDITABLE.has(field.type),
     ),
-  );
+  ]);
 
   const initial = untrack(() => record);
 
@@ -177,6 +220,46 @@
     }
   }
 
+  /** The change-password panel: closed until the admin asks, and it saves alone. */
+  let changingPassword = $state(false);
+  let newPassword = $state("");
+  let newPasswordConfirm = $state("");
+  let passwordProblem = $state("");
+  let passwordBusy = $state(false);
+
+  function cancelPassword() {
+    changingPassword = false;
+    newPassword = "";
+    newPasswordConfirm = "";
+    passwordProblem = "";
+  }
+
+  async function savePassword() {
+    const url = app.project?.url;
+    if (!record || !url || passwordBusy) return;
+    if (newPassword.length < 8) {
+      passwordProblem = "At least 8 characters.";
+      return;
+    }
+    if (newPassword !== newPasswordConfirm) {
+      passwordProblem = "The passwords do not match.";
+      return;
+    }
+    passwordBusy = true;
+    try {
+      await api.updateRecord(url, collection.name, String(record.id), {
+        password: newPassword,
+        passwordConfirm: newPasswordConfirm,
+      });
+      toast.success("Password changed.");
+      cancelPassword();
+    } catch (cause) {
+      passwordProblem = String(cause);
+    } finally {
+      passwordBusy = false;
+    }
+  }
+
   function clear() {
     // An edit invalidates the messages from the last attempt.
     if (Object.keys(problems).length > 0) problems = {};
@@ -203,7 +286,11 @@
   <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
     <div class="flex flex-col gap-3">
       {#each fields as field (field.id || field.name)}
-        <div class="flex flex-col gap-1">
+        <div
+          class="flex flex-col gap-1 {field.type === 'bool'
+            ? 'flex-row items-center justify-between gap-3'
+            : ''}"
+        >
           <span
             class="text-[11px] font-bold uppercase tracking-[0.04em] {problems[field.name]
               ? 'text-error'
@@ -214,12 +301,26 @@
           </span>
 
           {#if field.type === "bool"}
-            <input
-              type="checkbox"
-              class="size-4 accent-primary {problems[field.name] ? 'accent-error' : ''}"
-              bind:checked={flags[field.name]}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={flags[field.name] ?? false}
               aria-label={field.name}
-            />
+              onclick={() => (flags[field.name] = !flags[field.name])}
+              class="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors {flags[
+                field.name
+              ]
+                ? 'bg-primary'
+                : 'bg-base-300'}"
+            >
+              <span
+                class="absolute top-0.5 left-0.5 size-4 rounded-full bg-base-100 shadow-sm transition-transform {flags[
+                  field.name
+                ]
+                  ? 'translate-x-4'
+                  : ''}"
+              ></span>
+            </button>
           {:else if field.type === "select"}
             {#if allows(field, "maxSelect")}
               <Dropdown
@@ -271,6 +372,13 @@
                 else texts[field.name] = names[0] ?? "";
               }}
             />
+          {:else if field.type === "password"}
+            <Input
+              type="password"
+              autocomplete="new-password"
+              bind:value={texts[field.name]}
+              class={problems[field.name] ? "border-error" : ""}
+            />
           {:else if field.type === "relation"}
             <RelationPicker
               {field}
@@ -300,13 +408,54 @@
           {/if}
 
           {#if typeof field.options.help === "string" && field.options.help !== ""}
-            <span class="text-[11px] leading-4 text-muted-2">{field.options.help}</span>
+            <span class="w-full text-[11px] leading-4 text-muted-2">{field.options.help}</span>
           {/if}
 
           {#if problems[field.name]}
-            <span class="text-[11px] leading-4 text-error">{problems[field.name]}</span>
+            <span class="w-full text-[11px] leading-4 text-error">{problems[field.name]}</span>
           {/if}
         </div>
+
+        {#if field.name === "email" && collection.type === "auth" && record}
+          <div class="flex flex-col gap-2">
+            {#if changingPassword}
+              <div class="flex flex-col gap-1">
+                <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">
+                  New password <span class="text-primary">*</span>
+                </span>
+                <Input type="password" autocomplete="new-password" bind:value={newPassword} />
+              </div>
+              <div class="flex flex-col gap-1">
+                <span class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">
+                  Confirm password <span class="text-primary">*</span>
+                </span>
+                <Input
+                  type="password"
+                  autocomplete="new-password"
+                  bind:value={newPasswordConfirm}
+                />
+              </div>
+              {#if passwordProblem}
+                <span class="text-[11px] leading-4 text-error">{passwordProblem}</span>
+              {/if}
+              <div class="flex gap-2">
+                <Button size="sm" disabled={passwordBusy} onclick={() => void savePassword()}>
+                  {passwordBusy ? "Saving…" : "Save password"}
+                </Button>
+                <Button size="sm" variant="ghost" onclick={cancelPassword}>Cancel</Button>
+              </div>
+            {:else}
+              <Button
+                size="sm"
+                variant="outline"
+                class="self-start"
+                onclick={() => (changingPassword = true)}
+              >
+                Change password
+              </Button>
+            {/if}
+          </div>
+        {/if}
       {/each}
 
       {#if fields.length === 0}

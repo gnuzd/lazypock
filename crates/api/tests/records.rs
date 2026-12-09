@@ -17,7 +17,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use lazypock_api::auth::Auth;
+use lazypock_api::device::Auth;
 use lazypock_api::{AppState, router};
 use lazypock_core::Config;
 use lazypock_core::log::{LogFormat, LogLevel};
@@ -114,12 +114,13 @@ async fn records_are_served_by_name_and_governed_by_rules() {
             files_dir: dir.join("files"),
             log_level: LogLevel::Warn,
             log_format: LogFormat::Text,
+            auth: Default::default(),
         },
         Auth::load(dir.join("devices.json")).unwrap(),
         db,
         schemas,
     );
-    let app = router().with_state(state);
+    let app = router(&state.config).with_state(state);
 
     // The name is a path segment: an unknown one is a 404, not a new route.
     let missing = call(&app, "GET", "/api/collections/nope/records", None).await;
@@ -190,7 +191,10 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     let by_id = call(
         &app,
         "GET",
-        &format!("/api/collections/notes/records?filter=id%20~%20'{}'", &id[..6]),
+        &format!(
+            "/api/collections/notes/records?filter=id%20~%20'{}'",
+            &id[..6]
+        ),
         None,
     )
     .await;

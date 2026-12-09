@@ -4,5 +4,5 @@
 mod context;
 mod policies;
 
-pub use context::{assume_owner, begin, begin_owner, Action, RequestContext, Role};
+pub use context::{Action, RequestContext, Role, assume_owner, begin, begin_owner};
 pub use policies::{apply, clear, rule_predicate, statements, validate_rules};

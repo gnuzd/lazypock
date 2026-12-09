@@ -27,6 +27,18 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 hex = "0.4"
 
+# End-user auth: argon2id password hashing, SHA-256 of tokens at rest.
+argon2 = "0.6"
+sha2 = { workspace = true }
+
+# Verification and reset mail. Blocking, so it runs on `spawn_blocking`.
+lettre = { version = "0.11", default-features = false, features = [
+    "smtp-transport",
+    "builder",
+    "rustls-tls",
+    "hostname",
+] }
+
 [dev-dependencies]
 # Integration tests link the crate as a library, so the types they build
 # (`Config`, `Db`) are named here again.

@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod collections;
 pub mod ddl;
 pub mod error;

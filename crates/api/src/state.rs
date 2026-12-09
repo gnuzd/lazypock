@@ -4,7 +4,8 @@ use lazypock_core::Config;
 use lazypock_db::{Db, SchemaStore};
 use lazypock_files::Files;
 
-use crate::auth::Auth;
+use crate::auth::limit::Limits;
+use crate::device::Auth;
 
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -15,6 +16,8 @@ pub struct AppState {
     pub schemas: SchemaStore,
     /// The bytes behind every `_files` row.
     pub files: Files,
+    /// In-memory attempt counters for sign-in and reset (per node).
+    pub limits: Arc<Limits>,
 }
 
 impl AppState {
@@ -26,6 +29,7 @@ impl AppState {
             db,
             schemas,
             files,
+            limits: Arc::new(Limits::default()),
         }
     }
 }

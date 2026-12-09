@@ -233,7 +233,9 @@ mod tests {
             Some(Kind::Int)
         );
         assert_eq!(
-            FieldType::Relation.column_type(&json!({"collectionName": "users"})).unwrap(),
+            FieldType::Relation
+                .column_type(&json!({"collectionName": "users"}))
+                .unwrap(),
             "text"
         );
         assert_eq!(
@@ -242,12 +244,11 @@ mod tests {
                 .unwrap(),
             "text[]"
         );
+        assert_eq!(FieldType::File.column_type(&json!({})).unwrap(), "text");
         assert_eq!(
-            FieldType::File.column_type(&json!({})).unwrap(),
-            "text"
-        );
-        assert_eq!(
-            FieldType::File.column_type(&json!({"maxSelect": 5})).unwrap(),
+            FieldType::File
+                .column_type(&json!({"maxSelect": 5}))
+                .unwrap(),
             "text[]"
         );
         assert!(FieldType::Autodate.column_type(&json!({})).is_err());

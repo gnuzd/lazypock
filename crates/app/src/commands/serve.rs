@@ -1,8 +1,8 @@
 use crate::shutdown;
-use lazypock_api::{auth::Auth, router, AppState};
+use lazypock_api::{AppState, device::Auth, router};
 use lazypock_core::{Config, Error, Result};
-use lazypock_db::{migrate, Db, SchemaStore};
-use lazypock_grpc::{pb::studio_server::StudioServer, StudioSvc};
+use lazypock_db::{Db, SchemaStore, migrate};
+use lazypock_grpc::{StudioSvc, pb::studio_server::StudioServer};
 use tonic::transport::Server;
 
 pub async fn run(config: Config) -> Result<()> {
@@ -36,12 +36,9 @@ pub async fn run(config: Config) -> Result<()> {
     tokio::spawn(reap_bytes(state.clone()));
     tokio::spawn(purge_logs(state.clone()));
     let grpc_state = state.clone();
-    let app = router()
-        .with_state(state.clone())
-        .layer(axum::middleware::from_fn_with_state(
-            state,
-            lazypock_api::logs::record,
-        ));
+    let app = router(&state.config).with_state(state.clone()).layer(
+        axum::middleware::from_fn_with_state(state, lazypock_api::logs::record),
+    );
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

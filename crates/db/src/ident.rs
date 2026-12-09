@@ -6,7 +6,7 @@
 //! Everything downstream receives an `Ident`, never a raw `&str`, so "forgot to
 //! validate" is a type error rather than a bug.
 
-use crate::error::{self, };
+use crate::error::{self};
 use lazypock_core::Error;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
@@ -93,7 +93,15 @@ mod tests {
 
     #[test]
     fn accepts_plain_and_camel_case_names() {
-        for ok in ["posts", "a", "user_profiles", "t2", "firstName", "emailVisibility", &"a".repeat(63)] {
+        for ok in [
+            "posts",
+            "a",
+            "user_profiles",
+            "t2",
+            "firstName",
+            "emailVisibility",
+            &"a".repeat(63),
+        ] {
             assert!(Ident::new(ok).is_ok(), "{ok}");
         }
     }
@@ -102,8 +110,22 @@ mod tests {
     fn rejects_everything_that_could_reach_sql() {
         let long = "a".repeat(64);
         for bad in [
-            "", "_x", "1x", "Posts", "a-b", "a b", "a\"b", "a;drop table x", "a'b", "a.b",
-            "pg_catalog", "lazypock_api", "é", "a\0b", "a\nb", long.as_str(),
+            "",
+            "_x",
+            "1x",
+            "Posts",
+            "a-b",
+            "a b",
+            "a\"b",
+            "a;drop table x",
+            "a'b",
+            "a.b",
+            "pg_catalog",
+            "lazypock_api",
+            "é",
+            "a\0b",
+            "a\nb",
+            long.as_str(),
         ] {
             assert!(Ident::new(bad).is_err(), "{bad:?} should be rejected");
         }

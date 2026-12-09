@@ -12,7 +12,14 @@ SvelteKit) talks to the same server over gRPC for administration.
 - **Collections** — `base` and `auth` types, typed fields, per-operation rules
   (`list`, `view`, `create`, `update`, `delete`) evaluated as SQL filters.
 - **Records REST API** — paginated list with filter/sort, get, create, update,
-  delete.
+  delete. A request may carry a session token; `@request.auth.*` in the rules reads
+  it, and an anonymous request stays anonymous.
+- **End-user auth** — email + password sign-up, sign-in, refresh, sign-out and
+  session (`/api/collections/{c}/auth-*`), plus verification and password-reset
+  tokens mailed to the address. Sessions are opaque tokens, stored as SHA-256, sent
+  as a bearer token or an `HttpOnly` cookie. Per collection, `allowSignup` and
+  `allowPasswordReset` in its options close those two doors (both on unless set to
+  `false`); Studio has a switch for each under Fields.
 - **Files** — upload, serve, delete; image size variants generated on first
   request; per-collection serve rules; record-owned files.
 - **Studio** — project list, collection editor, records table with an inline
@@ -20,8 +27,8 @@ SvelteKit) talks to the same server over gRPC for administration.
   short-lived sessions.
 - **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
 
-Not implemented yet: view collections, end-user sign-in for auth collections,
-realtime subscriptions, hooks, remote file storage, a browser-based admin UI.
+Not implemented yet: view collections, OAuth2 sign-in, email change, realtime
+subscriptions, hooks, remote file storage, a browser-based admin UI.
 
 ## Architecture
 
@@ -82,6 +89,10 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_FILES_DIR` | `files` | Upload directory |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` \| `json` |
+| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
+| `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
+| `LAZYPOCK_SMTP_URL` | — | `smtp://user:pass@host:587` for auth mail; unset logs the token instead |
+| `LAZYPOCK_MAIL_FROM` | `lazypock@localhost` | `From:` on auth mail |
 
 ## HTTP API
 
@@ -97,10 +108,25 @@ Read from the environment, with `.env` loaded if present.
 | `GET` / `DELETE` | `/api/files/{name}` |
 | `GET` | `/api/files/{name}/{size}` |
 | `GET` | `/api/files/{collection}/{record}/{field}/{name}[/{size}]` |
+| `POST` | `/api/collections/{collection}/auth-with-password` — `email` (or `identity`) + `password` |
+| `POST` | `/api/collections/{collection}/auth-refresh` |
+| `POST` | `/api/collections/{collection}/auth-sign-out` |
+| `GET` | `/api/collections/{collection}/auth-session` |
+| `POST` | `/api/collections/{collection}/auth-request-verification` |
+| `POST` | `/api/collections/{collection}/auth-confirm-verification` — `token` |
+| `POST` | `/api/collections/{collection}/auth-request-password-reset` — `email` |
+| `POST` | `/api/collections/{collection}/auth-confirm-password-reset` — `token`, `password` |
+
+Sign-up is a `POST` on the records endpoint with `email`, `password` and
+`passwordConfirm`: the password is hashed server-side, never stored or returned as
+sent. A sign-in answers `{ "token": …, "record": … }` and also sets an `HttpOnly`
+session cookie, so a browser client needs no script-visible token.
 
 Responses share one envelope: `{ "code": 200, "message": "", "data": … }`.
-Uploads are capped at 32 MiB. Records endpoints are currently unauthenticated —
-see the `shortcut:` notes in `crates/api/src`.
+Uploads are capped at 32 MiB. Every records request may send
+`Authorization: Bearer <token>`; without one the rules treat it as anonymous, so a
+collection whose rules say nothing is still closed. A cookie-authenticated write
+must also carry an `Origin` from `LAZYPOCK_ALLOWED_ORIGINS` (the CSRF check).
 
 `lazypock healthcheck` calls `GET /api/health` on the running server and exits
 non-zero when it is unhealthy (for example, the database is unreachable).

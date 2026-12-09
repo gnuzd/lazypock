@@ -148,9 +148,11 @@ impl Auth {
 
         let mut inner = self.lock();
         self.prune(&mut inner);
-        let expected = inner.saved.setup_token.as_deref().ok_or_else(|| {
-            Error::Unauthorized("no setup token is outstanding".into())
-        })?;
+        let expected = inner
+            .saved
+            .setup_token
+            .as_deref()
+            .ok_or_else(|| Error::Unauthorized("no setup token is outstanding".into()))?;
         if !constant_time_eq(expected.as_bytes(), setup_token.as_bytes()) {
             return Err(Error::Unauthorized("the setup token is not valid".into()));
         }
@@ -190,7 +192,12 @@ impl Auth {
     pub fn issue_nonce(&self, device_id: &str) -> Result<(String, u64)> {
         let mut inner = self.lock();
         self.prune(&mut inner);
-        if !inner.saved.devices.iter().any(|device| device.id == device_id) {
+        if !inner
+            .saved
+            .devices
+            .iter()
+            .any(|device| device.id == device_id)
+        {
             return Err(Error::Unauthorized("unknown device".into()));
         }
         let nonce = random_hex(TOKEN_BYTES);
@@ -216,7 +223,9 @@ impl Auth {
         signature: &str,
     ) -> Result<(String, u64)> {
         if url.is_empty() || url.len() > MAX_URL {
-            return Err(Error::BadRequest(format!("url must be 1..={MAX_URL} characters")));
+            return Err(Error::BadRequest(format!(
+                "url must be 1..={MAX_URL} characters"
+            )));
         }
         let now = now_secs();
         let skew = now.abs_diff(timestamp);
@@ -234,7 +243,9 @@ impl Auth {
             .remove(nonce)
             .ok_or_else(|| Error::Unauthorized("the nonce is unknown or expired".into()))?;
         if entry.device_id != device_id {
-            return Err(Error::Unauthorized("the nonce was issued to another device".into()));
+            return Err(Error::Unauthorized(
+                "the nonce was issued to another device".into(),
+            ));
         }
         let public_key = inner
             .saved
@@ -289,7 +300,8 @@ impl Auth {
                     .map_err(|error| Error::Internal(format!("{}: {error}", dir.display())))?;
             }
         }
-        fs::write(&tmp, &json).map_err(|error| Error::Internal(format!("{}: {error}", tmp.display())))?;
+        fs::write(&tmp, &json)
+            .map_err(|error| Error::Internal(format!("{}: {error}", tmp.display())))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -303,7 +315,9 @@ impl Auth {
     /// A poisoned lock means a panic happened while holding it; the state is
     /// still sound, so take it rather than take the server down.
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.inner
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 }
 
@@ -360,7 +374,8 @@ mod tests {
 
     fn temp_auth() -> Auth {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("lazypock-auth-{}-{n}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("lazypock-auth-{}-{n}.json", std::process::id()));
         let _ = fs::remove_file(&path);
         Auth::load(&path).unwrap()
     }
@@ -374,7 +389,10 @@ mod tests {
     }
 
     fn signature(key: &SigningKey, nonce: &str, url: &str, at: u64) -> String {
-        hex::encode(key.sign(signed_message(nonce, url, at).as_bytes()).to_bytes())
+        hex::encode(
+            key.sign(signed_message(nonce, url, at).as_bytes())
+                .to_bytes(),
+        )
     }
 
     #[test]
@@ -409,7 +427,9 @@ mod tests {
         let at = now_secs();
         let url = "https://lazypock.test";
         let sig = signature(&key, &nonce, url, at);
-        let (token, _) = auth.issue_session(&device_id, &nonce, url, at, &sig).unwrap();
+        let (token, _) = auth
+            .issue_session(&device_id, &nonce, url, at, &sig)
+            .unwrap();
         assert_eq!(auth.verify_session(&token).unwrap(), device_id);
         let _ = fs::remove_file(&auth.path);
     }
@@ -422,8 +442,14 @@ mod tests {
         let at = now_secs();
         let url = "https://lazypock.test";
         let sig = signature(&key, &nonce, url, at);
-        assert!(auth.issue_session(&device_id, &nonce, url, at, &sig).is_ok());
-        assert!(auth.issue_session(&device_id, &nonce, url, at, &sig).is_err());
+        assert!(
+            auth.issue_session(&device_id, &nonce, url, at, &sig)
+                .is_ok()
+        );
+        assert!(
+            auth.issue_session(&device_id, &nonce, url, at, &sig)
+                .is_err()
+        );
         let _ = fs::remove_file(&auth.path);
     }
 
@@ -435,17 +461,26 @@ mod tests {
         let (nonce, _) = auth.issue_nonce(&device_id).unwrap();
         let at = now_secs();
         let bad = hex::encode([0u8; 64]);
-        assert!(auth.issue_session(&device_id, &nonce, "https://x", at, &bad).is_err());
+        assert!(
+            auth.issue_session(&device_id, &nonce, "https://x", at, &bad)
+                .is_err()
+        );
 
         let (nonce, _) = auth.issue_nonce(&device_id).unwrap();
         let stale = at - CLOCK_SKEW_SECS - 1;
         let sig = signature(&key, &nonce, "https://x", stale);
-        assert!(auth.issue_session(&device_id, &nonce, "https://x", stale, &sig).is_err());
+        assert!(
+            auth.issue_session(&device_id, &nonce, "https://x", stale, &sig)
+                .is_err()
+        );
 
         // A signature for one URL does not cover another.
         let (nonce, _) = auth.issue_nonce(&device_id).unwrap();
         let sig = signature(&key, &nonce, "https://a", at);
-        assert!(auth.issue_session(&device_id, &nonce, "https://b", at, &sig).is_err());
+        assert!(
+            auth.issue_session(&device_id, &nonce, "https://b", at, &sig)
+                .is_err()
+        );
         let _ = fs::remove_file(&auth.path);
     }
 

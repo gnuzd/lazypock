@@ -7,7 +7,7 @@
 use crate::params::typed;
 use crate::pool::Db;
 use lazypock_core::Result;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The `files` row: `{"rules": …, "write": …}`.
 pub const FILES: &str = "files";

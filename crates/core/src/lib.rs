@@ -5,5 +5,5 @@ pub mod id;
 pub mod log;
 pub mod telemetry;
 
-pub use config::Config;
+pub use config::{AuthConfig, Config};
 pub use error::{Error, Result};

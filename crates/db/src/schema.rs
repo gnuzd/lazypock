@@ -212,6 +212,25 @@ impl Collection {
         })
     }
 
+    /// An option flag in `options`: written `false` to turn a feature off, absent
+    /// (the default) means on.
+    fn option_flag(&self, key: &str) -> bool {
+        self.options
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    /// Whether a password-setting create is allowed over HTTP (a sign-up).
+    pub fn allow_signup(&self) -> bool {
+        self.option_flag("allowSignup")
+    }
+
+    /// Whether the password-reset endpoints work at all.
+    pub fn allow_password_reset(&self) -> bool {
+        self.option_flag("allowPasswordReset")
+    }
+
     /// Structural checks, then a dry-run compile of every rule so a bad rule is
     /// rejected when it is saved, not when the first request hits it.
     pub fn validate(&self) -> Result<()> {

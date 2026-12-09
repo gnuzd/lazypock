@@ -6,13 +6,14 @@
 //!
 //! Who is asking is the whole point. This surface never accepts the enrolled
 //! device key — the studio reaches the server over gRPC with that key — so every
-//! call here is an end-user call, and the collection rules decide what it may
-//! see and write: `""` means everyone, an absent rule means nobody. That is why
-//! the handlers pass an anonymous [`RequestContext`] and never the owner one.
+//! call here is an end-user call: [`Caller`] turns a session token into an identity
+//! and the collection rules decide what it may see and write — `""` means everyone,
+//! an absent rule means nobody. A request with no session is anonymous, so the same
+//! rules that serve a visitor serve a signed-in user, only with `@request.auth.*`
+//! filled in.
 //!
-//! shortcut: anonymous is the only caller until auth collections can sign in; the
-//! extractor for them belongs in `extract.rs` next to [`crate::extract::Superuser`],
-//! and then [`context`] learns the authenticated branch.
+//! Signing up is a `create` with a `password`: [`prepare`] hashes it into the
+//! credential column the client may not set itself.
 
 use std::sync::Arc;
 
@@ -22,11 +23,14 @@ use axum::routing::get;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::auth::password::prepare;
 use crate::error::{ApiResult, ok};
+use crate::extract::Caller;
 use crate::state::AppState;
 use lazypock_core::Error;
+use lazypock_db::Collection;
+use lazypock_db::auth as db_auth;
 use lazypock_db::records::{self, ListParams};
-use lazypock_db::{Collection, RequestContext};
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route(
@@ -37,14 +41,6 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
         "/api/collections/{collection}/records/{id}",
         get(find).patch(update).delete(remove),
     )
-}
-
-/// The caller of a records request: an end user, never the device.
-///
-/// One place to change when auth collections can sign in and the context carries
-/// `@request.auth.*`; until then every caller is anonymous and the rules speak.
-fn context() -> RequestContext {
-    RequestContext::anonymous()
 }
 
 /// The collection behind a path segment. Everything else in the module starts
@@ -71,12 +67,13 @@ async fn list(
     State(state): State<AppState>,
     Path(collection): Path<String>,
     Query(query): Query<ListQuery>,
+    caller: Caller,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
     let page = records::list_as(
         &state.db,
         &schema,
-        &context(),
+        &caller.context(&schema),
         &ListParams {
             filter: query.filter.as_deref(),
             sort: query.sort.as_deref(),
@@ -98,10 +95,11 @@ async fn list(
 async fn find(
     State(state): State<AppState>,
     Path((collection, id)): Path<(String, String)>,
+    caller: Caller,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
     // A row the view rule hides is not there at all, the same answer as a bad id.
-    records::view_as(&state.db, &schema, &context(), &id)
+    records::view_as(&state.db, &schema, &caller.context(&schema), &id)
         .await?
         .map(ok)
         .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())
@@ -110,20 +108,64 @@ async fn find(
 async fn create(
     State(state): State<AppState>,
     Path(collection): Path<String>,
+    caller: Caller,
     body: axum::Json<Value>,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
-    let record = records::create_as(&state.db, &schema, &context(), &body, &[]).await?;
+    let mut body = body.0;
+
+    // Sign-up: the password becomes a credential column, which only the server writes.
+    let hash = prepare(&schema, &mut body).await?;
+    // A create that carries a password is a sign-up; the collection can close that.
+    if hash.is_some() && !schema.allow_signup() {
+        return Err(Error::Forbidden("sign-up is disabled for this collection".into()).into());
+    }
+    if hash.is_some() {
+        // shortcut: checked, then written. Two simultaneous sign-ups for one address
+        // can both pass; a unique index on the auth table is the real fix.
+        let email = body.get("email").and_then(Value::as_str).unwrap_or("");
+        if !email.is_empty() {
+            let conn = state.db.conn().await?;
+            let taken = db_auth::find_by_email(&**conn, &schema, email)
+                .await?
+                .is_some();
+            if taken {
+                return Err(Error::BadRequest("that email is already registered".into()).into());
+            }
+        }
+    }
+    let extra = extra(hash.as_deref());
+    let record =
+        records::create_as(&state.db, &schema, &caller.context(&schema), &body, &extra).await?;
     Ok(ok(record))
+}
+
+/// The credential columns the API prepared for this write.
+fn extra(hash: Option<&str>) -> Vec<records::Extra<'_>> {
+    hash.map(|h| ("password_hash", h)).into_iter().collect()
 }
 
 async fn update(
     State(state): State<AppState>,
     Path((collection, id)): Path<(String, String)>,
+    caller: Caller,
     body: axum::Json<Value>,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
-    let record = records::update_as(&state.db, &schema, &context(), &id, &body, &[]).await?;
+    let mut body = body.0;
+    // shortcut: a password change here leaves the account's other sessions alive; the
+    // reset flow, which cannot be started by a signed-in session alone, ends them all.
+    let hash = prepare(&schema, &mut body).await?;
+    let extra = extra(hash.as_deref());
+    let record = records::update_as(
+        &state.db,
+        &schema,
+        &caller.context(&schema),
+        &id,
+        &body,
+        &extra,
+    )
+    .await?;
     record
         .map(ok)
         .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())
@@ -132,9 +174,10 @@ async fn update(
 async fn remove(
     State(state): State<AppState>,
     Path((collection, id)): Path<(String, String)>,
+    caller: Caller,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
-    if !records::delete_as(&state.db, &schema, &context(), &id).await? {
+    if !records::delete_as(&state.db, &schema, &caller.context(&schema), &id).await? {
         return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
     }
     Ok(ok(json!({ "deleted": true })))

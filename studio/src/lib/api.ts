@@ -29,6 +29,8 @@ export type Collection = {
   id: string;
   name: string;
   type: string;
+  /** Auth collections carry their switches here (`allowSignup`, ...). */
+  options: Record<string, unknown>;
   rules: RuleSet;
   fields: Field[];
 };
@@ -49,6 +51,7 @@ export type NewCollection = {
   type: string;
   fields: NewField[];
   rules: RuleSet;
+  options: Record<string, unknown>;
 };
 
 export type RecordRow = Record<string, unknown>;
@@ -133,7 +136,16 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
     newName: string | null,
     rules: RuleSet,
     fields: NewField[],
-  ) => invoke<Collection>("update_collection", { url, name, newName, rules, fields }),
+    options: Record<string, unknown>,
+  ) =>
+    invoke<Collection>("update_collection", {
+      url,
+      name,
+      newName,
+      rules,
+      fields,
+      options,
+    }),
   listRecords: (
     url: string,
     collection: string,

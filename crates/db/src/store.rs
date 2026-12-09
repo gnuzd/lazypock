@@ -95,6 +95,12 @@ impl SchemaStore {
         Ok(())
     }
 
+    pub async fn set_options(&self, collection: &Ident, options: &serde_json::Value) -> Result<()> {
+        collections::set_options(&self.db, collection, options).await?;
+        self.refresh().await;
+        Ok(())
+    }
+
     pub async fn set_rules(&self, collection: &Ident, rules: &Rules) -> Result<()> {
         collections::set_rules(&self.db, collection, rules).await?;
         self.refresh().await;

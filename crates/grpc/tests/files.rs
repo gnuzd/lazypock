@@ -10,21 +10,21 @@
 //! Without a reachable database the test reports and passes, as the others do.
 
 use ed25519_dalek::{Signer, SigningKey};
-use lazypock_api::auth::Auth;
-use lazypock_api::files::MAX_UPLOAD;
 use lazypock_api::AppState;
-use lazypock_core::log::{LogFormat, LogLevel};
+use lazypock_api::device::Auth;
+use lazypock_api::files::MAX_UPLOAD;
 use lazypock_core::Config;
+use lazypock_core::log::{LogFormat, LogLevel};
 use lazypock_db::pool::{Db, DbOptions};
-use lazypock_db::{migrate, SchemaStore};
+use lazypock_db::{SchemaStore, migrate};
+use lazypock_grpc::StudioSvc;
 use lazypock_grpc::pb;
 use lazypock_grpc::pb::studio_client::StudioClient;
 use lazypock_grpc::pb::studio_server::StudioServer;
-use lazypock_grpc::StudioSvc;
 use tokio_stream::wrappers::TcpListenerStream;
+use tonic::Request;
 use tonic::metadata::MetadataValue;
 use tonic::transport::Server;
-use tonic::Request;
 
 const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
 
@@ -77,6 +77,7 @@ async fn a_file_round_trips_over_grpc() {
             files_dir: dir.join("files"),
             log_level: LogLevel::Warn,
             log_format: LogFormat::Text,
+            auth: Default::default(),
         },
         auth,
         db.clone(),

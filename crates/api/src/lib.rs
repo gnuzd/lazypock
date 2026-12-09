@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod device;
 pub mod error;
 pub mod extract;
 pub mod files;

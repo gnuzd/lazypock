@@ -1,16 +1,17 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use lazypock_api::{files, AppState};
+use lazypock_api::auth::password;
+use lazypock_api::{AppState, files};
 use lazypock_core::Error;
 use lazypock_db::logs;
 use lazypock_db::records::ListParams;
 use lazypock_db::settings;
 use lazypock_db::{
-    normalize_collection_input, normalize_field_input, records, Collection, Field, Ident,
-    RequestContext, Rules,
+    Collection, Field, Ident, RequestContext, Rules, normalize_collection_input,
+    normalize_field_input, records,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use tonic::{Code, Request, Response, Status};
 
 use crate::pb;
@@ -203,6 +204,15 @@ impl Studio for StudioSvc {
                 sync_fields(&self.state, &from, &list.items).await?;
             }
 
+            if let Some(json) = req.options_json.as_deref().filter(|o| !o.trim().is_empty()) {
+                let options = Value::Object(options(json)?);
+                self.state
+                    .schemas
+                    .set_options(&from, &options)
+                    .await
+                    .map_err(map_err)?;
+            }
+
             if let Some(rules) = &req.rules {
                 self.state
                     .schemas
@@ -294,13 +304,23 @@ impl Studio for StudioSvc {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
-            let body = record_body(&req.body_json)?;
+            let mut body = record_body(&req.body_json)?;
+            // A password typed into the Studio becomes a hash here, by the same
+            // `prepare` the HTTP sign-up uses: the column itself is never writable.
+            let hash = password::prepare(&collection, &mut body)
+                .await
+                .map_err(map_err)?;
+            let extra: Vec<records::Extra<'_>> = hash
+                .as_deref()
+                .map(|h| ("password_hash", h))
+                .into_iter()
+                .collect();
             let stored = records::create_as(
                 &self.state.db,
                 &collection,
                 &RequestContext::owner(),
                 &body,
-                &[],
+                &extra,
             )
             .await
             .map_err(map_err)?;
@@ -319,14 +339,22 @@ impl Studio for StudioSvc {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
-            let body = record_body(&req.body_json)?;
+            let mut body = record_body(&req.body_json)?;
+            let hash = password::prepare(&collection, &mut body)
+                .await
+                .map_err(map_err)?;
+            let extra: Vec<records::Extra<'_>> = hash
+                .as_deref()
+                .map(|h| ("password_hash", h))
+                .into_iter()
+                .collect();
             let stored = records::update_as(
                 &self.state.db,
                 &collection,
                 &RequestContext::owner(),
                 &req.id,
                 &body,
-                &[],
+                &extra,
             )
             .await
             .map_err(map_err)?

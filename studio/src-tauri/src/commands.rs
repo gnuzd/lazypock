@@ -75,6 +75,8 @@ pub struct CollectionOut {
     pub name: String,
     #[serde(rename = "type")]
     pub ty: String,
+    /// Auth collections keep their switches here (`allowSignup`, ...).
+    pub options: Value,
     pub rules: RuleSet,
     pub fields: Vec<FieldOut>,
 }
@@ -123,6 +125,8 @@ pub struct NewCollection {
     pub fields: Vec<NewField>,
     #[serde(default)]
     pub rules: RuleSet,
+    #[serde(default)]
+    pub options: Value,
 }
 
 #[derive(Clone, Serialize)]
@@ -320,7 +324,7 @@ pub async fn create_collection(
             id: String::new(),
             name: name.to_owned(),
             r#type: collection.ty,
-            options_json: String::new(),
+            options_json: serde_json::to_string(&collection.options).unwrap_or_default(),
             rules: Some(rules_pb(&collection.rules)),
             fields,
         }),
@@ -342,6 +346,7 @@ pub async fn update_collection(
     new_name: Option<String>,
     rules: RuleSet,
     fields: Vec<NewField>,
+    options: Value,
 ) -> Result<CollectionOut, String> {
     let url = normalize_url(&url)?;
     let (mut grpc, token) = authed(&client, &url).await?;
@@ -365,6 +370,7 @@ pub async fn update_collection(
         new_name: new_name.filter(|n| !n.trim().is_empty()),
         rules: Some(rules_pb(&rules)),
         fields: Some(pb::FieldList { items: fields }),
+        options_json: Some(serde_json::to_string(&options).unwrap_or_default()),
     });
     attach(&mut request, &token)?;
     let reply = grpc
@@ -877,6 +883,7 @@ fn collection_out(collection: &pb::Collection) -> CollectionOut {
         id: collection.id.clone(),
         name: collection.name.clone(),
         ty: collection.r#type.clone(),
+        options: serde_json::from_str(&collection.options_json).unwrap_or_default(),
         rules: rules_out(collection.rules.as_ref()),
         fields: collection.fields.iter().map(field_out).collect(),
     }

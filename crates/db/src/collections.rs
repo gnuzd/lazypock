@@ -235,7 +235,12 @@ pub async fn update_field(db: &Db, collection: &Ident, field: &Field) -> Result<
             .await
             .pg()?;
     }
-    let indexed = |f: &Field| f.options.get("indexed").and_then(Value::as_bool).unwrap_or(false);
+    let indexed = |f: &Field| {
+        f.options
+            .get("indexed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
     if indexed(&current) != indexed(&next) {
         let sql = if indexed(&next) {
             ddl::create_field_index(&c.name, &next.name)
@@ -371,6 +376,26 @@ pub async fn set_rules(db: &Db, collection: &Ident, rules: &Rules) -> Result<()>
     .await
     .pg()?;
     rls::apply(&tx, &c).await?;
+    finish(tx).await
+}
+
+/// Replace the collection's `options` as a whole; the caller sends what it read.
+pub async fn set_options(db: &Db, collection: &Ident, options: &Value) -> Result<()> {
+    if !options.is_object() {
+        return Err(error::invalid_schema("options must be an object"));
+    }
+    let mut conn = db.conn().await?;
+    let tx = rls::begin_owner(&mut conn).await?;
+    let mut c = load(&tx, collection, true).await?;
+    ensure_editable(&c)?;
+    c.options = options.clone();
+    declared_only(&c).validate()?;
+    tx.query_typed(
+        "update _collections set options = $1, updated = now() where id = $2",
+        &[typed!(c.options, JSONB), typed!(c.id, TEXT)],
+    )
+    .await
+    .pg()?;
     finish(tx).await
 }
 

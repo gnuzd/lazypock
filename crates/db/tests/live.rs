@@ -17,7 +17,7 @@ use lazypock_db::migrate;
 use lazypock_db::pool::{Db, DbOptions};
 use lazypock_db::records::{self, ListParams};
 use lazypock_db::{
-    logs, Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
+    Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore, logs,
 };
 use serde_json::json;
 
@@ -61,8 +61,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     drop(conn);
 
     let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
-    assert_eq!(first.applied, (1..=20).collect::<Vec<i64>>());
-    assert_eq!(first.current, Some(20));
+    assert_eq!(first.applied, (1..=21).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(21));
 
     // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
     let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();

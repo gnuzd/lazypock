@@ -28,6 +28,91 @@ pub struct Config {
 
     pub log_level: LogLevel,
     pub log_format: LogFormat,
+
+    /// End-user auth: sessions, browser origins, outbound mail.
+    pub auth: AuthConfig,
+}
+
+/// End-user auth settings. The defaults are a working single node on localhost.
+#[derive(Debug, Clone)]
+pub struct AuthConfig {
+    /// How long a sign-in lasts before the client has to sign in again.
+    pub session_ttl_days: u64,
+
+    /// Browser origins allowed to call the API. Anything else is refused, and a
+    /// cookie-authenticated write needs its own origin on this list (that is the
+    /// CSRF check: a cross-site page cannot forge the header).
+    pub allowed_origins: Vec<String>,
+
+    /// `smtp://user:pass@host:587` for verification and reset mail. Unset logs the
+    /// token instead of mailing it, which is a development setup only.
+    pub smtp_url: Option<String>,
+
+    /// The `From:` address on outgoing auth mail.
+    pub mail_from: String,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        AuthConfig {
+            session_ttl_days: 30,
+            allowed_origins: vec![
+                "http://localhost:1420".to_string(),
+                "http://localhost:5173".to_string(),
+            ],
+            smtp_url: None,
+            mail_from: "lazypock@localhost".to_string(),
+        }
+    }
+}
+
+impl AuthConfig {
+    fn from_env() -> Result<Self> {
+        let default = AuthConfig::default();
+
+        let session_ttl_days = match env::var("LAZYPOCK_SESSION_TTL_DAYS") {
+            Ok(v) => match v.trim().parse::<u64>() {
+                Ok(days) if days >= 1 => days,
+                _ => {
+                    return Err(Error::Config(format!(
+                        "LAZYPOCK_SESSION_TTL_DAYS must be a whole number of days, got {v:?}"
+                    )));
+                }
+            },
+            Err(_) => default.session_ttl_days,
+        };
+
+        let allowed_origins = match env::var("LAZYPOCK_ALLOWED_ORIGINS") {
+            Ok(v) => v
+                .split(',')
+                .map(str::trim)
+                .filter(|o| !o.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            Err(_) => default.allowed_origins,
+        };
+
+        let smtp_url = env::var("LAZYPOCK_SMTP_URL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+
+        let mail_from = env::var("LAZYPOCK_MAIL_FROM").unwrap_or(default.mail_from);
+
+        Ok(AuthConfig {
+            session_ttl_days,
+            allowed_origins,
+            smtp_url,
+            mail_from,
+        })
+    }
+
+    /// Whether a browser `Origin` may call the API.
+    pub fn allows_origin(&self, origin: &str) -> bool {
+        self.allowed_origins
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(origin))
+    }
 }
 
 impl Config {
@@ -66,6 +151,7 @@ impl Config {
 
         let log_level = LogLevel::from_env().map_err(Error::Config)?;
         let log_format = LogFormat::from_env().map_err(Error::Config)?;
+        let auth = AuthConfig::from_env()?;
 
         Ok(Self {
             listen_addr,
@@ -76,6 +162,7 @@ impl Config {
             files_dir,
             log_level,
             log_format,
+            auth,
         })
     }
 
