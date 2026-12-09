@@ -28,6 +28,7 @@
   import RuleField from "$lib/components/RuleField.svelte";
   import NewFieldButton from "$lib/components/NewFieldButton.svelte";
   import Badge from "./ui/Badge.svelte";
+  import Switch from "./ui/Switch.svelte";
 
   let {
     collection,
@@ -350,32 +351,26 @@
           <div
             class="flex flex-col gap-1.5 rounded-md border bg-base-300/40 p-2 text-[11px]"
           >
-            <label class="flex items-center gap-1.5">
-              <input type="checkbox" bind:checked={authOptions.allowSignup} />
+            <Switch bind:checked={authOptions.allowSignup}>
               Allow sign-up
               <span class="text-muted-2"
                 >— off: a create that sets a password is refused</span
               >
-            </label>
-            <label class="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                bind:checked={authOptions.allowPasswordReset}
-              />
+            </Switch>
+            <Switch bind:checked={authOptions.allowPasswordReset}>
               Allow password reset
               <span class="text-muted-2">— off: both reset endpoints are 403</span>
-            </label>
+            </Switch>
           </div>
         </div>
       {/if}
       <div class="mb-3 rounded-md border bg-base-300/40 p-2 text-[11px]">
-        <label class="flex items-center gap-1.5">
-          <input type="checkbox" bind:checked={realtime} />
+        <Switch bind:checked={realtime}>
           Realtime
           <span class="text-muted-2"
             >— off: writes here publish no change events</span
           >
-        </label>
+        </Switch>
       </div>
       <div class="flex flex-col gap-1.5" bind:this={listEl}>
         {#each fields as field, index (field.key)}

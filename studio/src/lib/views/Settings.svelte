@@ -12,6 +12,7 @@
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import Badge from "$lib/components/ui/Badge.svelte";
+  import Switch from "$lib/components/ui/Switch.svelte";
 
   /** The Server pane's own tabs. Stubs until each feature lands. */
   type ServerTab = "general" | "mail" | "keys" | "backup" | "cron" | "sql";
@@ -282,7 +283,9 @@
                 </Button>
               {/snippet}
               <SettingRow label="Enable realtime">
-                <input type="checkbox" class="size-4" bind:checked={realtime} />
+                <div class="flex justify-end">
+                  <Switch bind:checked={realtime} label="Enable realtime" />
+                </div>
               </SettingRow>
             </SettingsCard>
           {/if}
@@ -307,12 +310,13 @@
                   <Input bind:value={mail.senderAddress} placeholder="noreply@example.com" />
                 </label>
               </div>
-              <label class="flex items-center gap-3 px-5 py-3.5">
-                <input type="checkbox" class="size-4" bind:checked={mail.smtpEnabled} />
-                <span class="text-[13px]">
-                  Use SMTP mail server <span class="text-muted-2">(recommended)</span>
-                </span>
-              </label>
+              <div class="px-5 py-2">
+                <Switch bind:checked={mail.smtpEnabled}>
+                  <span class="text-[13px]">
+                    Use SMTP mail server <span class="text-muted-2">(recommended)</span>
+                  </span>
+                </Switch>
+              </div>
               {#if mail.smtpEnabled}
                 <div class="grid gap-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
                   <label class="min-w-0">
