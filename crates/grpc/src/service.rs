@@ -19,7 +19,7 @@ use lazypock_db::{
 };
 use serde_json::{Map, Value, json};
 use tokio::io::AsyncWriteExt;
-use tokio_stream::wrappers::UnboundedReceiverStream;
+use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Code, Request, Response, Status};
 
@@ -715,7 +715,12 @@ impl Studio for StudioSvc {
         async {
             self.authorize(&request)?;
             let req = request.into_inner();
-            let page = logs::list(&self.state.db, req.page, req.per_page)
+            let filter = logs::LogFilter {
+                method: Some(req.method).filter(|value| !value.is_empty()),
+                status_class: Some(req.status_class as i32).filter(|class| (2..=5).contains(class)),
+                collection: Some(req.collection).filter(|value| !value.is_empty()),
+            };
+            let page = logs::list(&self.state.db, req.page, req.per_page, &filter)
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::LogsPage {
@@ -738,6 +743,21 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::ClearLogsReply { deleted }))
         }
         .await
+    }
+
+    type WatchLogsStream = Pin<Box<dyn Stream<Item = Result<pb::RequestLog, Status>> + Send>>;
+
+    /// Streams each recorded request as it lands. A watcher that falls behind
+    /// only misses those rows; the following ones still arrive.
+    async fn watch_logs(
+        &self,
+        request: Request<pb::WatchLogsRequest>,
+    ) -> Result<Response<Self::WatchLogsStream>, Status> {
+        self.authorize(&request)?;
+        let receiver = self.state.log_feed.subscribe();
+        let stream = BroadcastStream::new(receiver)
+            .filter_map(|item| item.ok().map(|row| Ok(log_item(&row))));
+        Ok(Response::new(Box::pin(stream)))
     }
 
     async fn get_log_retention(

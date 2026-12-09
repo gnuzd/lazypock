@@ -49,9 +49,14 @@ pub async fn record(
     };
 
     let db = state.db.clone();
+    let feed = state.log_feed.clone();
     tokio::spawn(async move {
-        if let Err(error) = logs::insert(&db, &entry).await {
-            tracing::warn!(%error, "could not record a request log");
+        match logs::insert(&db, &entry).await {
+            Ok(row) => {
+                // No watcher is normal: `send` only fails when nobody listens.
+                let _ = feed.send(row);
+            }
+            Err(error) => tracing::warn!(%error, "could not record a request log"),
         }
     });
 

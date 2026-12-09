@@ -572,7 +572,9 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     )
     .await
     .unwrap();
-    let page = logs::list(&db, 1, 10).await.unwrap();
+    let page = logs::list(&db, 1, 10, &logs::LogFilter::default())
+        .await
+        .unwrap();
     assert_eq!(page.total_items, 1);
     assert_eq!(page.items[0].ip.as_deref(), Some("10.0.0.1"));
     assert!(
@@ -581,6 +583,39 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         page.items[0].created
     );
     assert_eq!(page.items[0].updated, page.items[0].created);
+    // Filters narrow the same query the page uses.
+    assert_eq!(
+        logs::list(
+            &db,
+            1,
+            10,
+            &logs::LogFilter {
+                method: Some("POST".into()),
+                ..Default::default()
+            }
+        )
+        .await
+        .unwrap()
+        .total_items,
+        0,
+        "a method that never ran finds nothing"
+    );
+    assert_eq!(
+        logs::list(
+            &db,
+            1,
+            10,
+            &logs::LogFilter {
+                method: Some("GET".into()),
+                status_class: Some(2),
+                collection: Some("notes".into()),
+            }
+        )
+        .await
+        .unwrap()
+        .total_items,
+        1
+    );
 
     logs::set_retention(&db, Some(30)).await.unwrap();
     assert_eq!(logs::retention(&db).await.unwrap(), Some(30));
@@ -589,7 +624,13 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     assert_eq!(logs::purge(&db, Some(7)).await.unwrap(), 0);
 
     assert_eq!(logs::clear(&db).await.unwrap(), 1);
-    assert_eq!(logs::list(&db, 1, 10).await.unwrap().total_items, 0);
+    assert_eq!(
+        logs::list(&db, 1, 10, &logs::LogFilter::default())
+            .await
+            .unwrap()
+            .total_items,
+        0
+    );
 
     // Every system table ends in the same pair; `_migrations` is bookkeeping.
     let bare: i64 = db

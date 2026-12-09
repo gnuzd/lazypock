@@ -271,7 +271,8 @@
         {#if visible.length === 0}
           <p class="px-2 py-3 text-center text-[11px] text-muted-2">{emptyText}</p>
         {:else}
-          {#each visible as option, index (option.value)}
+          <!-- unkeyed: a caller repeating a value must not crash the panel -->
+          {#each visible as option, index}
             {@const selected = chosen.includes(option.value)}
             <button
               type="button"

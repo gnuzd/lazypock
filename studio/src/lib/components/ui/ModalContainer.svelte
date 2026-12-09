@@ -13,6 +13,7 @@
     size={instance.options.size}
     dismissible={instance.options.dismissible}
     bare={instance.options.bare}
+    flush={instance.options.flush}
     onclose={close}
   >
     <Comp {...instance.options.props} onClose={close} />

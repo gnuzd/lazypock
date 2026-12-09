@@ -86,7 +86,6 @@
     "Asia/Tokyo",
     "Atlantic/Reykjavik",
     "Australia/Adelaide",
-    "Australia/Sydney",
     "Australia/Melbourne",
     "Australia/Perth",
     "Australia/Sydney",

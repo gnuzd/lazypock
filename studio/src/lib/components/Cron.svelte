@@ -35,6 +35,7 @@
     modal.open(CronEditor, {
       title: job ? "Edit job" : "New job",
       size: "lg",
+      flush: true,
       props: { job, onSaved: reload },
     });
   }

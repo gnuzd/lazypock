@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 
 export type Project = { name: string; url: string };
 export type HealthInfo = { version: string; configured: boolean; apiPort: number };
@@ -292,8 +292,24 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   saveFileRules: (url: string, rules: FileRules) =>
     invoke<FileRules>("set_file_rules", { url, rules }),
 
-  listLogs: (url: string, page = 1, perPage = 100) =>
-    invoke<LogsPage>("list_logs", { url, page, perPage }),
+  listLogs: (
+    url: string,
+    page = 1,
+    perPage = 100,
+    filter: { method?: string; statusClass?: number; collection?: string } = {},
+  ) =>
+    invoke<LogsPage>("list_logs", {
+      url,
+      page,
+      perPage,
+      method: filter.method ?? "",
+      statusClass: filter.statusClass ?? 0,
+      collection: filter.collection ?? "",
+    }),
+  /** Streams new rows into `channel` until `unwatchLogs` is called. */
+  watchLogs: (url: string, channel: Channel<LogRow>) =>
+    invoke<void>("watch_logs", { url, channel }),
+  unwatchLogs: () => invoke<void>("unwatch_logs"),
   clearLogs: (url: string) => invoke<number>("clear_logs", { url }),
   logRetention: (url: string) => invoke<number>("log_retention", { url }),
   setLogRetention: (url: string, days: number) =>

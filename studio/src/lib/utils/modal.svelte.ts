@@ -8,6 +8,8 @@ export type ModalOptions = {
   dismissible?: boolean;
   /** No card around the content: for pictures and media that sit on the backdrop. */
   bare?: boolean;
+  /** Leave the body padding off: the content brings its own edges. */
+  flush?: boolean;
   props?: Record<string, unknown>;
   onDismiss?: () => void;
 };

@@ -17,6 +17,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(store::Client::new(dir));
+            app.manage(commands::LogWatch::default());
             Ok(())
         })
         // Images live on the server, so the webview asks for them through this
@@ -64,6 +65,8 @@ pub fn run() {
             commands::get_file_rules,
             commands::set_file_rules,
             commands::list_logs,
+            commands::watch_logs,
+            commands::unwatch_logs,
             commands::clear_logs,
             commands::log_retention,
             commands::set_log_retention,

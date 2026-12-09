@@ -29,6 +29,8 @@ service Studio {
   rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
   rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
   rpc SetLogRetention(SetLogRetentionRequest) returns (LogRetention);
+  // New log rows as the API records them.
+  rpc WatchLogs(WatchLogsRequest) returns (stream RequestLog);
   rpc GetRealtime(GetRealtimeRequest) returns (RealtimeSetting);
   rpc SetRealtime(SetRealtimeRequest) returns (RealtimeSetting);
   rpc GetCors(GetCorsRequest) returns (CorsSetting);
@@ -277,6 +279,12 @@ message DeleteRecordReply {
 message ListLogsRequest {
   uint32 page = 1;
   uint32 per_page = 2;
+  // Empty means every method.
+  string method = 3;
+  // 0 means every status; 2..=5 keep that status class only.
+  uint32 status_class = 4;
+  // Empty means every collection.
+  string collection = 5;
 }
 
 // One recorded `/api/*` request. Empty strings mean the field was absent.
@@ -307,6 +315,8 @@ message ClearLogsRequest {}
 message ClearLogsReply {
   uint64 deleted = 1;
 }
+
+message WatchLogsRequest {}
 
 message GetLogRetentionRequest {}
 

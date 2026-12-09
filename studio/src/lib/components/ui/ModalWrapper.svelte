@@ -13,12 +13,22 @@
     dismissible?: boolean;
     /** Leave the content out of the card: it becomes the floating thing on the backdrop. */
     bare?: boolean;
+    /** Leave the body padding off: the content brings its own edges. */
+    flush?: boolean;
     onclose: () => void;
     children: Snippet;
   };
 
-  let { open, title, size = "md", dismissible = true, bare = false, onclose, children }: Props =
-    $props();
+  let {
+    open,
+    title,
+    size = "md",
+    dismissible = true,
+    bare = false,
+    flush = false,
+    onclose,
+    children,
+  }: Props = $props();
 
   const sizeClasses: Record<ModalSize, string> = {
     sm: "max-w-sm",
@@ -78,7 +88,7 @@
         </header>
       {/if}
 
-      <div class={cn("min-h-0 flex-1", bare ? "" : "overflow-y-auto px-5 py-4")}>
+      <div class={cn("min-h-0 flex-1", bare ? "" : flush ? "overflow-y-auto" : "overflow-y-auto px-5 py-4")}>
         {@render children()}
       </div>
     </div>

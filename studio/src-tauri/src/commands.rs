@@ -1,6 +1,7 @@
 //! Everything the Svelte side calls. Each command opens a gRPC channel, adds the
 //! session token, and turns the proto into plain JSON.
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -511,10 +512,19 @@ pub async fn list_logs(
     url: String,
     page: u32,
     per_page: u32,
+    method: String,
+    status_class: u32,
+    collection: String,
 ) -> Result<LogsPage, String> {
     let url = normalize_url(&url)?;
     let (mut grpc, token) = authed(&client, &url).await?;
-    let mut request = Request::new(pb::ListLogsRequest { page, per_page });
+    let mut request = Request::new(pb::ListLogsRequest {
+        page,
+        per_page,
+        method,
+        status_class,
+        collection,
+    });
     attach(&mut request, &token)?;
     let reply = grpc
         .list_logs(request)
@@ -543,6 +553,71 @@ pub async fn list_logs(
             })
             .collect(),
     })
+}
+
+/// The live log stream a page keeps open; starting another replaces it.
+#[derive(Default)]
+pub struct LogWatch(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
+
+/// Streams each new log row into `channel` until the page stops watching.
+#[tauri::command]
+pub async fn watch_logs(
+    client: State<'_, Client>,
+    watch: State<'_, LogWatch>,
+    url: String,
+    channel: tauri::ipc::Channel<LogRow>,
+) -> Result<(), String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::WatchLogsRequest {});
+    attach(&mut request, &token)?;
+    let mut stream = grpc
+        .watch_logs(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    let handle = tauri::async_runtime::spawn(async move {
+        while let Ok(Some(item)) = stream.message().await {
+            let sent = channel.send(LogRow {
+                id: item.id,
+                method: item.method,
+                path: item.path,
+                status: item.status,
+                duration_ms: item.duration_ms,
+                ip: item.ip,
+                user_agent: item.user_agent,
+                referer: item.referer,
+                collection: item.collection,
+                created: item.created,
+                updated: item.updated,
+            });
+            if sent.is_err() {
+                break;
+            }
+        }
+    });
+    let previous = watch
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .replace(handle);
+    if let Some(previous) = previous {
+        previous.abort();
+    }
+    Ok(())
+}
+
+/// Stops the live log stream, if one is open.
+#[tauri::command]
+pub fn unwatch_logs(watch: State<'_, LogWatch>) {
+    let handle = watch
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take();
+    if let Some(handle) = handle {
+        handle.abort();
+    }
 }
 
 /// Deletes every stored log entry.

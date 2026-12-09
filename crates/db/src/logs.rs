@@ -10,6 +10,7 @@ use crate::settings;
 use lazypock_core::Result;
 use serde_json::json;
 use tokio_postgres::Row;
+use tokio_postgres::types::{ToSql, Type};
 
 /// The `_settings` row holding `{"days": 7|null}`.
 pub const KEY: &str = "logs";
@@ -54,12 +55,24 @@ pub struct LogPage {
     pub items: Vec<LogRow>,
 }
 
-pub async fn insert(db: &Db, entry: &NewLog) -> Result<()> {
+/// The optional filters the Studio's log screen applies.
+#[derive(Clone, Debug, Default)]
+pub struct LogFilter {
+    pub method: Option<String>,
+    /// An HTTP status class: 2, 3, 4 or 5.
+    pub status_class: Option<i32>,
+    pub collection: Option<String>,
+}
+
+pub async fn insert(db: &Db, entry: &NewLog) -> Result<LogRow> {
     let client = db.conn().await?;
-    client
+    let row = client
         .query_typed(
-            "insert into \"_logs\" (method, path, status, duration_ms, ip, user_agent, referer, collection) \
-             values ($1::text, $2::text, $3::int4, $4::float8, $5::text, $6::text, $7::text, $8::text)",
+            &format!(
+                "insert into \"_logs\" (method, path, status, duration_ms, ip, user_agent, referer, collection) \
+                 values ($1::text, $2::text, $3::int4, $4::float8, $5::text, $6::text, $7::text, $8::text) \
+                 returning {COLUMNS}"
+            ),
             &[
                 typed!(entry.method, TEXT),
                 typed!(entry.path, TEXT),
@@ -73,7 +86,9 @@ pub async fn insert(db: &Db, entry: &NewLog) -> Result<()> {
         )
         .await
         .pg()?;
-    Ok(())
+    row.first()
+        .map(from_row)
+        .ok_or_else(|| lazypock_core::Error::Internal("the log insert returned no row".into()))
 }
 
 const COLUMNS: &str = concat!(
@@ -99,13 +114,45 @@ fn from_row(r: &Row) -> LogRow {
     }
 }
 
-pub async fn list(db: &Db, page: u32, per_page: u32) -> Result<LogPage> {
+pub async fn list(db: &Db, page: u32, per_page: u32, filter: &LogFilter) -> Result<LogPage> {
     let page = page.max(1);
     let per_page = per_page.clamp(1, 200);
     let client = db.conn().await?;
 
+    let mut where_sql = String::from(" where true");
+    // Owned bindings: `query_typed` borrows them only for the call itself.
+    let mut params: Vec<(Box<dyn ToSql + Sync + Send>, Type)> = Vec::new();
+    let method = filter.method.as_deref().filter(|value| !value.is_empty());
+    if let Some(method) = method {
+        params.push((Box::new(method.to_string()), Type::TEXT));
+        where_sql.push_str(&format!(" and method = ${}", params.len()));
+    }
+    let class = filter.status_class.filter(|class| (2..=5).contains(class));
+    if let Some(class) = class {
+        params.push((Box::new(class), Type::INT4));
+        where_sql.push_str(&format!(" and status / 100 = ${}", params.len()));
+    }
+    let collection = filter
+        .collection
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    if let Some(collection) = collection {
+        params.push((Box::new(collection.to_string()), Type::TEXT));
+        where_sql.push_str(&format!(" and collection = ${}", params.len()));
+    }
+    /// `query_typed` wants references; the boxes stay put for the whole query.
+    fn bind(params: &[(Box<dyn ToSql + Sync + Send>, Type)]) -> Vec<(&(dyn ToSql + Sync), Type)> {
+        params
+            .iter()
+            .map(|(value, ty)| (&**value as &(dyn ToSql + Sync), ty.clone()))
+            .collect()
+    }
+
     let total: i64 = client
-        .query_typed("select count(*) from \"_logs\"", &[])
+        .query_typed(
+            &format!("select count(*) from \"_logs\"{where_sql}"),
+            &bind(&params),
+        )
         .await
         .pg()?
         .first()
@@ -113,13 +160,18 @@ pub async fn list(db: &Db, page: u32, per_page: u32) -> Result<LogPage> {
         .unwrap_or(0);
 
     let offset = (page as i64 - 1) * per_page as i64;
+    let limit = per_page as i64;
+    params.push((Box::new(limit), Type::INT8));
+    params.push((Box::new(offset), Type::INT8));
     let rows = client
         .query_typed(
             &format!(
-                "select {COLUMNS} from \"_logs\" order by created desc, id desc \
-                 limit $1::int8 offset $2::int8"
+                "select {COLUMNS} from \"_logs\"{where_sql} order by created desc, id desc \
+                 limit ${}::int8 offset ${}::int8",
+                params.len() - 1,
+                params.len()
             ),
-            &[typed!(per_page as i64, INT8), typed!(offset, INT8)],
+            &bind(&params),
         )
         .await
         .pg()?;
