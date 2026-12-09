@@ -2,6 +2,7 @@ pub mod api_keys;
 pub mod auth;
 pub mod backup;
 pub mod collections;
+pub mod crons;
 pub mod ddl;
 pub mod error;
 pub mod files;

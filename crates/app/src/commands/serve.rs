@@ -35,6 +35,7 @@ pub async fn run(config: Config) -> Result<()> {
     // Deleting a file only queues its bytes; nothing else drains that queue.
     tokio::spawn(reap_bytes(state.clone()));
     tokio::spawn(purge_logs(state.clone()));
+    tokio::spawn(run_crons(state.clone()));
     state
         .realtime
         .set_enabled(lazypock_db::settings::realtime_enabled(&state.db).await?);
@@ -137,6 +138,22 @@ async fn purge_logs(state: AppState) {
             },
             Ok(None) => {}
             Err(error) => tracing::warn!(%error, "could not read the log retention"),
+        }
+    }
+}
+
+/// Fires the cron jobs that are due, every twenty seconds.
+///
+/// The claim and the run are separate: this loop only moves schedules forward and
+/// hands the job to `crons::run_due`, which records the outcome.
+async fn run_crons(state: AppState) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(20));
+    loop {
+        tick.tick().await;
+        match lazypock_api::crons::run_due(&state, lazypock_api::crons::BATCH).await {
+            Ok(ran) if ran > 0 => tracing::info!(ran, "cron jobs fired"),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "could not run the due cron jobs"),
         }
     }
 }

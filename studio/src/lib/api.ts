@@ -112,6 +112,37 @@ export type ApiKey = {
   revoked: boolean;
 };
 
+/** One scheduled job. Timestamps are RFC 3339, UTC; `null` when not applicable. */
+export type CronJob = {
+  id: string;
+  name: string;
+  expression: string;
+  timezone: string;
+  enabled: boolean;
+  /** `http` or `sql`. */
+  action: string;
+  /** The action's settings, as stored: a JSON object string. */
+  config: string;
+  /** `ok`, `error`, or `null` before the first run. */
+  lastStatus: string | null;
+  lastError: string | null;
+  lastDurationMs: number | null;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  created: string;
+  updated: string;
+};
+
+/** What the editor saves. Every field is the form's value. */
+export type CronInput = {
+  name: string;
+  expression: string;
+  timezone: string;
+  enabled: boolean;
+  action: string;
+  config: Record<string, unknown>;
+};
+
 /** One collection as a backup file describes it. */
 export type BackupCollection = {
   name: string;
@@ -263,6 +294,19 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
     invoke<CreatedApiKey>("create_api_key", { url, expiresInDays }),
   revokeApiKey: (url: string, id: string) =>
     invoke<boolean>("revoke_api_key", { url, id }),
+
+  listCrons: (url: string) => invoke<CronJob[]>("list_crons", { url }),
+  getCron: (url: string, id: string) => invoke<CronJob>("get_cron", { url, id }),
+  createCron: (url: string, job: CronInput) =>
+    invoke<CronJob>("create_cron", { url, job }),
+  updateCron: (url: string, id: string, job: CronInput) =>
+    invoke<CronJob>("update_cron", { url, id, job }),
+  removeCron: (url: string, id: string) =>
+    invoke<boolean>("delete_cron", { url, id }),
+  runCron: (url: string, id: string) => invoke<CronJob>("run_cron", { url, id }),
+  /** The next five runs, so the editor shows the schedule it will save. */
+  previewCron: (url: string, expression: string, timezone: string) =>
+    invoke<string[]>("preview_cron", { url, expression, timezone }),
 
   /** Reads a backup file's manifest; changes nothing. */
   previewBackup: (path: string) => invoke<BackupPreview>("preview_backup", { path }),

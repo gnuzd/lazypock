@@ -40,6 +40,12 @@ lettre = { version = "0.11", default-features = false, features = [
     "hostname",
 ] }
 
+# Cron schedules, and the `http` action a job can take.
+croner = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+reqwest = { workspace = true }
+
 [dev-dependencies]
 # Integration tests link the crate as a library, so the types they build
 # (`Config`, `Db`) are named here again.

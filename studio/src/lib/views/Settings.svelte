@@ -4,6 +4,7 @@
   import { api, type FileRules, type MailSettings } from "$lib/api";
   import ApiKeys from "$lib/components/ApiKeys.svelte";
   import Backup from "$lib/components/Backup.svelte";
+  import Cron from "$lib/components/Cron.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
@@ -357,9 +358,7 @@
         {:else if serverTab === "backup"}
           <Backup />
         {:else if serverTab === "cron"}
-          <SettingsCard title="Cron" description="Scheduled jobs that run on the server.">
-            <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>
-          </SettingsCard>
+          <Cron />
         {:else}
           <SettingsCard title="SQL console" description="Run SQL against the project database.">
             <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>

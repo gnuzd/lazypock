@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use lazypock_api::auth::password;
+use lazypock_api::crons;
 use lazypock_api::{AppState, files};
 use lazypock_core::Error;
 use lazypock_core::id::new_id;
@@ -109,6 +110,44 @@ fn api_key_to_pb(key: &api_keys::ApiKey) -> pb::ApiKey {
         expires_at: key.expires_at.clone().unwrap_or_default(),
         revoked: key.revoked,
     }
+}
+
+fn cron_to_pb(job: &lazypock_db::crons::Cron) -> pb::CronJob {
+    pb::CronJob {
+        id: job.id.clone(),
+        name: job.name.clone(),
+        expression: job.expression.clone(),
+        timezone: job.timezone.clone(),
+        enabled: job.enabled,
+        action: job.action.clone(),
+        config: serde_json::to_string(&job.config).unwrap_or_default(),
+        last_status: job.last_status.clone().unwrap_or_default(),
+        last_error: job.last_error.clone().unwrap_or_default(),
+        last_duration_ms: job.last_duration_ms.unwrap_or_default(),
+        last_run_at: job.last_run_at.clone().unwrap_or_default(),
+        next_run_at: job.next_run_at.clone().unwrap_or_default(),
+        created: job.created.clone(),
+        updated: job.updated.clone(),
+    }
+}
+
+/// The form's values as the server takes them; `config` is a JSON object string.
+fn cron_input(job: Option<pb::CronInput>) -> Result<crons::Input, Status> {
+    let job = job.unwrap_or_default();
+    let config = if job.config.trim().is_empty() {
+        Value::Object(Map::new())
+    } else {
+        serde_json::from_str(&job.config)
+            .map_err(|e| Status::invalid_argument(format!("config: {e}")))?
+    };
+    Ok(crons::Input {
+        name: job.name,
+        expression: job.expression,
+        timezone: job.timezone,
+        enabled: job.enabled,
+        action: job.action,
+        config,
+    })
 }
 
 /// The whole Studio API. Auth and schema work live in `lazypock-api` / `lazypock-db`;
@@ -775,6 +814,102 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::RevokeApiKeyReply { revoked }))
+        }
+        .await
+    }
+
+    async fn list_crons(
+        &self,
+        request: Request<pb::ListCronsRequest>,
+    ) -> Result<Response<pb::ListCronsReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let jobs = crons::list(&self.state).await.map_err(map_err)?;
+            Ok(Response::new(pb::ListCronsReply {
+                items: jobs.iter().map(cron_to_pb).collect(),
+            }))
+        }
+        .await
+    }
+
+    async fn get_cron(
+        &self,
+        request: Request<pb::GetCronRequest>,
+    ) -> Result<Response<pb::CronJob>, Status> {
+        async {
+            self.authorize(&request)?;
+            let id = request.into_inner().id;
+            let job = crons::get(&self.state, &id).await.map_err(map_err)?;
+            Ok(Response::new(cron_to_pb(&job)))
+        }
+        .await
+    }
+
+    async fn create_cron(
+        &self,
+        request: Request<pb::CreateCronRequest>,
+    ) -> Result<Response<pb::CronJob>, Status> {
+        async {
+            self.authorize(&request)?;
+            let input = cron_input(request.into_inner().job)?;
+            let job = crons::create(&self.state, input).await.map_err(map_err)?;
+            Ok(Response::new(cron_to_pb(&job)))
+        }
+        .await
+    }
+
+    async fn update_cron(
+        &self,
+        request: Request<pb::UpdateCronRequest>,
+    ) -> Result<Response<pb::CronJob>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            let input = cron_input(request.job)?;
+            let job = crons::update(&self.state, &request.id, input)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(cron_to_pb(&job)))
+        }
+        .await
+    }
+
+    async fn delete_cron(
+        &self,
+        request: Request<pb::DeleteCronRequest>,
+    ) -> Result<Response<pb::DeleteCronReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let id = request.into_inner().id;
+            crons::delete(&self.state, &id).await.map_err(map_err)?;
+            Ok(Response::new(pb::DeleteCronReply { deleted: true }))
+        }
+        .await
+    }
+
+    async fn run_cron(
+        &self,
+        request: Request<pb::RunCronRequest>,
+    ) -> Result<Response<pb::CronJob>, Status> {
+        async {
+            self.authorize(&request)?;
+            let id = request.into_inner().id;
+            let job = crons::run_now(&self.state, &id).await.map_err(map_err)?;
+            Ok(Response::new(cron_to_pb(&job)))
+        }
+        .await
+    }
+
+    async fn preview_cron(
+        &self,
+        request: Request<pb::PreviewCronRequest>,
+    ) -> Result<Response<pb::PreviewCronReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            let runs =
+                crons::next_runs(&request.expression, &request.timezone, 5).map_err(map_err)?;
+            Ok(Response::new(pb::PreviewCronReply { runs }))
         }
         .await
     }

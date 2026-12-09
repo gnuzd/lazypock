@@ -712,6 +712,203 @@ pub async fn revoke_api_key(
     Ok(reply.revoked)
 }
 
+/// One stored scheduled job. Timestamps are RFC 3339, UTC; `None` when the job has
+/// never run, or has no next occurrence.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CronJob {
+    pub id: String,
+    pub name: String,
+    pub expression: String,
+    pub timezone: String,
+    pub enabled: bool,
+    pub action: String,
+    /// The action's settings, as the JSON object string the server stores.
+    pub config: String,
+    /// `ok`, `error`, or `None` before the first run.
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub last_duration_ms: Option<i32>,
+    pub last_run_at: Option<String>,
+    pub next_run_at: Option<String>,
+    pub created: String,
+    pub updated: String,
+}
+
+/// What the editor sends. Every field is the form's value, so a save replaces the
+/// job whole; `None` on an update leaves nothing to guess.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CronInput {
+    pub name: String,
+    pub expression: String,
+    pub timezone: String,
+    pub enabled: bool,
+    pub action: String,
+    pub config: serde_json::Value,
+}
+
+fn cron_job(item: pb::CronJob) -> CronJob {
+    let present = |value: String| (!value.is_empty()).then_some(value);
+    CronJob {
+        id: item.id,
+        name: item.name,
+        expression: item.expression,
+        timezone: item.timezone,
+        enabled: item.enabled,
+        action: item.action,
+        config: item.config,
+        last_status: present(item.last_status),
+        last_error: present(item.last_error),
+        last_duration_ms: (item.last_duration_ms != 0).then_some(item.last_duration_ms),
+        last_run_at: present(item.last_run_at),
+        next_run_at: present(item.next_run_at),
+        created: item.created,
+        updated: item.updated,
+    }
+}
+
+fn cron_input(job: CronInput) -> pb::CronInput {
+    pb::CronInput {
+        name: job.name,
+        expression: job.expression,
+        timezone: job.timezone,
+        enabled: job.enabled,
+        action: job.action,
+        config: job.config.to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn list_crons(client: State<'_, Client>, url: String) -> Result<Vec<CronJob>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListCronsRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_crons(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.items.into_iter().map(cron_job).collect())
+}
+
+#[tauri::command]
+pub async fn get_cron(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+) -> Result<CronJob, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetCronRequest { id });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_cron(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(cron_job(reply))
+}
+
+#[tauri::command]
+pub async fn create_cron(
+    client: State<'_, Client>,
+    url: String,
+    job: CronInput,
+) -> Result<CronJob, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::CreateCronRequest {
+        job: Some(cron_input(job)),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .create_cron(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(cron_job(reply))
+}
+
+#[tauri::command]
+pub async fn update_cron(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+    job: CronInput,
+) -> Result<CronJob, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::UpdateCronRequest {
+        id,
+        job: Some(cron_input(job)),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .update_cron(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(cron_job(reply))
+}
+
+#[tauri::command]
+pub async fn delete_cron(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::DeleteCronRequest { id });
+    attach(&mut request, &token)?;
+    grpc.delete_cron(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn run_cron(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+) -> Result<CronJob, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::RunCronRequest { id });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .run_cron(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(cron_job(reply))
+}
+
+#[tauri::command]
+pub async fn preview_cron(
+    client: State<'_, Client>,
+    url: String,
+    expression: String,
+    timezone: String,
+) -> Result<Vec<String>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::PreviewCronRequest {
+        expression,
+        timezone,
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .preview_cron(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.runs)
+}
+
 /// Outgoing auth mail. The password is written but never read back; `hasPassword`
 /// only says whether one is stored.
 #[derive(Clone, Debug, Serialize, Deserialize)]

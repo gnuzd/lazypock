@@ -35,6 +35,14 @@ service Studio {
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
   rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
   // The whole database as one zip, streamed in chunks.
+  rpc ListCrons(ListCronsRequest) returns (ListCronsReply);
+  rpc GetCron(GetCronRequest) returns (CronJob);
+  rpc CreateCron(CreateCronRequest) returns (CronJob);
+  rpc UpdateCron(UpdateCronRequest) returns (CronJob);
+  rpc DeleteCron(DeleteCronRequest) returns (DeleteCronReply);
+  rpc RunCron(RunCronRequest) returns (CronJob);
+  rpc PreviewCron(PreviewCronRequest) returns (PreviewCronReply);
+
   rpc ExportBackup(ExportBackupRequest) returns (stream BackupChunk);
   // The inverse: chunks in, one report out.
   rpc ImportBackup(stream ImportChunk) returns (ImportResult);
@@ -396,4 +404,77 @@ message ImportResult {
   uint64 files = 5;
   /// What was left alone, one line each.
   repeated string notes = 6;
+}
+
+/// One stored job. Timestamps are RFC 3339, UTC; empty when never run.
+message CronJob {
+  string id = 1;
+  string name = 2;
+  string expression = 3;
+  string timezone = 4;
+  bool enabled = 5;
+  /// `http` or `sql`.
+  string action = 6;
+  /// Settings for the action: `url`/`method`/`body`, or `statement`.
+  string config = 7;
+  /// `ok`, `error`, or empty before the first run.
+  string last_status = 8;
+  string last_error = 9;
+  int32 last_duration_ms = 10;
+  string last_run_at = 11;
+  string next_run_at = 12;
+  string created = 13;
+  string updated = 14;
+}
+
+message ListCronsRequest {}
+
+message ListCronsReply {
+  repeated CronJob items = 1;
+}
+
+message GetCronRequest {
+  string id = 1;
+}
+
+/// The form's values; every field is sent, so a save replaces the job whole.
+message CronInput {
+  string name = 1;
+  string expression = 2;
+  string timezone = 3;
+  bool enabled = 4;
+  string action = 5;
+  /// JSON object, the settings the action reads.
+  string config = 6;
+}
+
+message CreateCronRequest {
+  CronInput job = 1;
+}
+
+message UpdateCronRequest {
+  string id = 1;
+  CronInput job = 2;
+}
+
+message DeleteCronRequest {
+  string id = 1;
+}
+
+message DeleteCronReply {
+  bool deleted = 1;
+}
+
+message RunCronRequest {
+  string id = 1;
+}
+
+message PreviewCronRequest {
+  string expression = 1;
+  string timezone = 2;
+}
+
+message PreviewCronReply {
+  /// RFC 3339, UTC; the next five occurrences.
+  repeated string runs = 1;
 }
