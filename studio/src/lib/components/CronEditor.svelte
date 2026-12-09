@@ -215,6 +215,26 @@
     </div>
   </div>
 
+  <div class="rounded-field border px-3 py-2">
+    <Switch bind:checked={enabled}>
+      <span class="text-[12px]">Enabled</span>
+    </Switch>
+  </div>
+
+  <div class="inline-flex w-fit rounded-field border p-0.5">
+    {#each ["http", "sql", "hook"] as kind (kind)}
+      <button
+        type="button"
+        onclick={() => (action = kind)}
+        class="h-7 rounded-[6px] px-2.5 text-[12px] transition-colors {action === kind
+          ? 'bg-base-300 text-base-content'
+          : 'text-muted-2 hover:text-base-content'}"
+      >
+        {kind === "http" ? "HTTP request" : kind === "sql" ? "SQL" : "Hook"}
+      </button>
+    {/each}
+  </div>
+
   {#if action === "http"}
     <div class="grid gap-3 sm:grid-cols-[100px_minmax(0,1fr)]">
       <div>
@@ -264,24 +284,6 @@
     </p>
   {/if}
 
-  <div class="flex items-center justify-between gap-3 rounded-field border px-3 py-2">
-    <Switch bind:checked={enabled}>
-      <span class="text-[12px]">Enabled</span>
-    </Switch>
-    <div class="inline-flex rounded-field border p-0.5">
-      {#each ["http", "sql", "hook"] as kind (kind)}
-        <button
-          type="button"
-          onclick={() => (action = kind)}
-          class="h-7 rounded-[6px] px-2.5 text-[12px] transition-colors {action === kind
-            ? 'bg-base-300 text-base-content'
-            : 'text-muted-2 hover:text-base-content'}"
-        >
-          {kind === "http" ? "HTTP request" : kind === "sql" ? "SQL" : "Hook"}
-        </button>
-      {/each}
-    </div>
-  </div>
 </div>
 
 <div class="flex justify-end gap-2 border-t bg-base-200/40 px-5 py-3">
