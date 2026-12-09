@@ -15,7 +15,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
 use serde_json::json;
@@ -209,11 +209,7 @@ async fn variant(
 /// A library upload by its short path, for a request that may read it. A `404` for a
 /// file that does not exist, is attached to a record, or the caller may not see: the
 /// three are indistinguishable on purpose.
-async fn named(
-    state: &AppState,
-    name: &str,
-    size: Option<&str>,
-) -> Result<(String, Vec<u8>), Error> {
+async fn named(state: &AppState, name: &str, size: Option<&str>) -> Result<Payload, Error> {
     let row = stored::by_name(state, name).await?;
     if !row.record.is_empty() {
         return Err(Error::NotFound(format!("no file {name:?}")).into());
@@ -233,15 +229,17 @@ async fn found(
         .ok_or_else(|| Error::NotFound(format!("no file {name:?}")))
 }
 
-async fn readable(
-    state: &AppState,
-    row: &FileRow,
-    size: Option<&str>,
-) -> Result<(String, Vec<u8>), Error> {
+async fn readable(state: &AppState, row: &FileRow, size: Option<&str>) -> Result<Payload, Error> {
     if !stored::authorize(state, row, &context()).await? {
         return Err(Error::NotFound(format!("no file {:?}", row.filename)).into());
     }
-    stored::read(state, row, size).await
+    // A bucket with a public base URL or presigning hands out its own URL, so the
+    // bytes never travel through this server.
+    if let Some(location) = stored::direct(state, row, size).await {
+        return Ok(Payload::Moved(location));
+    }
+    let (mime_type, bytes) = stored::read(state, row, size).await?;
+    Ok(Payload::Bytes(mime_type, bytes))
 }
 
 /// Whether `rule` lets this request through for library files; a per-file check names
@@ -263,9 +261,33 @@ fn context() -> RequestContext {
     RequestContext::anonymous()
 }
 
+/// What a read produced: the bytes, or a URL to follow instead.
+enum Payload {
+    Bytes(String, Vec<u8>),
+    Moved(String),
+}
+
 /// A read file, ready to send.
-fn served((mime_type, bytes): (String, Vec<u8>)) -> Response {
-    as_file(&mime_type, bytes)
+fn served(payload: Payload) -> Response {
+    match payload {
+        Payload::Bytes(mime_type, bytes) => as_file(&mime_type, bytes),
+        Payload::Moved(location) => match HeaderValue::from_str(&location) {
+            Ok(location) => {
+                let mut response = Response::new(Body::empty());
+                *response.status_mut() = StatusCode::TEMPORARY_REDIRECT;
+                response.headers_mut().insert(header::LOCATION, location);
+                response
+            }
+            Err(_) => {
+                tracing::error!(%location, "a storage URL is not a valid header value");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "the storage URL is malformed",
+                )
+                    .into_response()
+            }
+        },
+    }
 }
 
 fn as_file(mime_type: &str, bytes: Vec<u8>) -> Response {

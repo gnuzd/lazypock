@@ -18,6 +18,9 @@ pub const CORS: &str = "cors_origins";
 /// The `realtime` row: `{"enabled": bool}`, absent means enabled.
 pub const REALTIME: &str = "realtime";
 
+/// The `storage` row: where file bytes live, local disk or an S3 bucket.
+pub const STORAGE: &str = "storage";
+
 /// The `mail` row: outgoing auth mail. The studio writes it; the API reads it
 /// when a verification or reset token has to be sent.
 pub const MAIL: &str = "mail";

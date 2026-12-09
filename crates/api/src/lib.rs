@@ -9,6 +9,7 @@ pub mod logs;
 pub mod realtime;
 pub mod routes;
 pub mod state;
+pub mod storage;
 
 pub use routes::router;
 pub use state::AppState;

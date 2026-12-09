@@ -259,6 +259,17 @@ pub async fn read(
     Ok(("image/webp".into(), bytes))
 }
 
+/// The URL a read can go to instead of through this server, when the backend can
+/// hand one out. A variant that was never built has no URL yet: it has to be
+/// generated here first.
+pub async fn direct(state: &AppState, row: &FileRow, size: Option<&str>) -> Option<String> {
+    let key = match size.filter(|s| !s.is_empty()) {
+        Some(size) => row.variants.get(size).and_then(|v| v.as_str())?,
+        None => &row.storage_path,
+    };
+    state.files.direct_url(key).await
+}
+
 /// `WxH` → `(400, 400)`; capped so one request cannot ask for a gigapixel copy.
 pub fn parse_size(size: &str) -> Result<(u32, u32), Error> {
     let invalid = || Error::BadRequest(format!("{size:?} is not a WxH image size"));

@@ -1,18 +1,28 @@
 //! Stored files: the bytes behind a `_files` row.
 //!
-//! One implementation, local disk. A key is a relative path (`posts/ab12cd34.webp`)
-//! so the same key can later map to an object-store key without touching the db.
+//! The bytes live on local disk or in an S3-compatible bucket, chosen by the
+//! `storage` setting. A key is a relative path (`posts/ab12cd34.webp`) either way.
 //!
 //! Variants (the `/api/files/…/400x400` URLs) are generated on first request,
 //! written next to the source and remembered in `_files.variants`, so a second
 //! request is a plain read.
 
-use std::path::{Component, Path, PathBuf};
+mod config;
+mod local;
+mod s3;
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use arc_swap::ArcSwap;
 use image::{ImageFormat, ImageReader};
 use lazypock_core::{Error, Result};
 
-/// Where the variants live: `<dir>/<file>_400x400.webp` next to `<dir>/<file>.webp`.
+pub use config::{Backend, StorageConfig};
+pub use local::Local;
+pub use s3::S3;
+
+/// Where the variants live: `<file>_400x400.webp` next to `<file>.webp`.
 pub fn variant_key(key: &str, size: &str) -> String {
     match key.rsplit_once('.') {
         Some((stem, _)) => format!("{stem}_{size}.webp"),
@@ -20,79 +30,126 @@ pub fn variant_key(key: &str, size: &str) -> String {
     }
 }
 
-/// Local disk storage rooted at one directory.
-///
-/// shortcut: local disk only; an S3 backend implements the same `save`/`read`/`remove`
-/// and is chosen from `_files.storage_backend` when object storage is introduced.
+/// The active backend.
+#[derive(Clone, Debug)]
+enum Store {
+    Local(Local),
+    S3(S3),
+}
+
+/// The bytes of a stored file, behind whichever backend the `storage` setting
+/// chose. Swapping the setting swaps the backend without a restart.
 #[derive(Clone, Debug)]
 pub struct Files {
-    root: PathBuf,
+    store: Arc<ArcSwap<Store>>,
 }
 
 impl Files {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Files { root: root.into() }
+        Files {
+            store: Arc::new(ArcSwap::from_pointee(Store::Local(Local::new(root)))),
+        }
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    /// `<root>/<key>`, refusing a key that would leave the root.
-    fn path(&self, key: &str) -> Result<PathBuf> {
-        let invalid = || Error::BadRequest(format!("{key:?} is not a storage key"));
-        if key.is_empty() {
-            return Err(invalid());
-        }
-        let mut out = self.root.clone();
-        for part in Path::new(key).components() {
-            match part {
-                Component::Normal(part) => out.push(part),
-                _ => return Err(invalid()),
-            }
-        }
-        Ok(out)
+    /// Point storage at `config`. `default_dir` is where local disk goes when
+    /// the setting names no directory.
+    pub fn configure(&self, config: &StorageConfig, default_dir: &std::path::Path) -> Result<()> {
+        let store = match config.backend {
+            Backend::Local => Store::Local(Local::new(dir(config, default_dir))),
+            Backend::S3 => Store::S3(S3::new(config)?),
+        };
+        self.store.store(Arc::new(store));
+        Ok(())
     }
 
     pub async fn save(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        let path = self.path(key)?;
-        if let Some(dir) = path.parent() {
-            tokio::fs::create_dir_all(dir).await.map_err(io)?;
-        }
-        // Write then rename, so a reader never sees half a file.
-        let temp = path.with_extension(format!("{}.part", key.rsplit('.').next().unwrap_or("")));
-        tokio::fs::write(&temp, bytes).await.map_err(io)?;
-        tokio::fs::rename(&temp, &path).await.map_err(io)
-    }
-
-    /// Removes a stored object. A missing one is fine: a row can outlive its
-    /// bytes after a crash, and the caller is cleaning up either way.
-    pub async fn delete(&self, key: &str) -> Result<()> {
-        match tokio::fs::remove_file(self.path(key)?).await {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(io(e)),
+        match &*self.store.load_full() {
+            Store::Local(local) => local.save(key, bytes).await,
+            Store::S3(s3) => s3.save(key, bytes).await,
         }
     }
 
     pub async fn read(&self, key: &str) -> Result<Vec<u8>> {
-        let path = self.path(key)?;
-        tokio::fs::read(&path).await.map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Error::NotFound(format!("no file {key:?}")),
-            _ => io(e),
-        })
+        match &*self.store.load_full() {
+            Store::Local(local) => local.read(key).await,
+            Store::S3(s3) => s3.read(key).await,
+        }
+    }
+
+    pub async fn delete(&self, key: &str) -> Result<()> {
+        match &*self.store.load_full() {
+            Store::Local(local) => local.delete(key).await,
+            Store::S3(s3) => s3.delete(key).await,
+        }
     }
 
     /// Removing twice is not an error: the row is already gone.
     pub async fn remove(&self, key: &str) {
-        if let Ok(path) = self.path(key) {
-            if let Err(e) = tokio::fs::remove_file(&path).await {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!(key, error = %e, "could not remove a stored file");
-                }
-            }
+        match &*self.store.load_full() {
+            Store::Local(local) => local.remove(key).await,
+            Store::S3(s3) => s3.remove(key).await,
         }
     }
+
+    /// A URL that reads `key` without passing through this server, when the
+    /// backend can hand one out: the public base URL for a public bucket or
+    /// CDN, a presigned URL otherwise. `None` means read it and serve the bytes.
+    pub async fn direct_url(&self, key: &str) -> Option<String> {
+        let Store::S3(s3) = &*self.store.load_full() else {
+            return None;
+        };
+        if let Some(url) = s3.public_url(key) {
+            return Some(url);
+        }
+        if s3.presign_ttl() == 0 {
+            return None;
+        }
+        s3.presign(key).await.ok()
+    }
+
+    /// Writes, reads back and removes a probe object, against `config` even if
+    /// it is not saved yet.
+    pub async fn probe(config: &StorageConfig, default_dir: &std::path::Path) -> Result<()> {
+        match config.backend {
+            Backend::Local => probe_local(&Local::new(dir(config, default_dir))).await,
+            Backend::S3 => S3::new(config)?.probe().await,
+        }
+    }
+}
+
+/// The directory local disk uses: the configured one, or the server's default.
+fn dir<'a>(config: &'a StorageConfig, default_dir: &'a std::path::Path) -> &'a std::path::Path {
+    if config.dir.is_empty() {
+        default_dir
+    } else {
+        std::path::Path::new(&config.dir)
+    }
+}
+
+/// The same check for local disk: write, read back, remove.
+async fn probe_local(local: &Local) -> Result<()> {
+    let key = format!("_probe/{}", lazypock_core::id::new_id());
+    let body = b"lazypock storage probe";
+    local
+        .save(&key, body)
+        .await
+        .map_err(|e| Error::Internal(format!("writing a file failed: {e}")))?;
+    let back = match local.read(&key).await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            local.delete(&key).await.ok();
+            return Err(Error::Internal(format!(
+                "reading the file back failed: {e}"
+            )));
+        }
+    };
+    local.delete(&key).await.ok();
+    if back != body {
+        return Err(Error::Internal(
+            "the directory gave back different bytes than were written".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// `(width, height)` of an image; `None` for anything the decoder does not know.
@@ -125,10 +182,6 @@ pub async fn variant(bytes: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>>
     .map_err(|e| Error::Internal(format!("the resize did not finish: {e}")))?
 }
 
-fn io(e: std::io::Error) -> Error {
-    Error::Internal(format!("storage: {e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,11 +196,38 @@ mod tests {
     }
 
     #[test]
-    fn keys_cannot_leave_the_root() {
+    fn a_new_files_list_is_local_disk() {
         let files = Files::new("/tmp/files");
-        assert!(files.path("a/b.webp").is_ok());
-        assert!(files.path("../etc/passwd").is_err());
-        assert!(files.path("/etc/passwd").is_err());
-        assert!(files.path("").is_err());
+        assert!(matches!(&**files.store.load(), Store::Local(_)));
+    }
+
+    #[test]
+    fn configuring_s3_swaps_the_backend() {
+        let files = Files::new("/tmp/files");
+        let config = StorageConfig::from_value(&serde_json::json!({
+            "backend": "s3",
+            "endpoint": "https://s3.example.com",
+            "bucket": "lazypock",
+        }))
+        .unwrap();
+        files
+            .configure(&config, std::path::Path::new("/tmp/files"))
+            .unwrap();
+        assert!(matches!(&**files.store.load(), Store::S3(_)));
+        // Back to local, with the configured directory.
+        files
+            .configure(
+                &StorageConfig::default(),
+                std::path::Path::new("/tmp/files"),
+            )
+            .unwrap();
+        assert!(matches!(&**files.store.load(), Store::Local(_)));
+    }
+
+    #[tokio::test]
+    async fn local_disk_round_trips_a_probe() {
+        let dir =
+            std::env::temp_dir().join(format!("lazypock-probe-{}", lazypock_core::id::new_id()));
+        Files::probe(&StorageConfig::default(), &dir).await.unwrap();
     }
 }

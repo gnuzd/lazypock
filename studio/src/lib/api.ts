@@ -63,6 +63,26 @@ export type FileRules = {
 };
 
 /** Outgoing auth mail. The password is written but never read back. */
+/** Where file bytes live: local disk, or an S3-compatible bucket. */
+export type StorageSetting = {
+  backend: "local" | "s3";
+  /** The local root; empty means the directory the server was started with. */
+  dir: string;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  accessKeyId: string;
+  /** Only ever sent in; the server replies with `hasSecret`. */
+  secretAccessKey: string;
+  prefix: string;
+  /** A bucket or CDN URL reads are sent to; empty means a presigned URL. */
+  publicBaseUrl: string;
+  forcePathStyle: boolean;
+  /** Seconds a presigned read stays valid; 0 turns presigning off. */
+  presignTtl: number;
+  hasSecret: boolean;
+};
+
 export type MailSettings = {
   senderName: string;
   senderAddress: string;
@@ -286,6 +306,14 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   cors: (url: string) => invoke<string[]>("cors", { url }),
   saveCors: (url: string, origins: string[]) =>
     invoke<string[]>("set_cors", { url, origins }),
+
+  /** Where file bytes live; an empty `secretAccessKey` keeps the stored one. */
+  storage: (url: string) => invoke<StorageSetting>("storage", { url }),
+  saveStorage: (url: string, storage: StorageSetting) =>
+    invoke<StorageSetting>("save_storage", { url, storage }),
+  /** Writes, reads and removes one probe object; the error names the failed step. */
+  testStorage: (url: string, storage: StorageSetting) =>
+    invoke<string | null>("test_storage", { url, storage }),
 
   /** Outgoing auth mail; an empty `password` keeps the stored one. */
   mailSettings: (url: string) => invoke<MailSettings>("get_mail_settings", { url }),

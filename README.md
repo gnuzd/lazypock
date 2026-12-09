@@ -90,14 +90,16 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_GRPC_ADDR` | `0.0.0.0:7700` | gRPC listener for Studio |
 | `LAZYPOCK_POOL_SIZE` | `5` | DB connections (max 64) |
 | `LAZYPOCK_STATE_FILE` | `lazypock-state.json` | Device keys, setup token, sessions (mode 0600) |
-| `LAZYPOCK_FILES_DIR` | `files` | Upload directory |
+| `LAZYPOCK_FILES_DIR` | `files` | Upload directory, unless Server > Storage sets one |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` \| `json` |
 | `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
 
 Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under
-Server > Mail and stored in the database; with SMTP off the token is logged instead.
+Server > Mail and stored in the database; with SMTP off the token is logged instead. The
+CORS allowlist lives under Server > General and file storage (this server's disk or an
+S3-compatible bucket) under Server > Storage; both apply without a restart.
 
 ## HTTP API
 

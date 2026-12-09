@@ -44,11 +44,18 @@ pub async fn run(config: Config) -> Result<()> {
         .cors
         .load(&state.db, &state.config.auth.allowed_origins)
         .await?;
+    // Same for storage: the setting wins over the directory the server was
+    // started with.
+    lazypock_api::storage::load(&state.db, &state.files, &state.config.files_dir).await?;
     tokio::spawn(state.realtime.clone().listen(state.db.clone()));
     let grpc_state = state.clone();
-    let app = router(&state.cors).with_state(state.clone()).layer(
-        axum::middleware::from_fn_with_state(state, lazypock_api::logs::record),
-    );
+    let app =
+        router(&state.cors)
+            .with_state(state.clone())
+            .layer(axum::middleware::from_fn_with_state(
+                state,
+                lazypock_api::logs::record,
+            ));
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

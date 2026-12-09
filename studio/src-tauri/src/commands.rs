@@ -661,6 +661,118 @@ pub async fn set_cors(
     Ok(reply.origins)
 }
 
+/// Where file bytes live. `secretAccessKey` is only ever sent in; a reply has
+/// `hasSecret` instead.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageSetting {
+    pub backend: String,
+    pub dir: String,
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub prefix: String,
+    pub public_base_url: String,
+    pub force_path_style: bool,
+    pub presign_ttl: u64,
+    pub has_secret: bool,
+}
+
+impl From<pb::StorageSetting> for StorageSetting {
+    fn from(setting: pb::StorageSetting) -> Self {
+        StorageSetting {
+            backend: setting.backend,
+            dir: setting.dir,
+            endpoint: setting.endpoint,
+            region: setting.region,
+            bucket: setting.bucket,
+            access_key_id: setting.access_key_id,
+            secret_access_key: setting.secret_access_key,
+            prefix: setting.prefix,
+            public_base_url: setting.public_base_url,
+            force_path_style: setting.force_path_style,
+            presign_ttl: setting.presign_ttl,
+            has_secret: setting.has_secret,
+        }
+    }
+}
+
+impl From<StorageSetting> for pb::StorageSetting {
+    fn from(setting: StorageSetting) -> Self {
+        pb::StorageSetting {
+            backend: setting.backend,
+            dir: setting.dir,
+            endpoint: setting.endpoint,
+            region: setting.region,
+            bucket: setting.bucket,
+            access_key_id: setting.access_key_id,
+            secret_access_key: setting.secret_access_key,
+            prefix: setting.prefix,
+            public_base_url: setting.public_base_url,
+            force_path_style: setting.force_path_style,
+            presign_ttl: setting.presign_ttl,
+            has_secret: setting.has_secret,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn storage(client: State<'_, Client>, url: String) -> Result<StorageSetting, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetStorageRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_storage(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.into())
+}
+
+#[tauri::command]
+pub async fn save_storage(
+    client: State<'_, Client>,
+    url: String,
+    storage: StorageSetting,
+) -> Result<StorageSetting, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetStorageRequest {
+        storage: Some(storage.into()),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_storage(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.into())
+}
+
+/// Writes, reads and removes one probe object; the error names the failed step.
+#[tauri::command]
+pub async fn test_storage(
+    client: State<'_, Client>,
+    url: String,
+    storage: StorageSetting,
+) -> Result<Option<String>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::TestStorageRequest {
+        storage: Some(storage.into()),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .test_storage(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok((!reply.ok).then_some(reply.error))
+}
+
 /// One stored API key. The raw value is returned only by [`create_api_key`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

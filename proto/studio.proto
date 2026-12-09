@@ -33,6 +33,9 @@ service Studio {
   rpc SetRealtime(SetRealtimeRequest) returns (RealtimeSetting);
   rpc GetCors(GetCorsRequest) returns (CorsSetting);
   rpc SetCors(SetCorsRequest) returns (CorsSetting);
+  rpc GetStorage(GetStorageRequest) returns (StorageSetting);
+  rpc SetStorage(SetStorageRequest) returns (StorageSetting);
+  rpc TestStorage(TestStorageRequest) returns (TestStorageReply);
   rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysReply);
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
   rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
@@ -336,6 +339,38 @@ message GetCorsRequest {}
 
 message SetCorsRequest {
   repeated string origins = 1;
+}
+
+/// Where file bytes live. `backend` is `local` or `s3`. The secret is only ever
+/// sent in: a reply carries `has_secret` instead.
+message StorageSetting {
+  string backend = 1;
+  string dir = 2;
+  string endpoint = 3;
+  string region = 4;
+  string bucket = 5;
+  string access_key_id = 6;
+  string secret_access_key = 7;
+  string prefix = 8;
+  string public_base_url = 9;
+  bool force_path_style = 10;
+  uint64 presign_ttl = 11;
+  bool has_secret = 12;
+}
+
+message GetStorageRequest {}
+
+message SetStorageRequest {
+  StorageSetting storage = 1;
+}
+
+message TestStorageRequest {
+  StorageSetting storage = 1;
+}
+
+message TestStorageReply {
+  bool ok = 1;
+  string error = 2;
 }
 
 message ListApiKeysRequest {}

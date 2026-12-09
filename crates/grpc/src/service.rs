@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use lazypock_api::auth::password;
 use lazypock_api::crons;
+use lazypock_api::storage;
 use lazypock_api::{AppState, files};
 use lazypock_core::Error;
 use lazypock_core::id::new_id;
@@ -110,6 +111,40 @@ fn api_key_to_pb(key: &api_keys::ApiKey) -> pb::ApiKey {
         expires_at: key.expires_at.clone().unwrap_or_default(),
         revoked: key.revoked,
     }
+}
+
+/// The secret never goes back to a client; `has_secret` says one is stored.
+fn storage_to_pb(config: &storage::StorageConfig) -> pb::StorageSetting {
+    pb::StorageSetting {
+        backend: config.backend.as_str().to_string(),
+        dir: config.dir.clone(),
+        endpoint: config.endpoint.clone(),
+        region: config.region.clone(),
+        bucket: config.bucket.clone(),
+        access_key_id: config.access_key_id.clone(),
+        secret_access_key: String::new(),
+        prefix: config.prefix.clone(),
+        public_base_url: config.public_base_url.clone(),
+        force_path_style: config.force_path_style,
+        presign_ttl: config.presign_ttl,
+        has_secret: !config.secret_access_key.is_empty(),
+    }
+}
+
+fn storage_from_pb(setting: pb::StorageSetting) -> Result<storage::StorageConfig, Error> {
+    Ok(storage::StorageConfig {
+        backend: storage::Backend::parse(&setting.backend)?,
+        dir: setting.dir,
+        endpoint: setting.endpoint,
+        region: setting.region,
+        bucket: setting.bucket,
+        access_key_id: setting.access_key_id,
+        secret_access_key: setting.secret_access_key,
+        prefix: setting.prefix,
+        public_base_url: setting.public_base_url,
+        force_path_style: setting.force_path_style,
+        presign_ttl: setting.presign_ttl,
+    })
 }
 
 fn cron_to_pb(job: &lazypock_db::crons::Cron) -> pb::CronJob {
@@ -797,6 +832,72 @@ impl Studio for StudioSvc {
                 .map_err(map_err)?;
             tracing::info!(?origins, "cors allowlist changed");
             Ok(Response::new(pb::CorsSetting { origins }))
+        }
+        .await
+    }
+
+    async fn get_storage(
+        &self,
+        request: Request<pb::GetStorageRequest>,
+    ) -> Result<Response<pb::StorageSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            let config = storage::read(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(storage_to_pb(&config)))
+        }
+        .await
+    }
+
+    async fn set_storage(
+        &self,
+        request: Request<pb::SetStorageRequest>,
+    ) -> Result<Response<pb::StorageSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            let setting = request
+                .into_inner()
+                .storage
+                .ok_or_else(|| Error::Validation("no storage setting was sent".into()))
+                .map_err(map_err)?;
+            let config = storage_from_pb(setting).map_err(map_err)?;
+            let config = storage::write(
+                &self.state.db,
+                &self.state.files,
+                &self.state.config.files_dir,
+                config,
+            )
+            .await
+            .map_err(map_err)?;
+            tracing::info!(backend = config.backend.as_str(), "storage changed");
+            Ok(Response::new(storage_to_pb(&config)))
+        }
+        .await
+    }
+
+    async fn test_storage(
+        &self,
+        request: Request<pb::TestStorageRequest>,
+    ) -> Result<Response<pb::TestStorageReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let setting = request
+                .into_inner()
+                .storage
+                .ok_or_else(|| Error::Validation("no storage setting was sent".into()))
+                .map_err(map_err)?;
+            let config = storage_from_pb(setting).map_err(map_err)?;
+            let reply =
+                match storage::test(&self.state.db, &self.state.config.files_dir, config).await {
+                    Ok(()) => pb::TestStorageReply {
+                        ok: true,
+                        error: String::new(),
+                    },
+                    Err(e) => pb::TestStorageReply {
+                        ok: false,
+                        error: e.to_string(),
+                    },
+                };
+            Ok(Response::new(reply))
         }
         .await
     }

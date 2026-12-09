@@ -15,13 +15,15 @@
   import Input from "$lib/components/ui/Input.svelte";
   import Badge from "$lib/components/ui/Badge.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
+  import Storage from "$lib/components/Storage.svelte";
 
   /** The Server pane's own tabs. Stubs until each feature lands. */
-  type ServerTab = "general" | "mail" | "keys" | "backup" | "cron" | "sql";
+  type ServerTab = "general" | "mail" | "storage" | "keys" | "backup" | "cron" | "sql";
 
   const SERVER_TABS: readonly [ServerTab, string][] = [
     ["general", "General"],
     ["mail", "Mail"],
+    ["storage", "Storage"],
     ["keys", "API keys"],
     ["backup", "Import / Export"],
     ["cron", "Cron"],
@@ -392,6 +394,8 @@
               <div class="px-5 py-5 text-[12px] text-muted-2">Loading mail settings…</div>
             {/if}
           </SettingsCard>
+        {:else if serverTab === "storage"}
+          <Storage />
         {:else if serverTab === "keys"}
           <ApiKeys />
         {:else if serverTab === "backup"}
