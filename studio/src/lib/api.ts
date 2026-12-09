@@ -94,6 +94,23 @@ export type MailSettings = {
   hasPassword: boolean;
 };
 
+export type HooksSetting = {
+  /** The TypeScript the Studio edits and shows back. */
+  source: string;
+  /** The CommonJS the server runs; empty when the source is already plain JS. */
+  compiled: string;
+  /** A disabled program is stored but never run. */
+  enabled: boolean;
+};
+
+export type HookTest = {
+  /** False when the program never defined the event's function. */
+  handled: boolean;
+  /** The record the hook returned; empty when it returned nothing. */
+  recordJson: string;
+  logs: string[];
+};
+
 export type FileItem = {
   id: string;
   /** The stored name; a record `file` field holds exactly this. */
@@ -330,6 +347,26 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   /** Writes, reads and removes one probe object; the error names the failed step. */
   testStorage: (url: string, storage: StorageSetting) =>
     invoke<string | null>("test_storage", { url, storage }),
+
+  /** The record-event hooks, as deployed; the next write runs them. */
+  hooks: (url: string) => invoke<HooksSetting>("hooks", { url }),
+  saveHooks: (url: string, hooks: HooksSetting) =>
+    invoke<HooksSetting>("save_hooks", { url, hooks }),
+  /** Runs a program once against `recordJson`, writing nothing. */
+  testHook: (
+    url: string,
+    program: string,
+    event: string,
+    collection: string,
+    recordJson: string,
+  ) =>
+    invoke<HookTest>("test_hook", {
+      url,
+      program,
+      event,
+      collection,
+      recordJson,
+    }),
 
   /** Outgoing auth mail; an empty `password` keeps the stored one. */
   mailSettings: (url: string) => invoke<MailSettings>("get_mail_settings", { url }),

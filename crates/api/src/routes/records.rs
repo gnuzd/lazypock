@@ -14,6 +14,10 @@
 //!
 //! Signing up is a `create` with a `password`: [`prepare`] hashes it into the
 //! credential column the client may not set itself.
+//!
+//! Every write passes the deployed event hooks first (`crate::hooks`), and the hook
+//! runs *after* `prepare`: it sees the record as it would be written, never the
+//! password that went with it.
 
 use std::sync::Arc;
 
@@ -73,7 +77,7 @@ async fn list(
     let page = records::list_as(
         &state.db,
         &schema,
-        &caller.context(&schema),
+        &caller.context(),
         &ListParams {
             filter: query.filter.as_deref(),
             sort: query.sort.as_deref(),
@@ -99,7 +103,7 @@ async fn find(
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
     // A row the view rule hides is not there at all, the same answer as a bad id.
-    records::view_as(&state.db, &schema, &caller.context(&schema), &id)
+    records::view_as(&state.db, &schema, &caller.context(), &id)
         .await?
         .map(ok)
         .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())
@@ -137,14 +141,9 @@ async fn create(
         }
     }
     let extra = extra(hash.as_deref());
-    let record = records::create_as(
-        &state.db,
-        &schema,
-        &caller.context_with_connection_id(&schema, &connection_id),
-        &body,
-        &extra,
-    )
-    .await?;
+    let ctx = caller.context_with_connection_id(&connection_id);
+    state.hooks.before_create(&schema, &ctx, &mut body).await?;
+    let record = records::create_as(&state.db, &schema, &ctx, &body, &extra).await?;
     Ok(ok(record))
 }
 
@@ -167,15 +166,9 @@ async fn update(
     // reset flow, which cannot be started by a signed-in session alone, ends them all.
     let hash = prepare(&schema, &mut body).await?;
     let extra = extra(hash.as_deref());
-    let record = records::update_as(
-        &state.db,
-        &schema,
-        &caller.context_with_connection_id(&schema, &connection_id),
-        &id,
-        &body,
-        &extra,
-    )
-    .await?;
+    let ctx = caller.context_with_connection_id(&connection_id);
+    state.hooks.before_update(&schema, &ctx, &mut body).await?;
+    let record = records::update_as(&state.db, &schema, &ctx, &id, &body, &extra).await?;
     record
         .map(ok)
         .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())
@@ -189,14 +182,9 @@ async fn remove(
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
     let connection_id = crate::extract::connection_id(&headers).unwrap_or_default();
-    if !records::delete_as(
-        &state.db,
-        &schema,
-        &caller.context_with_connection_id(&schema, &connection_id),
-        &id,
-    )
-    .await?
-    {
+    let ctx = caller.context_with_connection_id(&connection_id);
+    state.hooks.before_delete(&schema, &ctx, &id).await?;
+    if !records::delete_as(&state.db, &schema, &ctx, &id).await? {
         return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
     }
     Ok(ok(json!({ "deleted": true })))

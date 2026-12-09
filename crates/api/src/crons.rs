@@ -301,11 +301,11 @@ async fn execute(state: &AppState, job: &Row) -> (String, Option<String>) {
                 Err(e) => ("error".to_string(), Some(e.to_string())),
             }
         }
-        // Hooks have no runtime yet (README: "Not implemented yet: … hooks"), so
-        // the run is recorded as failed instead of silently doing nothing.
+        // Record event hooks run inside a write, not on a schedule, and a job has
+        // no way to name one, so there is nothing this action could run.
         "hook" => (
             "error".to_string(),
-            Some("hooks are not implemented yet, nothing was run".to_string()),
+            Some("a cron job cannot run a record event hook".to_string()),
         ),
         other => (
             "error".to_string(),

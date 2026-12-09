@@ -26,12 +26,16 @@ SvelteKit) talks to the same server over gRPC for administration.
   false`, or every collection from Studio's Server settings.
 - **Files** — upload, serve, delete; image size variants generated on first
   request; per-collection serve rules; record-owned files.
+- **Record hooks** — one JavaScript program per project, run inside every create,
+  update and delete. It may hand back a different record or throw to refuse the
+  write. Studio edits it in TypeScript, tests it against a record, and deploys it
+  without a restart.
 - **Studio** — project list, collection editor, records table with an inline
-  editor, file browser, server logs. Device auth uses Ed25519 keys, nonces and
-  short-lived sessions.
+  editor, file browser, hooks editor, server logs. Device auth uses Ed25519 keys,
+  nonces and short-lived sessions.
 - **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
 
-Not implemented yet: view collections, OAuth2 sign-in, email change, hooks,
+Not implemented yet: view collections, OAuth2 sign-in, email change,
 remote file storage, a browser-based admin UI.
 
 ## Architecture

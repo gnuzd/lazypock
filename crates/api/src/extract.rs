@@ -136,25 +136,21 @@ pub enum Caller {
 }
 
 impl Caller {
-    /// The context for a request against `c`. A token minted for one auth collection
-    /// is not an identity on another, so a mismatch falls back to anonymous and the
-    /// collection's rules decide — exactly as if no token had been sent.
-    pub fn context(&self, c: &Collection) -> RequestContext {
+    /// The context for a request. A signed-in end user is an identity on every
+    /// collection, as in PocketBase: `@request.auth.*` is that user, and each
+    /// collection's rules decide what the identity may do there. The rules are the
+    /// only gate — nothing narrows an identity by the collection it was minted for.
+    pub fn context(&self) -> RequestContext {
         match self {
             Caller::Anonymous => RequestContext::anonymous(),
-            Caller::User(u) if u.collection.id == c.id => u.context(),
-            Caller::User(_) => RequestContext::anonymous(),
+            Caller::User(u) => u.context(),
         }
     }
 
     /// [`Caller::context`] plus the device id that caused the write, so realtime
     /// can skip that device's own stream.
-    pub fn context_with_connection_id(
-        &self,
-        c: &Collection,
-        connection_id: &str,
-    ) -> RequestContext {
-        self.context(c).with_connection_id(connection_id)
+    pub fn context_with_connection_id(&self, connection_id: &str) -> RequestContext {
+        self.context().with_connection_id(connection_id)
     }
 
     pub fn user(&self) -> Option<&User> {

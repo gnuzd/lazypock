@@ -25,6 +25,11 @@ pub const STORAGE: &str = "storage";
 /// when a verification or reset token has to be sent.
 pub const MAIL: &str = "mail";
 
+/// The `hooks` row: the record-event source the server runs. Unlike the settings
+/// above, this one is inert unless it says otherwise: it is code, and a deployment
+/// nobody pointed at the editor must not start running it.
+pub const HOOKS: &str = "hooks";
+
 pub async fn get(db: &Db, key: &str) -> Result<Option<Value>> {
     let client = db.conn().await?;
     let row = client
@@ -182,6 +187,69 @@ pub async fn set_mail(db: &Db, settings: &MailSettings) -> Result<()> {
     put(db, MAIL, &settings.to_value()).await
 }
 
+/// The deployed hooks source.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HookSettings {
+    /// What the Studio edits: one exported function per event, with types.
+    pub source: String,
+    /// What the server runs: `source` after the Studio compiled it. Empty runs
+    /// `source` as it stands, which is how a hand-written JavaScript source is
+    /// deployed over the API without a compiler in the loop.
+    pub compiled: String,
+    /// Off by default, and off when the row says nothing: deploying source is not
+    /// turning it on.
+    pub enabled: bool,
+}
+
+impl HookSettings {
+    pub fn from_value(v: &Value) -> Self {
+        let text = |key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        HookSettings {
+            source: text("source"),
+            compiled: text("compiled"),
+            enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({
+            "source": self.source,
+            "compiled": self.compiled,
+            "enabled": self.enabled,
+        })
+    }
+
+    /// The JavaScript the server would run, or `None` when nothing would run.
+    pub fn program(&self) -> Option<&str> {
+        if !self.enabled {
+            return None;
+        }
+        let program = if self.compiled.trim().is_empty() {
+            &self.source
+        } else {
+            &self.compiled
+        };
+        (!program.trim().is_empty()).then_some(program)
+    }
+}
+
+pub async fn hooks(db: &Db) -> Result<HookSettings> {
+    Ok(get(db, HOOKS)
+        .await?
+        .as_ref()
+        .map(HookSettings::from_value)
+        .unwrap_or_default())
+}
+
+pub async fn set_hooks(db: &Db, settings: &HookSettings) -> Result<()> {
+    put(db, HOOKS, &settings.to_value()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +276,40 @@ mod tests {
         assert_eq!(rules.read.as_deref(), Some(""));
         assert_eq!(rules.write.as_deref(), Some("@request.auth.id != ''"));
         assert_eq!(FileRules::from_value(&rules.to_value()), rules);
+    }
+
+    #[test]
+    fn hooks_round_trip_and_run_nothing_unless_enabled() {
+        assert_eq!(HookSettings::from_value(&json!({})), HookSettings::default());
+        // Source alone is not a deployment.
+        let stored = HookSettings::from_value(&json!({ "source": "exports.onRecordCreate = 1" }));
+        assert!(!stored.enabled);
+        assert_eq!(stored.program(), None);
+
+        let deployed = HookSettings {
+            source: "exports.onRecordCreate = 1".into(),
+            compiled: String::new(),
+            enabled: true,
+        };
+        assert_eq!(HookSettings::from_value(&deployed.to_value()), deployed);
+        assert_eq!(deployed.program(), Some("exports.onRecordCreate = 1"));
+    }
+
+    #[test]
+    fn a_compiled_hook_wins_over_the_source_it_came_from() {
+        let deployed = HookSettings {
+            source: "exports.onRecordCreate = (e: Event) => e.record".into(),
+            compiled: "exports.onRecordCreate = (e) => e.record".into(),
+            enabled: true,
+        };
+        assert_eq!(deployed.program(), Some("exports.onRecordCreate = (e) => e.record"));
+        // An enabled deployment with nothing in it is still nothing to run.
+        let empty = HookSettings {
+            source: "  ".into(),
+            compiled: String::new(),
+            enabled: true,
+        };
+        assert_eq!(empty.program(), None);
     }
 
     #[test]

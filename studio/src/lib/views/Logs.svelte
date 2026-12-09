@@ -258,7 +258,7 @@
       </p>
     {:else}
       <table class="w-full table-fixed text-left font-mono text-[11px]">
-        <thead class="sticky top-0 bg-base-200 text-[11px] text-muted">
+        <thead class="sticky top-0 bg-base-300 text-[11px] text-muted">
           <tr class="border-b">
             <th class="w-[100px] py-2 pr-2 pl-6 font-medium">Method</th>
             <th class="px-2 py-2 font-medium">Path</th>

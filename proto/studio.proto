@@ -38,6 +38,9 @@ service Studio {
   rpc GetStorage(GetStorageRequest) returns (StorageSetting);
   rpc SetStorage(SetStorageRequest) returns (StorageSetting);
   rpc TestStorage(TestStorageRequest) returns (TestStorageReply);
+  rpc GetHooks(GetHooksRequest) returns (HooksSetting);
+  rpc SetHooks(SetHooksRequest) returns (HooksSetting);
+  rpc TestHook(TestHookRequest) returns (TestHookReply);
   rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysReply);
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
   rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
@@ -349,6 +352,43 @@ message GetCorsRequest {}
 
 message SetCorsRequest {
   repeated string origins = 1;
+}
+
+/// The record-event hooks the server runs, as one program: `source` is what the
+/// Studio edits and shows back, `compiled` is what the server actually executes.
+message HooksSetting {
+  string source = 1;
+  string compiled = 2;
+  bool enabled = 3;
+}
+
+message GetHooksRequest {}
+
+message SetHooksRequest {
+  string source = 1;
+  string compiled = 2;
+  bool enabled = 3;
+}
+
+/// Runs a program once against a record and writes nothing: the Studio's test
+/// panel, before anyone deploys.
+message TestHookRequest {
+  /// The program to run, as the caller would deploy it.
+  string program = 1;
+  /// `record.create`, `record.update` or `record.delete`.
+  string event = 2;
+  string collection = 3;
+  /// The record to hand the hook, as JSON; `{"id": "…"}` for a delete.
+  string record_json = 4;
+}
+
+message TestHookReply {
+  /// Whether the named function exists and ran.
+  bool handled = 1;
+  /// The record the hook returned, as JSON; empty when it returned nothing.
+  string record_json = 2;
+  /// Every `console` line the run printed, oldest first.
+  repeated string logs = 3;
 }
 
 /// Where file bytes live. `backend` is `local` or `s3`. The secret is only ever

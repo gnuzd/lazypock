@@ -7,6 +7,7 @@ use lazypock_files::Files;
 use crate::auth::limit::Limits;
 use crate::cors::Cors;
 use crate::device::Auth;
+use crate::hooks::Hooks;
 use crate::realtime::Realtime;
 
 #[derive(Debug, Clone)]
@@ -24,6 +25,8 @@ pub struct AppState {
     pub realtime: Realtime,
     /// Browser origins allowed to call the API; reloaded by `serve` and by a save.
     pub cors: Cors,
+    /// The record-event hooks a write runs through; reloaded by `serve` and a deploy.
+    pub hooks: Hooks,
     /// Rows the API records, for the Studio's live log view.
     pub log_feed: tokio::sync::broadcast::Sender<lazypock_db::logs::LogRow>,
 }
@@ -40,6 +43,7 @@ impl AppState {
             limits: Arc::new(Limits::default()),
             realtime: Realtime::new(),
             cors: Cors::default(),
+            hooks: Hooks::default(),
             log_feed: tokio::sync::broadcast::channel(256).0,
         }
     }

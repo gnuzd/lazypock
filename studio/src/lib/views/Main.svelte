@@ -7,12 +7,14 @@
     Plus,
     ScrollText,
     Settings as SettingsIcon,
+    Webhook,
   } from "@lucide/svelte";
   import { app } from "$lib/state.svelte";
   import Button from "$lib/components/ui/Button.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import Collections from "$lib/views/Collections.svelte";
   import Gallery from "$lib/views/Gallery.svelte";
+  import Hooks from "$lib/views/Hooks.svelte";
   import Logs from "$lib/views/Logs.svelte";
   import Settings from "$lib/views/Settings.svelte";
   import { editCollection } from "$lib/utils/collection-editor";
@@ -20,6 +22,7 @@
   const SECTIONS = [
     { section: "collections", label: "Collections", icon: LayoutGrid },
     { section: "gallery", label: "Gallery", icon: Images },
+    { section: "hooks", label: "Event hooks", icon: Webhook },
     { section: "logs", label: "Logs", icon: ScrollText },
     { section: "settings", label: "Settings", icon: SettingsIcon },
   ] as const;
@@ -224,6 +227,8 @@
         <Collections />
       {:else if app.section === "gallery"}
         <Gallery />
+      {:else if app.section === "hooks"}
+        <Hooks />
       {:else if app.section === "logs"}
         <Logs />
       {:else}

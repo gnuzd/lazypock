@@ -736,6 +736,106 @@ pub async fn set_cors(
     Ok(reply.origins)
 }
 
+/// The deployed record-event hooks. `source` is what the Studio edits; `compiled`
+/// is what the server runs, so a plain-JS source needs no compiler in the loop.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HooksSetting {
+    pub source: String,
+    pub compiled: String,
+    pub enabled: bool,
+}
+
+impl From<pb::HooksSetting> for HooksSetting {
+    fn from(setting: pb::HooksSetting) -> Self {
+        HooksSetting {
+            source: setting.source,
+            compiled: setting.compiled,
+            enabled: setting.enabled,
+        }
+    }
+}
+
+/// What one sandbox run produced.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookTest {
+    /// False when the program never defined the event's function.
+    pub handled: bool,
+    /// The record the hook returned; empty when it returned nothing.
+    pub record_json: String,
+    pub logs: Vec<String>,
+}
+
+/// The hooks as they stand on the server.
+#[tauri::command]
+pub async fn hooks(client: State<'_, Client>, url: String) -> Result<HooksSetting, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetHooksRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_hooks(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.into())
+}
+
+/// Deploy: the program runs on the next record write the server serves.
+#[tauri::command]
+pub async fn save_hooks(
+    client: State<'_, Client>,
+    url: String,
+    hooks: HooksSetting,
+) -> Result<HooksSetting, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetHooksRequest {
+        source: hooks.source,
+        compiled: hooks.compiled,
+        enabled: hooks.enabled,
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_hooks(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.into())
+}
+
+/// Run a program once against a record, writing nothing.
+#[tauri::command]
+pub async fn test_hook(
+    client: State<'_, Client>,
+    url: String,
+    program: String,
+    event: String,
+    collection: String,
+    record_json: String,
+) -> Result<HookTest, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::TestHookRequest {
+        program,
+        event,
+        collection,
+        record_json,
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .test_hook(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(HookTest {
+        handled: reply.handled,
+        record_json: reply.record_json,
+        logs: reply.logs,
+    })
+}
+
 /// Where file bytes live. `secretAccessKey` is only ever sent in; a reply has
 /// `hasSecret` instead.
 #[derive(Clone, Debug, Serialize, Deserialize)]

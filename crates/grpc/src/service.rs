@@ -72,6 +72,15 @@ impl Drop for ChunkSink {
     }
 }
 
+/// The deployed event hooks as the studio sees them.
+fn hooks_to_pb(setting: &settings::HookSettings) -> pb::HooksSetting {
+    pb::HooksSetting {
+        source: setting.source.clone(),
+        compiled: setting.compiled.clone(),
+        enabled: setting.enabled,
+    }
+}
+
 /// The two library-file rules as the studio sees them.
 fn file_rules(read: Option<String>, write: Option<String>) -> pb::FileRules {
     pb::FileRules { read, write }
@@ -465,10 +474,16 @@ impl Studio for StudioSvc {
                 .map(|h| ("password_hash", h))
                 .into_iter()
                 .collect();
+            let ctx = RequestContext::owner();
+            self.state
+                .hooks
+                .before_create(&collection, &ctx, &mut body)
+                .await
+                .map_err(map_err)?;
             let stored = records::create_as(
                 &self.state.db,
                 &collection,
-                &RequestContext::owner(),
+                &ctx,
                 &body,
                 &extra,
             )
@@ -498,10 +513,16 @@ impl Studio for StudioSvc {
                 .map(|h| ("password_hash", h))
                 .into_iter()
                 .collect();
+            let ctx = RequestContext::owner();
+            self.state
+                .hooks
+                .before_update(&collection, &ctx, &mut body)
+                .await
+                .map_err(map_err)?;
             let stored = records::update_as(
                 &self.state.db,
                 &collection,
-                &RequestContext::owner(),
+                &ctx,
                 &req.id,
                 &body,
                 &extra,
@@ -524,14 +545,15 @@ impl Studio for StudioSvc {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
-            let deleted = records::delete_as(
-                &self.state.db,
-                &collection,
-                &RequestContext::owner(),
-                &req.id,
-            )
-            .await
-            .map_err(map_err)?;
+            let ctx = RequestContext::owner();
+            self.state
+                .hooks
+                .before_delete(&collection, &ctx, &req.id)
+                .await
+                .map_err(map_err)?;
+            let deleted = records::delete_as(&self.state.db, &collection, &ctx, &req.id)
+                .await
+                .map_err(map_err)?;
             Ok(Response::new(pb::DeleteRecordReply { deleted }))
         }
         .await
@@ -852,6 +874,62 @@ impl Studio for StudioSvc {
                 .map_err(map_err)?;
             tracing::info!(?origins, "cors allowlist changed");
             Ok(Response::new(pb::CorsSetting { origins }))
+        }
+        .await
+    }
+
+    async fn get_hooks(
+        &self,
+        request: Request<pb::GetHooksRequest>,
+    ) -> Result<Response<pb::HooksSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            Ok(Response::new(hooks_to_pb(&self.state.hooks.deployed())))
+        }
+        .await
+    }
+
+    async fn set_hooks(
+        &self,
+        request: Request<pb::SetHooksRequest>,
+    ) -> Result<Response<pb::HooksSetting>, Status> {
+        async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let setting = settings::HookSettings {
+                source: req.source,
+                compiled: req.compiled,
+                enabled: req.enabled,
+            };
+            // The running cell changes first, so the next write already runs the new
+            // program; the row is written second so a reload after a restart agrees.
+            // `store` refuses to enable a program that is empty.
+            let stored = self.state.hooks.store(setting).map_err(map_err)?;
+            settings::set_hooks(&self.state.db, &stored)
+                .await
+                .map_err(map_err)?;
+            tracing::info!(enabled = stored.enabled, "event hooks deployed");
+            Ok(Response::new(hooks_to_pb(&stored)))
+        }
+        .await
+    }
+
+    async fn test_hook(
+        &self,
+        request: Request<pb::TestHookRequest>,
+    ) -> Result<Response<pb::TestHookReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let req = request.into_inner();
+            let record = record_body(&req.record_json)?;
+            let run = lazypock_api::hooks::test(&req.program, &req.event, &req.collection, record)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::TestHookReply {
+                handled: run.handled,
+                record_json: run.output.map(|out| out.to_string()).unwrap_or_default(),
+                logs: run.logs,
+            }))
         }
         .await
     }

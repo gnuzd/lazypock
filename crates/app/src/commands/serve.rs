@@ -47,6 +47,8 @@ pub async fn run(config: Config) -> Result<()> {
     // Same for storage: the setting wins over the directory the server was
     // started with.
     lazypock_api::storage::load(&state.db, &state.files, &state.config.files_dir).await?;
+    // And the event hooks: a deploy is stored, so it survives a restart.
+    state.hooks.load(&state.db).await?;
     tokio::spawn(state.realtime.clone().listen(state.db.clone()));
     let grpc_state = state.clone();
     let app =

@@ -1,6 +1,13 @@
 <script lang="ts">
   import { z } from "zod";
-  import { Check, Copy, KeyRound, RefreshCw, Server, Trash2 } from "@lucide/svelte";
+  import {
+    Check,
+    Copy,
+    KeyRound,
+    RefreshCw,
+    Server,
+    Trash2,
+  } from "@lucide/svelte";
   import { api, type FileRules, type MailSettings } from "$lib/api";
   import ApiKeys from "$lib/components/ApiKeys.svelte";
   import Backup from "$lib/components/Backup.svelte";
@@ -18,7 +25,14 @@
   import Storage from "$lib/components/Storage.svelte";
 
   /** The Server pane's own tabs. Stubs until each feature lands. */
-  type ServerTab = "general" | "mail" | "storage" | "keys" | "backup" | "cron" | "sql";
+  type ServerTab =
+    | "general"
+    | "mail"
+    | "storage"
+    | "keys"
+    | "backup"
+    | "cron"
+    | "sql";
 
   const SERVER_TABS: readonly [ServerTab, string][] = [
     ["general", "General"],
@@ -44,7 +58,9 @@
     { name: app.project?.name ?? "", url: app.project?.url ?? "" },
     {
       onSubmit: async (values) => {
-        const url = /^https?:\/\//i.test(values.url) ? values.url : `https://${values.url}`;
+        const url = /^https?:\/\//i.test(values.url)
+          ? values.url
+          : `https://${values.url}`;
         await app.saveProject(values.name, url);
       },
     },
@@ -194,13 +210,16 @@
 
   {#if app.settingsPane === "server"}
     <div class="border-b px-6">
-      <div class="{FRAME} flex items-center gap-0.5 overflow-x-auto" role="tablist">
+      <div
+        class="{FRAME} flex items-center gap-0.5 overflow-x-auto"
+        role="tablist"
+      >
         {#each SERVER_TABS as [id, label] (id)}
           <button
             type="button"
             role="tab"
             aria-selected={serverTab === id}
-            class="relative -mb-px shrink-0 border-b-2 px-3 py-2 text-[12px] transition-colors {serverTab ===
+            class="relative shrink-0 border-b-2 px-3 py-2 text-[12px] transition-colors {serverTab ===
             id
               ? 'border-primary font-medium text-base-content'
               : 'border-transparent text-muted hover:text-base-content'}"
@@ -231,18 +250,32 @@
             <SettingRow label="Name">
               <Input bind:value={form.form.name} autocomplete="off" />
               {#if form.errors.name}
-                <p class="mt-1 text-[11px] leading-4 text-error">{form.errors.name}</p>
+                <p class="mt-1 text-[11px] leading-4 text-error">
+                  {form.errors.name}
+                </p>
               {/if}
             </SettingRow>
-            <SettingRow label="Admin URL" hint="Changing the URL sends you back through connect.">
-              <Input mono bind:value={form.form.url} spellcheck="false" autocomplete="off" />
+            <SettingRow
+              label="Admin URL"
+              hint="Changing the URL sends you back through connect."
+            >
+              <Input
+                mono
+                bind:value={form.form.url}
+                spellcheck="false"
+                autocomplete="off"
+              />
               {#if form.errors.url}
-                <p class="mt-1 text-[11px] leading-4 text-error">{form.errors.url}</p>
+                <p class="mt-1 text-[11px] leading-4 text-error">
+                  {form.errors.url}
+                </p>
               {/if}
             </SettingRow>
             {#if form.errors._form}
               <div class="px-5 py-3">
-                <p class="rounded-md bg-error/10 px-3 py-2 text-[12px] text-error">
+                <p
+                  class="rounded-md bg-error/10 px-3 py-2 text-[12px] text-error"
+                >
                   {form.errors._form}
                 </p>
               </div>
@@ -251,28 +284,39 @@
         </form>
       {:else if app.settingsPane === "server"}
         {#if serverTab === "general"}
-          <SettingsCard title="Server" description="What the server reports about itself.">
+          <SettingsCard
+            title="Server"
+            description="What the server reports about itself."
+          >
             {#snippet footer()}
               <Button variant="outline" onclick={() => void checkHealth()}>
                 <RefreshCw size={13} /> Check again
               </Button>
             {/snippet}
             <SettingRow label="Version">
-              <p class="text-right font-mono text-[12px]">{app.health?.version ?? "—"}</p>
+              <p class="text-right font-mono text-[12px]">
+                {app.health?.version ?? "—"}
+              </p>
             </SettingRow>
             <SettingRow label="Initial setup">
               <div class="flex justify-end">
                 <Badge variant={app.health?.configured ? "primary" : "neutral"}>
-                  {app.health?.configured ? "Enrolled" : "Waiting for first device"}
+                  {app.health?.configured
+                    ? "Enrolled"
+                    : "Waiting for first device"}
                 </Badge>
               </div>
             </SettingRow>
             <SettingRow label="Endpoint">
               <!-- gRPC; the studio itself never uses the REST port. -->
-              <p class="truncate text-right font-mono text-[12px]">{app.project?.url}</p>
+              <p class="truncate text-right font-mono text-[12px]">
+                {app.project?.url}
+              </p>
             </SettingRow>
             <SettingRow label="REST API">
-              <p class="truncate text-right font-mono text-[12px]">{app.apiBase || "—"}</p>
+              <p class="truncate text-right font-mono text-[12px]">
+                {app.apiBase || "—"}
+              </p>
             </SettingRow>
           </SettingsCard>
 
@@ -287,8 +331,16 @@
                 </Button>
               {/snippet}
               <div class="flex flex-col gap-3 px-5 py-4">
-                <RuleField label="Read" placeholder="Everyone with the link…" bind:value={rules.read} />
-                <RuleField label="Write" placeholder="Anyone may upload…" bind:value={rules.write} />
+                <RuleField
+                  label="Read"
+                  placeholder="Everyone with the link…"
+                  bind:value={rules.read}
+                />
+                <RuleField
+                  label="Write"
+                  placeholder="Anyone may upload…"
+                  bind:value={rules.write}
+                />
               </div>
             </SettingsCard>
           {/if}
@@ -327,8 +379,7 @@
                   rows="4"
                   spellcheck="false"
                   class="w-full rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] focus:border-primary focus:outline-none"
-                  placeholder="https://app.example.com"
-                ></textarea>
+                  placeholder="https://app.example.com"></textarea>
               </div>
             </SettingsCard>
           {/if}
@@ -338,60 +389,91 @@
             description="Configure common settings for sending emails — verification and password resets."
           >
             {#snippet footer()}
-              <Button disabled={saving || !mail} onclick={() => void saveMail()}>
+              <Button
+                disabled={saving || !mail}
+                onclick={() => void saveMail()}
+              >
                 {saving ? "Saving…" : "Save changes"}
               </Button>
             {/snippet}
             {#if mail}
               <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
                 <label class="min-w-0">
-                  <span class="mb-1 block text-[11px] text-muted-2">Sender name</span>
+                  <span class="mb-1 block text-[11px] text-muted-2"
+                    >Sender name</span
+                  >
                   <Input bind:value={mail.senderName} placeholder="John Doe" />
                 </label>
                 <label class="min-w-0">
-                  <span class="mb-1 block text-[11px] text-muted-2">Sender address</span>
-                  <Input bind:value={mail.senderAddress} placeholder="noreply@example.com" />
+                  <span class="mb-1 block text-[11px] text-muted-2"
+                    >Sender address</span
+                  >
+                  <Input
+                    bind:value={mail.senderAddress}
+                    placeholder="noreply@example.com"
+                  />
                 </label>
               </div>
               <div class="px-5 py-2">
                 <Switch bind:checked={mail.smtpEnabled}>
                   <span class="text-[13px]">
-                    Use SMTP mail server <span class="text-muted-2">(recommended)</span>
+                    Use SMTP mail server <span class="text-muted-2"
+                      >(recommended)</span
+                    >
                   </span>
                 </Switch>
               </div>
               {#if mail.smtpEnabled}
                 <div class="grid gap-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2">SMTP server host *</span>
-                    <Input bind:value={mail.host} placeholder="smtp.example.com" />
+                    <span class="mb-1 block text-[11px] text-muted-2"
+                      >SMTP server host *</span
+                    >
+                    <Input
+                      bind:value={mail.host}
+                      placeholder="smtp.example.com"
+                    />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2">Port *</span>
-                    <Input bind:value={mailPort} inputmode="numeric" placeholder="587" />
+                    <span class="mb-1 block text-[11px] text-muted-2"
+                      >Port *</span
+                    >
+                    <Input
+                      bind:value={mailPort}
+                      inputmode="numeric"
+                      placeholder="587"
+                    />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2">Username</span>
+                    <span class="mb-1 block text-[11px] text-muted-2"
+                      >Username</span
+                    >
                     <Input bind:value={mail.username} autocomplete="off" />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2">Password</span>
+                    <span class="mb-1 block text-[11px] text-muted-2"
+                      >Password</span
+                    >
                     <Input
                       bind:value={mailPassword}
                       type="password"
                       autocomplete="new-password"
-                      placeholder={mail.hasPassword ? "Stored — leave empty to keep" : ""}
+                      placeholder={mail.hasPassword
+                        ? "Stored — leave empty to keep"
+                        : ""}
                     />
                   </label>
                 </div>
               {:else}
                 <p class="px-5 py-3.5 text-[12px] leading-5 text-muted-2">
-                  SMTP is off: the token is written to the server log instead of mailed. That is a
-                  development setup only.
+                  SMTP is off: the token is written to the server log instead of
+                  mailed. That is a development setup only.
                 </p>
               {/if}
             {:else}
-              <div class="px-5 py-5 text-[12px] text-muted-2">Loading mail settings…</div>
+              <div class="px-5 py-5 text-[12px] text-muted-2">
+                Loading mail settings…
+              </div>
             {/if}
           </SettingsCard>
         {:else if serverTab === "storage"}
@@ -403,7 +485,10 @@
         {:else if serverTab === "cron"}
           <Cron />
         {:else}
-          <SettingsCard title="SQL console" description="Run SQL against the project database.">
+          <SettingsCard
+            title="SQL console"
+            description="Run SQL against the project database."
+          >
             <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>
           </SettingsCard>
         {/if}
@@ -428,11 +513,17 @@
             </div>
 
             <div class="mt-5">
-              <p class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted">
+              <p
+                class="text-[11px] font-bold uppercase tracking-[0.04em] text-muted"
+              >
                 Public key
               </p>
-              <div class="mt-1.5 flex items-center gap-2 rounded-field border bg-base-300 px-3 py-2">
-                <code class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">
+              <div
+                class="mt-1.5 flex items-center gap-2 rounded-field border bg-base-300 px-3 py-2"
+              >
+                <code
+                  class="min-w-0 flex-1 truncate font-mono text-[11px] text-muted"
+                >
                   {app.device.publicKey}
                 </code>
                 <button
@@ -445,7 +536,8 @@
                 </button>
               </div>
               <p class="mt-1.5 text-[11px] leading-4 text-muted-2">
-                The secret half stays in this app's data directory with owner-only permissions.
+                The secret half stays in this app's data directory with
+                owner-only permissions.
               </p>
             </div>
 
@@ -455,13 +547,21 @@
               </Button>
             </div>
           {:else}
-            <p class="text-[13px] text-muted">This machine is not enrolled with this project.</p>
+            <p class="text-[13px] text-muted">
+              This machine is not enrolled with this project.
+            </p>
             <div class="mt-4 flex justify-end">
-              <Button variant="outline" onclick={() => void app.check()}>Enroll</Button>
+              <Button variant="outline" onclick={() => void app.check()}
+                >Enroll</Button
+              >
             </div>
           {/if}
           {#if app.error}
-            <p class="mt-3 rounded-md bg-error/10 px-3 py-2 text-[12px] text-error">{app.error}</p>
+            <p
+              class="mt-3 rounded-md bg-error/10 px-3 py-2 text-[12px] text-error"
+            >
+              {app.error}
+            </p>
           {/if}
         </div>
       {/if}
