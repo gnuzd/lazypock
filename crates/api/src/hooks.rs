@@ -58,7 +58,10 @@ impl Hooks {
         ctx: &RequestContext,
         record: &mut Value,
     ) -> Result<()> {
-        if let Some(rewritten) = self.fire(Event::Create, collection, ctx, record.clone()).await? {
+        if let Some(rewritten) = self
+            .fire(Event::Create, collection, ctx, record.clone())
+            .await?
+        {
             *record = rewritten;
         }
         Ok(())
@@ -72,7 +75,10 @@ impl Hooks {
         ctx: &RequestContext,
         record: &mut Value,
     ) -> Result<()> {
-        if let Some(rewritten) = self.fire(Event::Update, collection, ctx, record.clone()).await? {
+        if let Some(rewritten) = self
+            .fire(Event::Update, collection, ctx, record.clone())
+            .await?
+        {
             *record = rewritten;
         }
         Ok(())
@@ -111,9 +117,10 @@ impl Hooks {
         let function = event.function();
         // The engine is a whole interpreter compiling a file; it does not belong on
         // the reactor thread, and the caller's write waits for it on purpose.
-        let run = tokio::task::spawn_blocking(move || lazypock_hooks::run(&program, event, &payload))
-            .await
-            .map_err(|e| Error::Internal(format!("hook task failed: {e}")))??;
+        let run =
+            tokio::task::spawn_blocking(move || lazypock_hooks::run(&program, event, &payload))
+                .await
+                .map_err(|e| Error::Internal(format!("hook task failed: {e}")))??;
         log(function, &run);
         match run.output {
             None => Ok(None),
@@ -199,7 +206,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_disabled_hook_never_runs() {
-        let hooks = hooks("exports.onRecordCreate = () => { throw new Error(\"boom\") }", false);
+        let hooks = hooks(
+            "exports.onRecordCreate = () => { throw new Error(\"boom\") }",
+            false,
+        );
         let mut record = json!({ "title": "hello" });
         hooks
             .before_create(&collection(), &RequestContext::anonymous(), &mut record)
@@ -210,7 +220,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_thrown_hook_refuses_the_write() {
-        let hooks = hooks("exports.onRecordUpdate = () => { throw new Error(\"no\") }", true);
+        let hooks = hooks(
+            "exports.onRecordUpdate = () => { throw new Error(\"no\") }",
+            true,
+        );
         let mut record = json!({ "title": "hello" });
         let error = hooks
             .before_update(&collection(), &RequestContext::anonymous(), &mut record)
@@ -238,7 +251,10 @@ mod tests {
             .before_create(&collection(), &RequestContext::anonymous(), &mut record)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("must return a record"), "{error}");
+        assert!(
+            error.to_string().contains("must return a record"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -283,6 +299,10 @@ mod tests {
             .await
             .unwrap();
         assert!(!run.handled);
-        assert!(test(program, "record.post", "posts", json!({})).await.is_err());
+        assert!(
+            test(program, "record.post", "posts", json!({}))
+                .await
+                .is_err()
+        );
     }
 }
