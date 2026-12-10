@@ -32,9 +32,8 @@ use crate::error::{ApiResult, ok};
 use crate::extract::Caller;
 use crate::state::AppState;
 use lazypock_core::Error;
-use lazypock_db::Collection;
-use lazypock_db::auth as db_auth;
-use lazypock_db::records::{self, ListParams};
+use lazypock_db::records::{self, Expand, ListParams};
+use lazypock_db::{Collection, Field, FieldType, auth as db_auth, is_multiple};
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route(
@@ -63,8 +62,73 @@ struct ListQuery {
     sort: Option<String>,
     /// Comma-separated columns; `id` is always returned.
     fields: Option<String>,
+    /// Relations to fill in: `*` or a comma-separated list of relation fields.
+    expand: Option<String>,
     page: Option<u32>,
     per_page: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExpandQuery {
+    expand: Option<String>,
+}
+
+/// The relations `expand` names, resolved to the collections their ids point at:
+/// `*` is every relation field, otherwise a comma-separated list. A name that is
+/// not a relation is a 400, the same as an unknown `fields` column.
+///
+/// Expansion reads the target records inside the caller's transaction, so their
+/// rules decide what comes back; an id the caller may not read expands to `null`.
+fn expand_targets<'a>(
+    state: &AppState,
+    c: &'a Collection,
+    spec: Option<&str>,
+) -> Result<Vec<Expand<'a>>, Error> {
+    let Some(spec) = spec.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let relations: Vec<&Field> = c
+        .fields
+        .iter()
+        .filter(|f| f.ty == FieldType::Relation)
+        .collect();
+    let picked: Vec<&Field> = if spec == "*" {
+        relations
+    } else {
+        let mut picked: Vec<&Field> = Vec::new();
+        for name in spec.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            let Some(field) = relations.iter().find(|f| f.name.as_str() == name) else {
+                return Err(Error::BadRequest(format!(
+                    "expand: {name:?} is not a relation field"
+                )));
+            };
+            if !picked.contains(field) {
+                picked.push(field);
+            }
+        }
+        picked
+    };
+
+    let mut out = Vec::with_capacity(picked.len());
+    for field in picked {
+        let target = field
+            .options
+            .get("collectionName")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                Error::BadRequest(format!("expand: {} has no target collection", field.name))
+            })?;
+        let collection = state.schemas.get(target).ok_or_else(|| {
+            Error::BadRequest(format!("expand: collection {target:?} does not exist"))
+        })?;
+        out.push(Expand {
+            field: field.name.as_str(),
+            multiple: is_multiple(&field.options),
+            target: collection,
+        });
+    }
+    Ok(out)
 }
 
 async fn list(
@@ -74,6 +138,7 @@ async fn list(
     caller: Caller,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
+    let expand = expand_targets(&state, &schema, query.expand.as_deref())?;
     let page = records::list_as(
         &state.db,
         &schema,
@@ -82,6 +147,7 @@ async fn list(
             filter: query.filter.as_deref(),
             sort: query.sort.as_deref(),
             fields: query.fields.as_deref(),
+            expand: &expand,
             page: query.page.unwrap_or(1),
             per_page: query.per_page.unwrap_or(30),
         },
@@ -99,11 +165,13 @@ async fn list(
 async fn find(
     State(state): State<AppState>,
     Path((collection, id)): Path<(String, String)>,
+    Query(query): Query<ExpandQuery>,
     caller: Caller,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
+    let expand = expand_targets(&state, &schema, query.expand.as_deref())?;
     // A row the view rule hides is not there at all, the same answer as a bad id.
-    records::view_as(&state.db, &schema, &caller.context(), &id)
+    records::view_as(&state.db, &schema, &caller.context(), &id, &expand)
         .await?
         .map(ok)
         .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())

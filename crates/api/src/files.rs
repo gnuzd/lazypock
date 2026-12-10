@@ -133,7 +133,7 @@ pub async fn authorize(
     let Some(collection) = state.schemas.get(&row.collection) else {
         return Ok(false);
     };
-    match records::view_as(&state.db, &collection, ctx, &row.record).await {
+    match records::view_as(&state.db, &collection, ctx, &row.record, &[]).await {
         Ok(Some(record)) if holds(&collection, &row.field, &record, &row.filename) => Ok(true),
         Ok(_) | Err(Error::Forbidden(_)) => Ok(false),
         Err(e) => Err(e),

@@ -30,4 +30,4 @@ pub use schema::{
     normalize_field_input,
 };
 pub use store::SchemaStore;
-pub use types::{CollectionType, FieldType};
+pub use types::{CollectionType, FieldType, is_multiple};

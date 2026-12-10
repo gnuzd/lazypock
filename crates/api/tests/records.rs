@@ -102,6 +102,64 @@ async fn records_are_served_by_name_and_governed_by_rules() {
         .unwrap()
         .to_string();
 
+    // Relations to expand: `authors` is open, `locked` above is not.
+    let mut authors = Collection::new("authors", CollectionType::Base).unwrap();
+    authors.fields = vec![Field::new("title", FieldType::Text).unwrap()];
+    schemas.create(&authors).await.unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("authors").unwrap(),
+            &rules(json!({ "viewRule": "" })),
+        )
+        .await
+        .unwrap();
+    let authors = schemas.cache().get("authors").unwrap();
+    let author_id = records::create_as(
+        &db,
+        &authors,
+        &RequestContext::owner(),
+        &json!({"title": "Ann"}),
+        &[],
+    )
+    .await
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut author = Field::new("author", FieldType::Relation).unwrap();
+    author.options = json!({"collectionName": "authors", "maxSelect": 1});
+    schemas
+        .add_field(&Ident::new("notes").unwrap(), &author)
+        .await
+        .unwrap();
+
+    // A collection holding a row that points at a record an anonymous caller may
+    // not read: the id stays, the expansion is null.
+    let mut links = Collection::new("links", CollectionType::Base).unwrap();
+    let mut blocked = Field::new("blocked", FieldType::Relation).unwrap();
+    blocked.options = json!({"collectionName": "locked", "maxSelect": 1});
+    links.fields = vec![blocked];
+    schemas.create(&links).await.unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("links").unwrap(),
+            &rules(json!({ "listRule": "", "viewRule": "" })),
+        )
+        .await
+        .unwrap();
+    let links = schemas.cache().get("links").unwrap();
+    let linked_hidden = records::create_as(
+        &db,
+        &links,
+        &RequestContext::owner(),
+        &json!({"blocked": &locked_id}),
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(linked_hidden["blocked"], json!(&locked_id));
+
     let dir = std::env::temp_dir().join(format!("lazypock-api-records-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let state = AppState::new(
@@ -240,6 +298,77 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     )
     .await;
     assert_eq!(refused.0, StatusCode::FORBIDDEN);
+
+    // ---- expand: relation ids come back as records --------------------------
+    let authored = call(
+        &app,
+        "POST",
+        "/api/collections/notes/records",
+        Some(json!({"title": "authored", "author": &author_id})),
+    )
+    .await;
+    assert_eq!(authored.0, StatusCode::OK, "{}", authored.1);
+    let id = authored.1["data"]["id"].as_str().unwrap().to_string();
+
+    // The target has a `viewRule` and no `listRule`: listing it directly shows
+    // nothing, yet the expansion still resolves — expansion is a read of the
+    // related record, so that record's view rule is what counts.
+    let authors_listed = call(&app, "GET", "/api/collections/authors/records", None).await;
+    assert_eq!(authors_listed.1["data"]["totalItems"], json!(0));
+
+    let expanded = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?expand=author",
+        None,
+    )
+    .await;
+    assert_eq!(expanded.0, StatusCode::OK);
+    let items = expanded.1["data"]["items"].as_array().unwrap().clone();
+    let row = items.iter().find(|r| r["id"] == json!(&id)).unwrap();
+    assert_eq!(row["author"], json!(&author_id), "the id is kept");
+    assert_eq!(row["expand"]["author"]["title"], json!("Ann"));
+
+    // `*` is every relation on the collection.
+    let all = call(&app, "GET", "/api/collections/notes/records?expand=*", None).await;
+    assert_eq!(all.0, StatusCode::OK);
+    let all = all.1["data"]["items"].as_array().unwrap().clone();
+    let row = all.iter().find(|r| r["id"] == json!(&id)).unwrap();
+    assert_eq!(row["expand"]["author"]["title"], json!("Ann"));
+
+    // A target the caller may not read expands to null; the row itself is served.
+    let guarded = call(
+        &app,
+        "GET",
+        "/api/collections/links/records?expand=blocked",
+        None,
+    )
+    .await;
+    assert_eq!(guarded.0, StatusCode::OK);
+    let row = &guarded.1["data"]["items"][0];
+    assert_eq!(row["blocked"], json!(&locked_id));
+    assert_eq!(row["expand"]["blocked"], Value::Null);
+
+    // One record expands the same way.
+    let one = call(
+        &app,
+        "GET",
+        &format!("/api/collections/notes/records/{id}?expand=author"),
+        None,
+    )
+    .await;
+    assert_eq!(one.0, StatusCode::OK);
+    assert_eq!(one.1["data"]["expand"]["author"]["title"], json!("Ann"));
+
+    // A name that is not a relation is a 400, not a silent no-op.
+    let bad = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?expand=title",
+        None,
+    )
+    .await;
+    assert_eq!(bad.0, StatusCode::BAD_REQUEST);
 
     std::fs::remove_dir_all(&dir).ok();
 }

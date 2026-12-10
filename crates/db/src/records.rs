@@ -20,6 +20,16 @@ use lazypock_core::Result;
 
 pub const MAX_PER_PAGE: u32 = 200;
 
+/// One relation to fill in: the field that holds the id(s), and the collection those
+/// ids name (`collectionName` in the field's options).
+#[derive(Clone, Debug)]
+pub struct Expand<'a> {
+    pub field: &'a str,
+    /// `maxSelect > 1`: the row holds a list of ids, so the expansion is a list.
+    pub multiple: bool,
+    pub target: std::sync::Arc<Collection>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ListParams<'a> {
     pub filter: Option<&'a str>,
@@ -29,6 +39,9 @@ pub struct ListParams<'a> {
     /// Comma-separated columns to return (`title,author`); `None` or `*` = all visible
     /// columns. `id` is always included. Unknown or hidden names are an error.
     pub fields: Option<&'a str>,
+    /// Relations to fill in. Each row gets an `expand` object holding the records
+    /// the relation ids name; empty = no expansion.
+    pub expand: &'a [Expand<'a>],
 }
 
 impl Default for ListParams<'_> {
@@ -39,6 +52,7 @@ impl Default for ListParams<'_> {
             page: 1,
             per_page: 30,
             fields: None,
+            expand: &[],
         }
     }
 }
@@ -119,13 +133,14 @@ pub async fn list<C: GenericClient>(
         &ivals,
     )
     .await?;
-    let items = rows
-        .iter()
-        .map(|r| r.get::<_, serde_json::Value>(0))
-        .collect();
+    let mut items: Vec<Value> = rows.iter().map(|r| r.get::<_, Value>(0)).collect();
 
     let (csql, cvals) = count.build(PostgresQueryBuilder);
     let total_items: i64 = query_values(client, &csql, &cvals).await?[0].get(0);
+
+    // After the count: expansion reads as a `view`, which would change what the
+    // count's own policies see.
+    expand_items(client, &mut items, p.expand).await?;
 
     Ok(Page {
         page,
@@ -643,7 +658,6 @@ fn object(body: &Value) -> Result<&Map<String, Value>> {
 /// policies.
 async fn check_refs(
     db: &Db,
-    tx: &Transaction<'_>,
     c: &Collection,
     given: &[(&Field, &Value)],
     id: Option<&str>,
@@ -695,8 +709,13 @@ async fn check_refs(
                 .ok_or_else(|| bad(format!("{name} has no target collection")))?;
             let table = crate::Ident::new(target)
                 .map_err(|_| bad(format!("{name} names a collection that is not valid")))?;
+            // As the owner: this proves the id names a record, it does not read
+            // one. The caller's rules must not decide where a relation may point,
+            // or a target collection without a rule mirror could never be linked.
             let sql = format!("select 1 from {} where \"id\" = $1::text", table.quoted());
-            if run(tx, &sql, &[Some(value.to_string())]).await?.is_empty() {
+            let conn = db.conn().await?;
+            let rows = conn.query_typed(&sql, &[typed!(value, TEXT)]).await.pg()?;
+            if rows.is_empty() {
                 return Err(bad(format!("{name}: no record {value:?} in {target}")));
             }
         }
@@ -747,17 +766,119 @@ async fn read_back<C: GenericClient>(
     view(client, c, id).await
 }
 
-/// One record by id, as whatever role the transaction runs as.
-pub async fn view<C: GenericClient>(client: &C, c: &Collection, id: &str) -> Result<Option<Value>> {
-    view_with(client, c, id, None).await
+/// The ids a relation field holds: one string, or a list of them.
+fn relation_ids(value: &Value) -> Vec<&str> {
+    match value {
+        Value::String(s) if !s.is_empty() => vec![s.as_str()],
+        Value::Array(list) => list
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
-/// [`view`] returning only `fields` (see [`ListParams::fields`]).
+/// The records `ids` names, visible columns only, keyed by id. Rows the caller may
+/// not read are simply absent: the rules apply to expansion like to any other read.
+async fn by_ids<C: GenericClient>(
+    client: &C,
+    c: &Collection,
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, Value>> {
+    let columns = c.visible_columns();
+    let sql = format!(
+        "select to_jsonb(t) from (select {} from {} where \"id\" = any($1::text[])) t",
+        select_list(c, &columns),
+        c.name.quoted()
+    );
+    let rows = client
+        .query_typed(&sql, &[typed!(ids, TEXT_ARRAY)])
+        .await
+        .pg()?;
+    let mut found = std::collections::HashMap::with_capacity(rows.len());
+    for row in rows {
+        let record: Value = row.get(0);
+        if let Some(id) = record.get("id").and_then(Value::as_str) {
+            found.insert(id.to_string(), record);
+        }
+    }
+    Ok(found)
+}
+
+/// Fill `expand` on every row: one query per relation for the whole page.
+///
+/// One level only — a nested `author.profile` is not resolved yet.
+async fn expand_items<C: GenericClient>(
+    client: &C,
+    items: &mut [Value],
+    expand: &[Expand<'_>],
+) -> Result<()> {
+    if expand.is_empty() {
+        return Ok(());
+    }
+    // A related record is read, so the target's `viewRule` decides — never the
+    // action of the request that asked for it (a list must not require `listRule`
+    // on the target, and a find must not require anything looser).
+    client
+        .execute_typed("select set_config('request.action', 'view', true)", &[])
+        .await
+        .pg()?;
+    for e in expand {
+        let mut ids: Vec<String> = Vec::new();
+        for item in items.iter() {
+            if let Some(value) = item.get(e.field) {
+                for id in relation_ids(value) {
+                    if !ids.iter().any(|seen| seen == id) {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        let found = by_ids(client, &e.target, &ids).await?;
+        for item in items.iter_mut() {
+            let Some(row) = item.as_object_mut() else {
+                continue;
+            };
+            let Some(value) = row.get(e.field).cloned() else {
+                continue;
+            };
+            let picked: Vec<Value> = relation_ids(&value)
+                .into_iter()
+                .filter_map(|id| found.get(id).cloned())
+                .collect();
+            let expansion = if e.multiple {
+                Value::Array(picked)
+            } else {
+                picked.into_iter().next().unwrap_or(Value::Null)
+            };
+            let slot = row
+                .entry("expand")
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Some(map) = slot.as_object_mut() {
+                map.insert(e.field.to_string(), expansion);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One record by id, as whatever role the transaction runs as.
+pub async fn view<C: GenericClient>(client: &C, c: &Collection, id: &str) -> Result<Option<Value>> {
+    view_with(client, c, id, None, &[]).await
+}
+
+/// [`view`] returning only `fields` (see [`ListParams::fields`]) and the `expand`
+/// relations the caller named.
 pub async fn view_with<C: GenericClient>(
     client: &C,
     c: &Collection,
     id: &str,
     fields: Option<&str>,
+    expand: &[Expand<'_>],
 ) -> Result<Option<Value>> {
     let columns = resolve_fields(c, fields)?;
     let sql = format!(
@@ -766,7 +887,11 @@ pub async fn view_with<C: GenericClient>(
         c.name.quoted()
     );
     let rows = client.query_typed(&sql, &[typed!(id, TEXT)]).await.pg()?;
-    Ok(rows.first().map(|r| r.get::<_, Value>(0)))
+    let mut record: Option<Value> = rows.first().map(|r| r.get::<_, Value>(0));
+    if let Some(record) = record.as_mut() {
+        expand_items(client, std::slice::from_mut(record), expand).await?;
+    }
+    Ok(record)
 }
 
 /// Insert. `extra` columns (credentials, prepared by the API) are appended after the
@@ -791,7 +916,7 @@ pub async fn create(
             _ => return Err(bad("id must be 15 letters or digits")),
         },
     };
-    check_refs(db, tx, c, &given, Some(&id)).await?;
+    check_refs(db, c, &given, Some(&id)).await?;
     for f in writable(c) {
         let supplied = body.get(f.name.as_str()).is_some_and(|v| !v.is_null());
         if f.required && !supplied {
@@ -855,7 +980,7 @@ pub async fn update(
         return Err(bad("views are read-only"));
     }
     let given = checked(c, object(body)?, false)?;
-    check_refs(db, tx, c, &given, Some(id)).await?;
+    check_refs(db, c, &given, Some(id)).await?;
 
     let mut sets = vec!["\"updated\" = now()".to_string()];
     let mut marks = vec!["$1::text".to_string()];
@@ -978,9 +1103,16 @@ pub async fn view_as(
     c: &Collection,
     ctx: &RequestContext,
     id: &str,
+    expand: &[Expand<'_>],
 ) -> Result<Option<Value>> {
     let c = for_owner(c, ctx);
-    in_tx!(db, ctx, Action::View, |tx| view(&tx, c.as_ref(), id))
+    in_tx!(db, ctx, Action::View, |tx| view_with(
+        &tx,
+        c.as_ref(),
+        id,
+        None,
+        expand
+    ))
 }
 
 /// [`view_as`] returning only `fields`.
@@ -990,13 +1122,15 @@ pub async fn view_select_as(
     ctx: &RequestContext,
     id: &str,
     fields: Option<&str>,
+    expand: &[Expand<'_>],
 ) -> Result<Option<Value>> {
     let c = for_owner(c, ctx);
     in_tx!(db, ctx, Action::View, |tx| view_with(
         &tx,
         c.as_ref(),
         id,
-        fields
+        fields,
+        expand
     ))
 }
 

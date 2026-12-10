@@ -417,6 +417,7 @@ impl Studio for StudioSvc {
                     page: req.page,
                     per_page: if req.per_page == 0 { 30 } else { req.per_page },
                     fields: None,
+                    expand: &[],
                 },
             )
             .await
@@ -444,6 +445,7 @@ impl Studio for StudioSvc {
                 &collection,
                 &RequestContext::owner(),
                 &req.id,
+                &[],
             )
             .await
             .map_err(map_err)?

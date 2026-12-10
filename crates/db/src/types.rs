@@ -87,7 +87,8 @@ pub(crate) fn option_bool(options: &Value, key: &str) -> bool {
     options.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-pub(crate) fn is_multiple(options: &Value) -> bool {
+/// `maxSelect > 1`: the field holds a list of values, not one.
+pub fn is_multiple(options: &Value) -> bool {
     options
         .get("maxSelect")
         .and_then(Value::as_i64)
