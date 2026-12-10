@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    BookText,
     FileText,
     Images,
     LayoutGrid,
@@ -20,7 +21,8 @@
   import { editCollection } from "$lib/utils/collection-editor";
 
   const SECTIONS = [
-    { section: "collections", label: "Collections", icon: LayoutGrid },
+    { section: "overview", label: "Overview", icon: LayoutGrid },
+    { section: "collections", label: "Collections", icon: BookText },
     { section: "gallery", label: "Gallery", icon: Images },
     { section: "hooks", label: "Event hooks", icon: Webhook },
     { section: "logs", label: "Logs", icon: ScrollText },

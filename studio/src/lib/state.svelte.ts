@@ -1,8 +1,17 @@
 import { toast } from "./utils/toast.svelte";
-import { api, type Collection, type DeviceInfo, type HealthInfo, type Project, type RuleSet, type SessionInfo } from "./api";
+import {
+  api,
+  type Collection,
+  type DeviceInfo,
+  type HealthInfo,
+  type Project,
+  type RuleSet,
+  type SessionInfo,
+} from "./api";
 
 export type Route = "welcome" | "connect" | "main";
-export type Section = "collections" | "gallery" | "hooks" | "logs" | "settings";
+export type Section =
+  "overview" | "collections" | "gallery" | "hooks" | "logs" | "settings";
 export type SettingsPane = "project" | "server" | "device";
 export type Step = "checking" | "signing" | "enroll";
 export type RuleKey = keyof RuleSet;
@@ -62,13 +71,15 @@ class Studio {
   async addProject(name: string, url: string): Promise<Project> {
     this.projects = await api.addProject(name, url);
     const added = this.projects.find((project) => project.name === name.trim());
-    if (!added) throw new Error("The project was saved but could not be read back.");
+    if (!added)
+      throw new Error("The project was saved but could not be read back.");
     toast.success(`${added.name} added.`);
     return added;
   }
 
   async removeProject(url: string) {
-    const name = this.projects.find((project) => project.url === url)?.name ?? "Project";
+    const name =
+      this.projects.find((project) => project.url === url)?.name ?? "Project";
     this.projects = await api.removeProject(url);
     toast.success(`${name} removed.`);
   }
@@ -152,7 +163,7 @@ class Studio {
 
   enterMain() {
     this.route = "main";
-    this.section = "collections";
+    this.section = "overview";
     this.settingsPane = "project";
     void this.loadCollections();
   }
@@ -162,7 +173,10 @@ class Studio {
     if (!project) return;
     try {
       this.collections = await api.listCollections(project.url);
-      if (this.collection && !this.collections.some((c) => c.name === this.collection)) {
+      if (
+        this.collection &&
+        !this.collections.some((c) => c.name === this.collection)
+      ) {
         this.collection = null;
       }
     } catch (error) {
@@ -182,8 +196,11 @@ class Studio {
     const previous = this.project;
     try {
       this.projects = await api.addProject(name, url);
-      const saved = this.projects.find((project) => project.name === name.trim());
-      if (!saved) throw new Error("The project was saved but could not be read back.");
+      const saved = this.projects.find(
+        (project) => project.name === name.trim(),
+      );
+      if (!saved)
+        throw new Error("The project was saved but could not be read back.");
       this.project = saved;
       toast.success("Project saved.");
       if (!previous || previous.url !== saved.url) {
