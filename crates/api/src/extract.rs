@@ -24,7 +24,7 @@ use lazypock_db::auth as db_auth;
 use lazypock_db::records;
 use lazypock_db::{Collection, RequestContext};
 
-use crate::auth::session;
+use crate::auth::{session, ttl as session_ttl};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -196,11 +196,14 @@ pub fn connection_id(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Resolve a raw session token to its user; a stale token is a 401, not an anonymous
-/// request, so the client knows to drop it.
+/// request, so the client knows to drop it. Using a session renews it (see
+/// [`lazypock_db::auth::touch_session`]), so only an idle user ever signs in again.
 pub async fn session_of(state: &AppState, token: &str) -> ApiResult<Caller> {
-    let row = db_auth::session(&state.db, &session::hash(token))
+    let hash = session::hash(token);
+    let row = db_auth::session(&state.db, &hash)
         .await?
         .ok_or_else(|| Error::Unauthorized("the session has expired; sign in again".into()))?;
+    db_auth::touch_session(&state.db, &hash, session_ttl(&state.config.auth)).await?;
     let collection = state.schemas.get(&row.collection).ok_or_else(|| {
         Error::Unauthorized("the auth collection this session belongs to is gone".into())
     })?;

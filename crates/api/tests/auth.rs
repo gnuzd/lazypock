@@ -208,6 +208,77 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
         StatusCode::UNAUTHORIZED
     );
 
+    // Using a session slides its deadline out by the full TTL, so an active user never
+    // expires; an already-expired one is not resurrected.
+    let conn = db.conn().await.unwrap();
+    let hash = lazypock_api::auth::session::hash(&token);
+    conn.execute(
+        "update _sessions set expires_at = now() + interval '1 second' where token_hash = $1",
+        &[&hash],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&token)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let left: i64 = conn
+        .query_one(
+            "select extract(epoch from expires_at - now())::bigint from _sessions \
+             where token_hash = $1",
+            &[&hash],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    // The full 30 days, less the fraction of a second this test just took.
+    assert!(
+        left > 29 * 24 * 3600,
+        "only {left}s left: the session did not slide"
+    );
+
+    let died = "a session that ran out";
+    let dead = lazypock_api::auth::session::hash(died);
+    conn.execute(
+        "insert into _sessions (id, collection_id, user_id, token_hash, family_id, expires_at) \
+         values ($1, (select collection_id from _sessions where token_hash = $2), $3, $4, \
+                 'expired-test', now() - interval '1 hour')",
+        &[&lazypock_core::id::new_id(), &hash, &ada, &dead],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(died)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let stale: i32 = conn
+        .query_one(
+            "select (expires_at < now() - interval '30 minutes')::int from _sessions \
+             where token_hash = $1",
+            &[&dead],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(stale, 1, "an expired session must stay expired");
+    drop(conn);
+
     // Signed in, the list rule lets this account see the collection.
     let listed = call(
         &app,

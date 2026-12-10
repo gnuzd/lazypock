@@ -91,6 +91,24 @@ pub async fn session(db: &Db, token_hash: &str) -> Result<Option<SessionRow>> {
     }))
 }
 
+/// Push a live session's deadline out by the full TTL. Every authenticated request
+/// is a heartbeat, so an active user never expires and an idle one still does.
+/// Extending rather than replacing keeps a lowered `session_ttl_days` from cutting a
+/// session short mid-use.
+pub async fn touch_session(db: &Db, token_hash: &str, ttl_secs: i64) -> Result<()> {
+    let conn = db.conn().await?;
+    conn.query_typed(
+        "update _sessions \
+             set expires_at = greatest(expires_at, now() + $2::bigint * interval '1 second'), \
+                 updated = now() \
+         where token_hash = $1::text and revoked_at is null and expires_at > now()",
+        &[typed!(token_hash, TEXT), typed!(ttl_secs, INT8)],
+    )
+    .await
+    .pg()?;
+    Ok(())
+}
+
 /// Replace a live session with a fresh token in the same family: the old hash stops
 /// working the moment the new one exists, so a stolen copy is worth one request.
 pub async fn rotate_session(

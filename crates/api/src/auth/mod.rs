@@ -72,8 +72,9 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
     )
 }
 
-/// A session lasts as long as configured; nothing else reads this.
-fn ttl(config: &AuthConfig) -> i64 {
+/// A session lasts as long as configured; also read by the sliding window in
+/// [`crate::extract::session_of`].
+pub(crate) fn ttl(config: &AuthConfig) -> i64 {
     (config.session_ttl_days as i64) * 24 * 3600
 }
 
