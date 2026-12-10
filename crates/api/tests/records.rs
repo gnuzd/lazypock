@@ -134,6 +134,37 @@ async fn records_are_served_by_name_and_governed_by_rules() {
         .await
         .unwrap();
 
+    // A relation the caller may list, so a dotted filter can reach it.
+    let mut tags = Collection::new("tags", CollectionType::Base).unwrap();
+    tags.fields = vec![Field::new("title", FieldType::Text).unwrap()];
+    schemas.create(&tags).await.unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("tags").unwrap(),
+            &rules(json!({ "listRule": "", "viewRule": "" })),
+        )
+        .await
+        .unwrap();
+    let tags = schemas.cache().get("tags").unwrap();
+    let tag_id = records::create_as(
+        &db,
+        &tags,
+        &RequestContext::owner(),
+        &json!({"title": "news"}),
+        &[],
+    )
+    .await
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut tag = Field::new("tag", FieldType::Relation).unwrap();
+    tag.options = json!({"collectionName": "tags", "maxSelect": 1});
+    schemas
+        .add_field(&Ident::new("notes").unwrap(), &tag)
+        .await
+        .unwrap();
+
     // A collection holding a row that points at a record an anonymous caller may
     // not read: the id stays, the expansion is null.
     let mut links = Collection::new("links", CollectionType::Base).unwrap();
@@ -304,7 +335,7 @@ async fn records_are_served_by_name_and_governed_by_rules() {
         &app,
         "POST",
         "/api/collections/notes/records",
-        Some(json!({"title": "authored", "author": &author_id})),
+        Some(json!({"title": "authored", "author": &author_id, "tag": &tag_id})),
     )
     .await;
     assert_eq!(authored.0, StatusCode::OK, "{}", authored.1);
@@ -360,6 +391,41 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     assert_eq!(one.0, StatusCode::OK);
     assert_eq!(one.1["data"]["expand"]["author"]["title"], json!("Ann"));
 
+    // A dotted name expands the related record and keeps only those fields.
+    let nested = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?expand=author.title",
+        None,
+    )
+    .await;
+    assert_eq!(nested.0, StatusCode::OK, "{}", nested.1);
+    let items = nested.1["data"]["items"].as_array().unwrap().clone();
+    let row = items.iter().find(|r| r["id"] == json!(&id)).unwrap();
+    assert_eq!(row["expand"]["author"]["title"], json!("Ann"));
+    assert!(row["expand"]["author"].get("email").is_none(), "projected");
+
+    // The same dotted path filters and sorts through the relation. The related
+    // records are read under the list action, so `tags` (listable) is reachable
+    // while `authors` (view-only) is not.
+    let filtered = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?filter=tag.title%20%3D%20%22news%22",
+        None,
+    )
+    .await;
+    assert_eq!(filtered.0, StatusCode::OK, "{}", filtered.1);
+    assert_eq!(filtered.1["data"]["totalItems"], json!(1));
+    let sorted = call(
+        &app,
+        "GET",
+        "/api/collections/notes/records?sort=tag.title",
+        None,
+    )
+    .await;
+    assert_eq!(sorted.0, StatusCode::OK, "{}", sorted.1);
+
     // A name that is not a relation is a 400, not a silent no-op.
     let bad = call(
         &app,
@@ -369,6 +435,21 @@ async fn records_are_served_by_name_and_governed_by_rules() {
     )
     .await;
     assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+    for path in [
+        "expand=author.nope",
+        "expand=title.x",
+        "filter=author.nope%20%3D%201",
+        "sort=author.nope",
+    ] {
+        let bad = call(
+            &app,
+            "GET",
+            &format!("/api/collections/notes/records?{path}"),
+            None,
+        )
+        .await;
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST, "{path}");
+    }
 
     std::fs::remove_dir_all(&dir).ok();
 }

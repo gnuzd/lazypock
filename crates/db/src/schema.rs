@@ -6,7 +6,7 @@
 
 use crate::error::{self, PgExt};
 use crate::ident::Ident;
-use crate::types::{CollectionType, FieldType, Kind};
+use crate::types::{CollectionType, FieldType, Kind, is_multiple};
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -304,6 +304,52 @@ impl Collection {
         }
     }
 
+    /// `user.email` → the relations to follow and the column at the end (the last name
+    /// in the path). `Err` is the reason, so a filter and a sort can word it their way.
+    pub fn relation_path(
+        &self,
+        schema: &Schema,
+        path: &str,
+    ) -> std::result::Result<(Vec<RelationStep>, String), String> {
+        let segs: Vec<&str> = path.split('.').collect();
+        if segs.len() - 1 > MAX_PATH_DEPTH {
+            return Err(format!("at most {MAX_PATH_DEPTH} relations deep"));
+        }
+        let mut steps: Vec<RelationStep> = Vec::new();
+        for (i, seg) in segs.iter().enumerate().take(segs.len() - 1) {
+            let scope = match steps.last() {
+                Some(step) => step.target.as_ref(),
+                None => self,
+            };
+            let so_far = segs[..=i].join(".");
+            let rel = scope
+                .fields
+                .iter()
+                .find(|f| f.name.as_str() == *seg && !f.hidden() && f.ty == FieldType::Relation)
+                .ok_or_else(|| format!("unknown relation {so_far:?}"))?;
+            let target = rel
+                .options
+                .get("collectionName")
+                .and_then(|v| v.as_str())
+                .and_then(|n| schema.get(n))
+                .ok_or_else(|| format!("relation {so_far:?} has no target collection"))?;
+            steps.push(RelationStep {
+                field: rel.name.clone(),
+                multiple: is_multiple(&rel.options),
+                target: target.clone(),
+            });
+        }
+        Ok((steps, segs[segs.len() - 1].to_string()))
+    }
+
+    /// The collection a path's last segment belongs to (`self` for a plain column).
+    pub fn path_leaf<'a>(&'a self, steps: &'a [RelationStep]) -> &'a Collection {
+        match steps.last() {
+            Some(step) => step.target.as_ref(),
+            None => self,
+        }
+    }
+
     /// The administrative view of this collection, for the Studio (superusers only).
     ///
     /// `fields` is the whole table as a superuser needs to see it: the built-in `id`,
@@ -470,12 +516,34 @@ fn field_from_row(row: &tokio_postgres::Row) -> Result<Field> {
 
 // ---- snapshot --------------------------------------------------------------
 
+/// How deep a dotted field path may go (`a.b.c.d`).
+const MAX_PATH_DEPTH: usize = 4;
+
+/// One hop of a `relation.column` path: a relation field and the collection its ids name.
+#[derive(Clone, Debug)]
+pub struct RelationStep {
+    pub field: Ident,
+    pub multiple: bool,
+    pub target: Arc<Collection>,
+}
+
 #[derive(Debug, Default)]
 pub struct Schema {
     by_name: HashMap<String, Arc<Collection>>,
 }
 
 impl Schema {
+    /// A fixed snapshot, for tests.
+    #[cfg(test)]
+    pub(crate) fn of(cols: Vec<Collection>) -> Self {
+        Schema {
+            by_name: cols
+                .into_iter()
+                .map(|c| (c.name.to_string(), Arc::new(c)))
+                .collect(),
+        }
+    }
+
     pub fn get(&self, name: &str) -> Option<&Arc<Collection>> {
         self.by_name.get(name)
     }

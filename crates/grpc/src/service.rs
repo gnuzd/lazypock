@@ -405,6 +405,7 @@ impl Studio for StudioSvc {
             self.authorize(&request)?;
             let req = request.into_inner();
             let collection = self.schema(&req.collection)?;
+            let snapshot = self.state.schemas.cache().snapshot();
             // An enrolled studio device is the server owner, so its reads run as
             // the owner role and no collection rule can hide rows from it.
             let page = records::list_as(
@@ -412,6 +413,7 @@ impl Studio for StudioSvc {
                 &collection,
                 &RequestContext::owner(),
                 &ListParams {
+                    schema: Some(&snapshot),
                     filter: Some(req.filter.as_str()).filter(|f| !f.trim().is_empty()),
                     sort: Some(req.sort.as_str()).filter(|s| !s.trim().is_empty()),
                     page: req.page,
@@ -482,15 +484,9 @@ impl Studio for StudioSvc {
                 .before_create(&collection, &ctx, &mut body)
                 .await
                 .map_err(map_err)?;
-            let stored = records::create_as(
-                &self.state.db,
-                &collection,
-                &ctx,
-                &body,
-                &extra,
-            )
-            .await
-            .map_err(map_err)?;
+            let stored = records::create_as(&self.state.db, &collection, &ctx, &body, &extra)
+                .await
+                .map_err(map_err)?;
             Ok(Response::new(pb::RecordReply {
                 json: stored.to_string(),
             }))
@@ -521,17 +517,13 @@ impl Studio for StudioSvc {
                 .before_update(&collection, &ctx, &mut body)
                 .await
                 .map_err(map_err)?;
-            let stored = records::update_as(
-                &self.state.db,
-                &collection,
-                &ctx,
-                &req.id,
-                &body,
-                &extra,
-            )
-            .await
-            .map_err(map_err)?
-            .ok_or_else(|| Status::not_found(format!("record {:?} does not exist", req.id)))?;
+            let stored =
+                records::update_as(&self.state.db, &collection, &ctx, &req.id, &body, &extra)
+                    .await
+                    .map_err(map_err)?
+                    .ok_or_else(|| {
+                        Status::not_found(format!("record {:?} does not exist", req.id))
+                    })?;
             Ok(Response::new(pb::RecordReply {
                 json: stored.to_string(),
             }))

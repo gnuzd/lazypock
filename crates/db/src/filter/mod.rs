@@ -6,7 +6,7 @@
 
 mod compile;
 
-pub use compile::{Mode, compile, render_inline};
+pub use compile::{Mode, compile, compile_in, render_inline};
 
 use crate::error::{self};
 use lazypock_core::Error;
@@ -295,7 +295,8 @@ mod tests {
             "a = 1; DROP TABLE x",
             "a = 'x",
             "a == 1",
-            "a.b = 1",
+            "a..b = 1",
+            "a. = 1",
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

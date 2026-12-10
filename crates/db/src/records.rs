@@ -9,7 +9,7 @@ use crate::filter::{self, Mode};
 use crate::params::query_values;
 use crate::pool::Db;
 use crate::rls::{self, Action, RequestContext, Role};
-use crate::schema::Collection;
+use crate::schema::{Collection, Schema};
 use crate::sort;
 use crate::types::CollectionType;
 use sea_query::{Expr, PostgresQueryBuilder, Query};
@@ -23,11 +23,16 @@ pub const MAX_PER_PAGE: u32 = 200;
 /// One relation to fill in: the field that holds the id(s), and the collection those
 /// ids name (`collectionName` in the field's options).
 #[derive(Clone, Debug)]
-pub struct Expand<'a> {
-    pub field: &'a str,
+pub struct Expand {
+    pub field: String,
     /// `maxSelect > 1`: the row holds a list of ids, so the expansion is a list.
     pub multiple: bool,
     pub target: std::sync::Arc<Collection>,
+    /// Comma-separated columns of the expanded record (`id` always included); `None` =
+    /// every visible column.
+    pub fields: Option<String>,
+    /// Relations of the expanded record to fill in too (`user` under `post`).
+    pub children: Vec<Expand>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +46,10 @@ pub struct ListParams<'a> {
     pub fields: Option<&'a str>,
     /// Relations to fill in. Each row gets an `expand` object holding the records
     /// the relation ids name; empty = no expansion.
-    pub expand: &'a [Expand<'a>],
+    pub expand: &'a [Expand],
+    /// The schema, so a filter or a sort key may name a related record's field
+    /// (`user.email`). `None` rejects dotted paths.
+    pub schema: Option<&'a Schema>,
 }
 
 impl Default for ListParams<'_> {
@@ -53,6 +61,7 @@ impl Default for ListParams<'_> {
             per_page: 30,
             fields: None,
             expand: &[],
+            schema: None,
         }
     }
 }
@@ -93,7 +102,7 @@ pub struct Page {
 }
 
 /// Run on a transaction from [`rls::begin`] with `Action::List`.
-pub async fn list<C: GenericClient>(
+pub async fn list<C: GenericClient + Send + Sync>(
     client: &C,
     c: &Collection,
     p: &ListParams<'_>,
@@ -102,10 +111,16 @@ pub async fn list<C: GenericClient>(
     let page = p.page.max(1);
 
     let cond = match p.filter.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(f) => Some(filter::compile(c, &filter::parse(f)?, Mode::Bind)?),
+        Some(f) => {
+            let e = filter::parse(f)?;
+            Some(match p.schema {
+                Some(schema) => filter::compile_in(c, &e, schema, Mode::Bind)?,
+                None => filter::compile(c, &e, Mode::Bind)?,
+            })
+        }
         None => None,
     };
-    let order = sort::parse(c, p.sort)?;
+    let order = sort::parse_in(c, p.sort, p.schema)?;
     let columns = resolve_fields(c, p.fields)?;
 
     let mut inner = Query::select();
@@ -758,7 +773,7 @@ fn select_list(c: &Collection, columns: &[&str]) -> String {
         .join(", ")
 }
 
-async fn read_back<C: GenericClient>(
+async fn read_back<C: GenericClient + Send + Sync>(
     client: &C,
     c: &Collection,
     id: &str,
@@ -785,8 +800,9 @@ async fn by_ids<C: GenericClient>(
     client: &C,
     c: &Collection,
     ids: &[String],
+    fields: Option<&str>,
 ) -> Result<std::collections::HashMap<String, Value>> {
-    let columns = c.visible_columns();
+    let columns = resolve_fields(c, fields)?;
     let sql = format!(
         "select to_jsonb(t) from (select {} from {} where \"id\" = any($1::text[])) t",
         select_list(c, &columns),
@@ -806,79 +822,99 @@ async fn by_ids<C: GenericClient>(
     Ok(found)
 }
 
-/// Fill `expand` on every row: one query per relation for the whole page.
-///
-/// One level only — a nested `author.profile` is not resolved yet.
-async fn expand_items<C: GenericClient>(
-    client: &C,
-    items: &mut [Value],
-    expand: &[Expand<'_>],
-) -> Result<()> {
-    if expand.is_empty() {
-        return Ok(());
-    }
-    // A related record is read, so the target's `viewRule` decides — never the
-    // action of the request that asked for it (a list must not require `listRule`
-    // on the target, and a find must not require anything looser).
-    client
-        .execute_typed("select set_config('request.action', 'view', true)", &[])
-        .await
-        .pg()?;
-    for e in expand {
-        let mut ids: Vec<String> = Vec::new();
-        for item in items.iter() {
-            if let Some(value) = item.get(e.field) {
-                for id in relation_ids(value) {
-                    if !ids.iter().any(|seen| seen == id) {
-                        ids.push(id.to_string());
+/// Fill `expand` on every row: one query per relation for the whole page, then the
+/// same again inside each related record for what the caller nested under it.
+fn expand_items<'a, 'b, C: GenericClient + Send + Sync + 'a>(
+    client: &'a C,
+    items: &'b mut [Value],
+    expand: &'b [Expand],
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'b>>
+where
+    'a: 'b,
+{
+    // Boxed because it recurses into the records it just fetched (a nested expand).
+    Box::pin(async move {
+        if expand.is_empty() {
+            return Ok(());
+        }
+        // A related record is read, so the target's `viewRule` decides — never the
+        // action of the request that asked for it (a list must not require `listRule`
+        // on the target, and a find must not require anything looser).
+        client
+            .execute_typed("select set_config('request.action', 'view', true)", &[])
+            .await
+            .pg()?;
+        for e in expand {
+            let mut ids: Vec<String> = Vec::new();
+            for item in items.iter() {
+                if let Some(value) = item.get(&e.field) {
+                    for id in relation_ids(value) {
+                        if !ids.iter().any(|seen| seen == id) {
+                            ids.push(id.to_string());
+                        }
                     }
                 }
             }
-        }
-        if ids.is_empty() {
-            continue;
-        }
-        let found = by_ids(client, &e.target, &ids).await?;
-        for item in items.iter_mut() {
-            let Some(row) = item.as_object_mut() else {
+            if ids.is_empty() {
                 continue;
-            };
-            let Some(value) = row.get(e.field).cloned() else {
-                continue;
-            };
-            let picked: Vec<Value> = relation_ids(&value)
-                .into_iter()
-                .filter_map(|id| found.get(id).cloned())
-                .collect();
-            let expansion = if e.multiple {
-                Value::Array(picked)
-            } else {
-                picked.into_iter().next().unwrap_or(Value::Null)
-            };
-            let slot = row
-                .entry("expand")
-                .or_insert_with(|| Value::Object(Map::new()));
-            if let Some(map) = slot.as_object_mut() {
-                map.insert(e.field.to_string(), expansion);
+            }
+            let mut found = by_ids(client, &e.target, &ids, e.fields.as_deref()).await?;
+            if !e.children.is_empty() {
+                let mut related: Vec<Value> = found.into_values().collect();
+                expand_items(client, &mut related, &e.children).await?;
+                found = related
+                    .into_iter()
+                    .filter_map(|r| {
+                        let id = r.get("id").and_then(Value::as_str)?.to_string();
+                        Some((id, r))
+                    })
+                    .collect();
+            }
+            for item in items.iter_mut() {
+                let Some(row) = item.as_object_mut() else {
+                    continue;
+                };
+                let Some(value) = row.get(&e.field).cloned() else {
+                    continue;
+                };
+                let picked: Vec<Value> = relation_ids(&value)
+                    .into_iter()
+                    .filter_map(|id| found.get(id).cloned())
+                    .collect();
+                let expansion = if e.multiple {
+                    Value::Array(picked)
+                } else {
+                    picked.into_iter().next().unwrap_or(Value::Null)
+                };
+                let slot = row
+                    .entry("expand")
+                    .or_insert_with(|| Value::Object(Map::new()));
+                if let Some(map) = slot.as_object_mut() {
+                    map.insert(e.field.clone(), expansion);
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// One record by id, as whatever role the transaction runs as.
-pub async fn view<C: GenericClient>(client: &C, c: &Collection, id: &str) -> Result<Option<Value>> {
+pub async fn view<C: GenericClient + Send + Sync>(
+    client: &C,
+    c: &Collection,
+    id: &str,
+) -> Result<Option<Value>> {
     view_with(client, c, id, None, &[]).await
 }
 
 /// [`view`] returning only `fields` (see [`ListParams::fields`]) and the `expand`
 /// relations the caller named.
-pub async fn view_with<C: GenericClient>(
+pub async fn view_with<C: GenericClient + Send + Sync>(
     client: &C,
     c: &Collection,
     id: &str,
     fields: Option<&str>,
-    expand: &[Expand<'_>],
+    expand: &[Expand],
 ) -> Result<Option<Value>> {
     let columns = resolve_fields(c, fields)?;
     let sql = format!(
@@ -1103,7 +1139,7 @@ pub async fn view_as(
     c: &Collection,
     ctx: &RequestContext,
     id: &str,
-    expand: &[Expand<'_>],
+    expand: &[Expand],
 ) -> Result<Option<Value>> {
     let c = for_owner(c, ctx);
     in_tx!(db, ctx, Action::View, |tx| view_with(
@@ -1122,7 +1158,7 @@ pub async fn view_select_as(
     ctx: &RequestContext,
     id: &str,
     fields: Option<&str>,
-    expand: &[Expand<'_>],
+    expand: &[Expand],
 ) -> Result<Option<Value>> {
     let c = for_owner(c, ctx);
     in_tx!(db, ctx, Action::View, |tx| view_with(

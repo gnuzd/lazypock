@@ -75,60 +75,128 @@ struct ExpandQuery {
 }
 
 /// The relations `expand` names, resolved to the collections their ids point at:
-/// `*` is every relation field, otherwise a comma-separated list. A name that is
-/// not a relation is a 400, the same as an unknown `fields` column.
+/// `*` is every relation field, otherwise a comma-separated list of paths. A name
+/// that is not a relation is a 400, the same as an unknown `fields` column.
 ///
-/// Expansion reads the target records inside the caller's transaction, so their
-/// rules decide what comes back; an id the caller may not read expands to `null`.
-fn expand_targets<'a>(
+/// A dotted path nests (`post.author`) or projects (`user.email`: only `id` and
+/// `email` of the expanded record). Expansion reads the target records inside the
+/// caller's transaction, so their rules decide what comes back; an id the caller may
+/// not read expands to `null`.
+fn expand_targets(
     state: &AppState,
-    c: &'a Collection,
+    c: &Collection,
     spec: Option<&str>,
-) -> Result<Vec<Expand<'a>>, Error> {
+) -> Result<Vec<Expand>, Error> {
     let Some(spec) = spec.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(Vec::new());
     };
-    let relations: Vec<&Field> = c
-        .fields
-        .iter()
-        .filter(|f| f.ty == FieldType::Relation)
-        .collect();
-    let picked: Vec<&Field> = if spec == "*" {
-        relations
-    } else {
-        let mut picked: Vec<&Field> = Vec::new();
-        for name in spec.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-            let Some(field) = relations.iter().find(|f| f.name.as_str() == name) else {
-                return Err(Error::BadRequest(format!(
-                    "expand: {name:?} is not a relation field"
-                )));
-            };
-            if !picked.contains(field) {
-                picked.push(field);
-            }
+    if spec == "*" {
+        let mut out = Vec::new();
+        for field in c.fields.iter().filter(|f| f.ty == FieldType::Relation) {
+            out.push(expand_of(state, field)?);
         }
-        picked
-    };
-
-    let mut out = Vec::with_capacity(picked.len());
-    for field in picked {
-        let target = field
-            .options
-            .get("collectionName")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                Error::BadRequest(format!("expand: {} has no target collection", field.name))
-            })?;
-        let collection = state.schemas.get(target).ok_or_else(|| {
-            Error::BadRequest(format!("expand: collection {target:?} does not exist"))
-        })?;
-        out.push(Expand {
-            field: field.name.as_str(),
-            multiple: is_multiple(&field.options),
-            target: collection,
-        });
+        return Ok(out);
+    }
+    let mut out: Vec<Expand> = Vec::new();
+    for path in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        add_expand(state, c, &mut out, path)?;
     }
     Ok(out)
+}
+
+/// The `Expand` of one relation field, not yet nested or projected.
+fn expand_of(state: &AppState, field: &Field) -> Result<Expand, Error> {
+    let target = field
+        .options
+        .get("collectionName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            Error::BadRequest(format!("expand: {} has no target collection", field.name))
+        })?;
+    let collection = state.schemas.get(target).ok_or_else(|| {
+        Error::BadRequest(format!("expand: collection {target:?} does not exist"))
+    })?;
+    Ok(Expand {
+        field: field.name.to_string(),
+        multiple: is_multiple(&field.options),
+        target: collection,
+        fields: None,
+        children: Vec::new(),
+    })
+}
+
+/// Add `path` (`post`, `post.author`, `user.email`) to the tree, merging with a node
+/// already there.
+fn add_expand(
+    state: &AppState,
+    c: &Collection,
+    nodes: &mut Vec<Expand>,
+    path: &str,
+) -> Result<(), Error> {
+    let (head, rest) = match path.split_once('.') {
+        Some((head, rest)) => (head, Some(rest)),
+        None => (path, None),
+    };
+    let slot = nodes.iter().position(|n| n.field == head);
+    let idx = match slot {
+        Some(i) => {
+            let node = &nodes[i];
+            // A bare name means every visible column; a sub-path narrows or nests.
+            let bare = node.fields.is_none() && node.children.is_empty();
+            let conflict = if rest.is_none() { !bare } else { bare };
+            if conflict {
+                return Err(Error::BadRequest(format!(
+                    "expand: {head:?} is given both bare and with a sub-path"
+                )));
+            }
+            if rest.is_none() {
+                return Ok(());
+            }
+            i
+        }
+        None => {
+            let field = c
+                .fields
+                .iter()
+                .find(|f| f.name.as_str() == head && !f.hidden() && f.ty == FieldType::Relation)
+                .ok_or_else(|| {
+                    Error::BadRequest(format!("expand: {head:?} is not a relation field"))
+                })?;
+            nodes.push(expand_of(state, field)?);
+            nodes.len() - 1
+        }
+    };
+    let Some(rest) = rest else { return Ok(()) };
+    let node = &mut nodes[idx];
+    let target = node.target.clone();
+    let (next, _) = match rest.split_once('.') {
+        Some((next, _)) => (next, ()),
+        None => (rest, ()),
+    };
+    let nested = target
+        .fields
+        .iter()
+        .any(|f| f.name.as_str() == next && !f.hidden() && f.ty == FieldType::Relation);
+    if nested {
+        return add_expand(state, &target, &mut node.children, rest);
+    }
+    if rest.contains('.') {
+        return Err(Error::BadRequest(format!(
+            "expand: {next:?} is not a relation of collection {:?}",
+            target.name.as_str()
+        )));
+    }
+    if !target.visible_columns().contains(&rest) {
+        return Err(Error::BadRequest(format!("expand: unknown field {rest:?}")));
+    }
+    match &mut node.fields {
+        Some(fields) => {
+            fields.push(',');
+            fields.push_str(rest);
+        }
+        None => node.fields = Some(rest.to_string()),
+    }
+    Ok(())
 }
 
 async fn list(
@@ -138,12 +206,14 @@ async fn list(
     caller: Caller,
 ) -> ApiResult<axum::Json<Value>> {
     let schema = schema(&state, &collection)?;
+    let snapshot = state.schemas.cache().snapshot();
     let expand = expand_targets(&state, &schema, query.expand.as_deref())?;
     let page = records::list_as(
         &state.db,
         &schema,
         &caller.context(),
         &ListParams {
+            schema: Some(&snapshot),
             filter: query.filter.as_deref(),
             sort: query.sort.as_deref(),
             fields: query.fields.as_deref(),

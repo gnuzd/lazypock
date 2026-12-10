@@ -10,7 +10,7 @@
 
 use super::{AuthRef, Expr, Lit, Macro, Op, Operand};
 use crate::error::{self};
-use crate::schema::{Collection, MASKED_EMAIL_SQL};
+use crate::schema::{Collection, MASKED_EMAIL_SQL, RelationStep, Schema};
 use crate::types::Kind;
 use lazypock_core::Error;
 use sea_query::{Alias, BinOper, Expr as E, ExprTrait, PostgresQueryBuilder, Query, SimpleExpr};
@@ -27,21 +27,45 @@ fn err(msg: impl Into<String>) -> Error {
     error::invalid_filter(msg.into())
 }
 
+/// One step of a `relation.column` path: a relation field and the collection its ids
+/// point at.
+type Step = RelationStep;
+
 /// What one side of a comparison is, once resolved against the schema.
 enum Side {
     /// (name, kind, masked): `masked` = an auth collection's `email` in a client-facing
     /// filter, compared through `MASKED_EMAIL_SQL` instead of the raw column.
     Col(String, Kind, bool),
+    /// `relation.column`: compared inside an `exists` over the related records, so the
+    /// target collection's own rules decide which of them count.
+    Nested {
+        steps: Vec<Step>,
+        column: String,
+        kind: Kind,
+        masked: bool,
+    },
     Auth(AuthRef),
     Now,
     Lit(Lit),
 }
 
+/// How deep a dotted path may go (`a.b.c.d`).
 pub fn compile(c: &Collection, e: &Expr, mode: Mode) -> Result<SimpleExpr> {
+    walk(c, e, mode, None)
+}
+
+/// [`compile`] with the schema at hand, so a filter may compare a related record's
+/// own field (`user.email`). API reads pass it; rules cannot, as a rule is compiled
+/// against its collection alone.
+pub fn compile_in(c: &Collection, e: &Expr, schema: &Schema, mode: Mode) -> Result<SimpleExpr> {
+    walk(c, e, mode, Some(schema))
+}
+
+fn walk(c: &Collection, e: &Expr, mode: Mode, schema: Option<&Schema>) -> Result<SimpleExpr> {
     match e {
-        Expr::And(parts) => fold(c, parts, mode, SimpleExpr::and),
-        Expr::Or(parts) => fold(c, parts, mode, SimpleExpr::or),
-        Expr::Cmp(l, op, r) => compare(c, l, *op, r, mode),
+        Expr::And(parts) => fold(c, parts, mode, schema, SimpleExpr::and),
+        Expr::Or(parts) => fold(c, parts, mode, schema, SimpleExpr::or),
+        Expr::Cmp(l, op, r) => compare(c, l, *op, r, mode, schema),
     }
 }
 
@@ -49,46 +73,79 @@ fn fold(
     c: &Collection,
     parts: &[Expr],
     mode: Mode,
+    schema: Option<&Schema>,
     join: fn(SimpleExpr, SimpleExpr) -> SimpleExpr,
 ) -> Result<SimpleExpr> {
     let mut it = parts.iter();
     let first = it.next().ok_or_else(|| err("empty group"))?;
-    let mut acc = compile(c, first, mode)?;
+    let mut acc = walk(c, first, mode, schema)?;
     for p in it {
-        acc = join(acc, compile(c, p, mode)?);
+        acc = join(acc, walk(c, p, mode, schema)?);
     }
     Ok(acc)
 }
 
-fn resolve(c: &Collection, o: &Operand, mode: Mode) -> Result<Side> {
+fn resolve(c: &Collection, o: &Operand, mode: Mode, schema: Option<&Schema>) -> Result<Side> {
     Ok(match o {
-        Operand::Field(name) => {
-            let ty = c
-                .column_kind(name)
-                .ok_or_else(|| err(format!("unknown field {name:?}")))?;
-            Side::Col(
-                name.clone(),
-                ty,
-                mode == Mode::Bind && c.ty.is_auth() && name == "email",
-            )
-        }
+        Operand::Field(name) => match name.split_once('.') {
+            Some(_) => resolve_nested(c, name, mode, schema)?,
+            None => {
+                let ty = c
+                    .column_kind(name)
+                    .ok_or_else(|| err(format!("unknown field {name:?}")))?;
+                Side::Col(
+                    name.clone(),
+                    ty,
+                    mode == Mode::Bind && c.ty.is_auth() && name == "email",
+                )
+            }
+        },
         Operand::Macro(Macro::Auth(r)) => Side::Auth(r.clone()),
         Operand::Macro(Macro::Now) => Side::Now,
         Operand::Lit(l) => Side::Lit(l.clone()),
     })
 }
 
+/// `user.email` (or deeper) → the chain of relations down to a column of the last one.
+fn resolve_nested(c: &Collection, name: &str, mode: Mode, schema: Option<&Schema>) -> Result<Side> {
+    // A policy has no schema to resolve against, and must not read a related table.
+    let Some(schema) = schema.filter(|_| mode == Mode::Bind) else {
+        return Err(err(format!("nested field {name:?} is not supported here")));
+    };
+    let (steps, column) = c.relation_path(schema, name).map_err(err)?;
+    let leaf = c.path_leaf(&steps);
+    let kind = leaf
+        .column_kind(&column)
+        .ok_or_else(|| err(format!("unknown field {name:?}")))?;
+    Ok(Side::Nested {
+        masked: leaf.ty.is_auth() && column == "email",
+        steps,
+        column,
+        kind,
+    })
+}
+
 fn side_type(s: &Side) -> Option<Kind> {
     match s {
-        Side::Col(_, t, _) => Some(*t),
+        Side::Col(_, t, _) | Side::Nested { kind: t, .. } => Some(*t),
         Side::Auth(_) => Some(Kind::Text),
         Side::Now => Some(Kind::Date),
         Side::Lit(_) => None,
     }
 }
 
-fn compare(c: &Collection, l: &Operand, op: Op, r: &Operand, mode: Mode) -> Result<SimpleExpr> {
-    let (ls, rs) = (resolve(c, l, mode)?, resolve(c, r, mode)?);
+fn compare(
+    c: &Collection,
+    l: &Operand,
+    op: Op,
+    r: &Operand,
+    mode: Mode,
+    schema: Option<&Schema>,
+) -> Result<SimpleExpr> {
+    let (ls, rs) = (resolve(c, l, mode, schema)?, resolve(c, r, mode, schema)?);
+    // A plain column of the queried table must be qualified when it appears inside a
+    // nested `exists`, or the related table could shadow it.
+    let qualified = matches!(ls, Side::Nested { .. }) || matches!(rs, Side::Nested { .. });
 
     // `x = null` / `x != null`
     match (&ls, &rs) {
@@ -96,10 +153,10 @@ fn compare(c: &Collection, l: &Operand, op: Op, r: &Operand, mode: Mode) -> Resu
             return Err(err("a comparison needs a field"));
         }
         (Side::Lit(Lit::Null), other) | (other, Side::Lit(Lit::Null)) => {
-            let e = value(other, None, mode)?;
+            let e = operand_sql(c, other, None, mode, qualified)?;
             return match op {
-                Op::Eq => Ok(e.is_null()),
-                Op::Ne => Ok(e.is_not_null()),
+                Op::Eq => Ok(wrap_nested(c, other, e.is_null())),
+                Op::Ne => Ok(wrap_nested(c, other, e.is_not_null())),
                 _ => Err(err("null can only be used with = and !=")),
             };
         }
@@ -135,17 +192,17 @@ fn compare(c: &Collection, l: &Operand, op: Op, r: &Operand, mode: Mode) -> Resu
         _ => {}
     }
 
-    let left = value(&ls, Some(ty), mode)?;
+    let left = operand_sql(c, &ls, Some(ty), mode, qualified)?;
     let right = if matches!(op, Op::Like | Op::NotLike) {
         let Side::Lit(Lit::Str(s)) = &rs else {
             return Err(err("the right side of ~ must be a quoted string"));
         };
         text_value(&like_pattern(s), mode)?
     } else {
-        value(&rs, Some(ty), mode)?
+        operand_sql(c, &rs, Some(ty), mode, qualified)?
     };
 
-    Ok(match op {
+    let cmp = match op {
         Op::Eq => left.eq(right),
         Op::Ne => left.ne(right),
         Op::Gt => left.gt(right),
@@ -154,7 +211,85 @@ fn compare(c: &Collection, l: &Operand, op: Op, r: &Operand, mode: Mode) -> Resu
         Op::Le => left.lte(right),
         Op::Like => left.binary(BinOper::Custom("ILIKE"), right),
         Op::NotLike => left.binary(BinOper::Custom("NOT ILIKE"), right),
+    };
+
+    // Two nested sides share one `exists`, so they must name the same relation.
+    if let (Side::Nested { steps: a, .. }, Side::Nested { steps: b, .. }) = (&ls, &rs) {
+        if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.field != y.field) {
+            return Err(err("cannot compare fields of two different relations"));
+        }
+    }
+    Ok(match (&ls, &rs) {
+        (Side::Nested { .. }, Side::Nested { .. }) => wrap_nested(c, &ls, cmp),
+        _ => wrap_nested(c, &ls, wrap_nested(c, &rs, cmp)),
     })
+}
+
+/// `"name"`: safe because a name is checked against the schema before any SQL.
+fn quoted(name: &str) -> String {
+    format!("\"{name}\"")
+}
+
+/// The SQL for one side. `qualified` names the queried table, for a plain column used
+/// inside a nested subquery.
+fn operand_sql(
+    c: &Collection,
+    s: &Side,
+    ty: Option<Kind>,
+    mode: Mode,
+    qualified: bool,
+) -> Result<SimpleExpr> {
+    match s {
+        Side::Col(_, _, true) => Ok(E::cust(MASKED_EMAIL_SQL)),
+        Side::Col(name, _, false) if qualified => {
+            Ok(E::cust(format!("{}.{}", c.name.quoted(), quoted(name))))
+        }
+        Side::Col(name, _, false) => Ok(E::col(Alias::new(name.clone())).into()),
+        Side::Nested {
+            steps,
+            column,
+            masked,
+            ..
+        } => {
+            // Unqualified masked-email columns resolve to the innermost `from`.
+            Ok(if *masked {
+                E::cust(MASKED_EMAIL_SQL)
+            } else {
+                E::cust(format!("_x{}.{}", steps.len(), quoted(column)))
+            })
+        }
+        _ => value(s, ty, mode),
+    }
+}
+
+/// Wrap `inner` in one `exists` per step, innermost first: each related record replaces
+/// the step above it, so only records the caller may read can satisfy the filter.
+fn wrap_nested(c: &Collection, s: &Side, inner: SimpleExpr) -> SimpleExpr {
+    let Side::Nested { steps, .. } = s else {
+        return inner;
+    };
+    let mut expr = inner;
+    for i in (0..steps.len()).rev() {
+        let alias = format!("_x{}", i + 1);
+        let parent = if i == 0 {
+            c.name.quoted()
+        } else {
+            format!("\"_x{i}\"")
+        };
+        let field = steps[i].field.quoted();
+        let join = if steps[i].multiple {
+            format!("{alias}.\"id\" = any({parent}.{field})")
+        } else {
+            format!("{alias}.\"id\" = {parent}.{field}")
+        };
+        let mut q = Query::select();
+        q.expr(E::cust("1"))
+            .from_as(Alias::new(steps[i].target.name.as_str()), Alias::new(alias))
+            .and_where(E::cust(join))
+            .and_where(expr);
+        expr = E::exists(q);
+    }
+    expr
 }
 
 /// `~` semantics: with no `%` the pattern is wrapped (`%x%`); `_` and `\` are
@@ -181,6 +316,8 @@ fn value(s: &Side, ty: Option<Kind>, mode: Mode) -> Result<SimpleExpr> {
     match s {
         Side::Col(_, _, true) => Ok(E::cust(MASKED_EMAIL_SQL)),
         Side::Col(name, _, false) => Ok(E::col(Alias::new(name.clone())).into()),
+        // `operand_sql` renders a nested path; it never reaches here alone.
+        Side::Nested { .. } => Err(err("a comparison needs a field")),
         Side::Auth(r) => Ok(E::cust(auth_sql(r))),
         Side::Now => Ok(E::cust("now()")),
         Side::Lit(l) => literal(
@@ -290,6 +427,54 @@ mod tests {
         let e = compile(&coll(), &parse(src)?, Mode::Bind)?;
         let (sql, values) = Query::select().expr(e).build(PostgresQueryBuilder);
         Ok((sql.trim_start_matches("SELECT ").to_owned(), values.0.len()))
+    }
+
+    /// `posts.user` → `users`, `users.profile` → `profiles`, `posts.tags` a list.
+    fn nested_schema() -> Schema {
+        let mut posts = coll();
+        let mut users = Collection::new("users", CollectionType::Base).unwrap();
+        let mut profiles = Collection::new("profiles", CollectionType::Base).unwrap();
+        profiles.fields = vec![Field::new("city", FieldType::Text).unwrap()];
+        let mut profile = Field::new("profile", FieldType::Relation).unwrap();
+        profile.options = json!({"collectionName": "profiles"});
+        users.fields = vec![Field::new("name", FieldType::Text).unwrap(), profile];
+        let mut user = Field::new("user", FieldType::Relation).unwrap();
+        user.options = json!({"collectionName": "users"});
+        let mut tags = Field::new("tags", FieldType::Relation).unwrap();
+        tags.options = json!({"collectionName": "users", "maxSelect": 3});
+        posts.fields.push(user);
+        posts.fields.push(tags);
+        Schema::of(vec![posts, users, profiles])
+    }
+
+    fn nested_sql(src: &str) -> String {
+        let s = nested_schema();
+        let c = s.get("posts").unwrap();
+        let e = compile_in(c, &parse(src).unwrap(), &s, Mode::Bind).unwrap();
+        Query::select().expr(e).build(PostgresQueryBuilder).0
+    }
+
+    #[test]
+    fn a_dotted_field_reads_the_related_record() {
+        let sql = nested_sql("user.name = 'ann'");
+        assert!(sql.contains(r#"EXISTS"#), "{sql}");
+        assert!(sql.contains(r#"FROM "users" AS "_x1""#), "{sql}");
+        assert!(sql.contains(r#"_x1."id" = "posts"."user""#), "{sql}");
+        assert!(sql.contains(r#"_x1."name""#), "{sql}");
+
+        // Two relations deep, and a list of ids.
+        let sql = nested_sql("user.profile.city = 'x'");
+        assert!(sql.contains(r#"FROM "profiles" AS "_x2""#), "{sql}");
+        assert!(sql.contains(r#"_x2."id" = "_x1"."profile""#), "{sql}");
+        let sql = nested_sql("tags.name = 'x'");
+        assert!(sql.contains(r#"_x1."id" = any("posts"."tags")"#), "{sql}");
+    }
+
+    #[test]
+    fn a_dotted_field_is_rejected_without_the_schema() {
+        let e = parse("user.name = 'x'").unwrap();
+        let err = compile(&coll(), &e, Mode::Bind).unwrap_err().to_string();
+        assert!(err.contains("nested field"), "{err}");
     }
 
     #[test]

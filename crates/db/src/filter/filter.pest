@@ -23,6 +23,6 @@ number     = @{ "-"? ~ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? ~ !ident_char }
 boolean    = @{ ("true" | "false") ~ !ident_char }
 null       = @{ "null" ~ !ident_char }
 macro_     = @{ "@" ~ ident ~ ("." ~ ident)* }
-field      = @{ ident }
+field      = @{ ident ~ ("." ~ ident)* }
 ident      = @{ ( ASCII_ALPHA | "_" ) ~ ident_char* }
 ident_char = _{ ASCII_ALPHANUMERIC | "_" }
