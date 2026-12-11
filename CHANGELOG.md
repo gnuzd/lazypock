@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.1](https://github.com/gnuzd/lazypock/compare/v0.31.0...v0.31.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* bind the HTTP listener to the configured address ([e798f81](https://github.com/gnuzd/lazypock/commit/e798f81d4d1f2bbe202b849dcbdc76f0f4316aab))
+
 ## [0.31.0](https://github.com/gnuzd/lazypock/compare/v0.30.0...v0.31.0) (2026-12-11)
 
 
