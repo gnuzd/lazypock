@@ -43,7 +43,7 @@ fn rules(text: Value) -> Rules {
 
 #[tokio::test]
 async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
-    let _serial = serial();
+    let _serial = serial().await;
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -620,7 +620,7 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
 
 #[tokio::test]
 async fn a_mailed_code_signs_a_user_in_without_a_password() {
-    let _serial = serial();
+    let _serial = serial().await;
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -751,7 +751,7 @@ async fn a_mailed_code_signs_a_user_in_without_a_password() {
 
 #[tokio::test]
 async fn a_second_factor_stands_between_the_password_and_the_session() {
-    let _serial = serial();
+    let _serial = serial().await;
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -989,7 +989,7 @@ async fn a_second_factor_stands_between_the_password_and_the_session() {
 
 #[tokio::test]
 async fn an_oauth2_sign_in_starts_with_a_state_and_a_pkce_challenge() {
-    let _serial = serial();
+    let _serial = serial().await;
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -1182,11 +1182,11 @@ async fn sign_in(app: &Router, email: &str, password: &str) -> Answer {
 }
 
 /// The tests share one database, and each starts by dropping `public`. Run them one
-/// at a time even when the harness is parallel: a poisoned lock (a failed test) is
-/// taken over rather than turned into a second failure.
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+/// at a time even when the harness is parallel; `tokio`'s mutex because the guard is
+/// held across every await in the test.
+async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    LOCK.lock().await
 }
 
 struct Answer {
