@@ -6,7 +6,9 @@ use lazypock_grpc::{StudioSvc, pb::studio_server::StudioServer};
 use tonic::transport::Server;
 
 pub async fn run(config: Config) -> Result<()> {
-    let addr = config.client_addr();
+    // `client_addr` is the loopback form, for probes and logs; binding it would
+    // leave the API unreachable from outside the container.
+    let addr = config.listen_addr;
     let grpc_addr = config.grpc_addr;
 
     let auth = Auth::load(config.state_file.clone())?;
