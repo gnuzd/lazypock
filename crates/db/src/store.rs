@@ -42,7 +42,7 @@ impl SchemaStore {
         Ok(self.cache.reload(&**conn).await?.len())
     }
 
-    /// Start cross-node invalidation. Keep the returned watcher alive.
+    // Start cross-node invalidation. Keep the returned watcher alive.
     // pub fn watch(&self, on_status: Option<StatusHook>) -> SchemaWatcher {
     //     watch_schema(self.cache.clone(), self.db.clone(), on_status)
     // }

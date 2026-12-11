@@ -169,8 +169,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     author.is_unique = true;
     author.options = json!({"help": "who wrote it", "indexed": true});
     let changed = store.update_field(&notes_ident, &author).await.unwrap();
-    assert_eq!(changed.required, true);
-    assert_eq!(changed.is_unique, true);
+    assert!(changed.required);
+    assert!(changed.is_unique);
 
     let conn = db.conn().await.unwrap();
     let nullable: String = conn

@@ -294,11 +294,11 @@ impl Auth {
         let json = serde_json::to_vec_pretty(&inner.saved)
             .map_err(|error| Error::Internal(format!("auth state: {error}")))?;
         let tmp = self.path.with_extension("json.tmp");
-        if let Some(dir) = tmp.parent() {
-            if !dir.as_os_str().is_empty() {
-                fs::create_dir_all(dir)
-                    .map_err(|error| Error::Internal(format!("{}: {error}", dir.display())))?;
-            }
+        if let Some(dir) = tmp.parent()
+            && !dir.as_os_str().is_empty()
+        {
+            fs::create_dir_all(dir)
+                .map_err(|error| Error::Internal(format!("{}: {error}", dir.display())))?;
         }
         fs::write(&tmp, &json)
             .map_err(|error| Error::Internal(format!("{}: {error}", tmp.display())))?;

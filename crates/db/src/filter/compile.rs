@@ -214,10 +214,10 @@ fn compare(
     };
 
     // Two nested sides share one `exists`, so they must name the same relation.
-    if let (Side::Nested { steps: a, .. }, Side::Nested { steps: b, .. }) = (&ls, &rs) {
-        if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.field != y.field) {
-            return Err(err("cannot compare fields of two different relations"));
-        }
+    if let (Side::Nested { steps: a, .. }, Side::Nested { steps: b, .. }) = (&ls, &rs)
+        && (a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.field != y.field))
+    {
+        return Err(err("cannot compare fields of two different relations"));
     }
     Ok(match (&ls, &rs) {
         (Side::Nested { .. }, Side::Nested { .. }) => wrap_nested(c, &ls, cmp),

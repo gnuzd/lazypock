@@ -104,16 +104,16 @@ pub fn run(source: &str, event: Event, payload: &Value) -> Result<Run> {
     if source.trim().is_empty() {
         return Ok(Run::default());
     }
-    let runtime = Runtime::new().map_err(|e| failed(e))?;
+    let runtime = Runtime::new().map_err(failed)?;
     runtime.set_memory_limit(MEMORY);
     let deadline = Instant::now() + TIMEOUT;
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
 
-    let context = Context::full(&runtime).map_err(|e| failed(e))?;
+    let context = Context::full(&runtime).map_err(failed)?;
     context.with(|ctx| {
         ctx.globals()
             .set("__lazypock_event", payload.to_string())
-            .map_err(|e| failed(e))?;
+            .map_err(failed)?;
         let raw: String = ctx
             .eval(harness(source, event.function()))
             .map_err(|e| refused(&ctx, e))?;
@@ -123,8 +123,9 @@ pub fn run(source: &str, event: Event, payload: &Value) -> Result<Run> {
 
 /// The report the harness returns, read back into a [`Run`].
 fn parse(raw: &str, event: Event) -> Result<Run> {
-    let value: Value = serde_json::from_str(raw)
-        .map_err(|e| Error::Internal(format!("hooks: the runner wrote an unreadable report: {e}")))?;
+    let value: Value = serde_json::from_str(raw).map_err(|e| {
+        Error::Internal(format!("hooks: the runner wrote an unreadable report: {e}"))
+    })?;
     let logs = value
         .get("logs")
         .and_then(Value::as_array)
@@ -135,7 +136,11 @@ fn parse(raw: &str, event: Event) -> Result<Run> {
                 .collect()
         })
         .unwrap_or_default();
-    if !value.get("handled").and_then(Value::as_bool).unwrap_or(false) {
+    if !value
+        .get("handled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return Ok(Run {
             handled: false,
             output: None,
@@ -226,7 +231,8 @@ mod tests {
 
     #[test]
     fn a_hook_rewrites_the_record_it_was_given() {
-        let source = r#"exports.onRecordCreate = (e) => ({ ...e.record, slug: "x-" + e.record.id });"#;
+        let source =
+            r#"exports.onRecordCreate = (e) => ({ ...e.record, slug: "x-" + e.record.id });"#;
         let payload = create().payload("posts", json!({ "id": "7" }), json!({}));
         let run = call(source, create(), payload).unwrap();
         assert!(run.handled);
@@ -270,7 +276,10 @@ mod tests {
             json!({ "email": "a@b.c" }),
         );
         let run = call(source, create(), payload).unwrap();
-        assert_eq!(run.logs, vec!["record.create posts a@b.c string".to_string()]);
+        assert_eq!(
+            run.logs,
+            vec!["record.create posts a@b.c string".to_string()]
+        );
     }
 
     #[test]

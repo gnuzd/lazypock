@@ -150,7 +150,7 @@ async fn list(
     Query(query): Query<ListQuery>,
 ) -> ApiResult<axum::Json<serde_json::Value>> {
     let page = query.page.unwrap_or(1).max(1);
-    let per_page = query.per_page.unwrap_or(60).clamp(1, 200) as u32;
+    let per_page = query.per_page.unwrap_or(60).clamp(1, 200);
     if !allowed(&state, settings::file_rules(&state.db).await?.read, None).await? {
         return Err(Error::Forbidden("listing the library needs the file read rule".into()).into());
     }
@@ -212,7 +212,7 @@ async fn variant(
 async fn named(state: &AppState, name: &str, size: Option<&str>) -> Result<Payload, Error> {
     let row = stored::by_name(state, name).await?;
     if !row.record.is_empty() {
-        return Err(Error::NotFound(format!("no file {name:?}")).into());
+        return Err(Error::NotFound(format!("no file {name:?}")));
     }
     readable(state, &row, size).await
 }
@@ -231,7 +231,7 @@ async fn found(
 
 async fn readable(state: &AppState, row: &FileRow, size: Option<&str>) -> Result<Payload, Error> {
     if !stored::authorize(state, row, &context()).await? {
-        return Err(Error::NotFound(format!("no file {:?}", row.filename)).into());
+        return Err(Error::NotFound(format!("no file {:?}", row.filename)));
     }
     // A bucket with a public base URL or presigning hands out its own URL, so the
     // bytes never travel through this server.
@@ -249,7 +249,7 @@ async fn allowed(
     rule: Option<String>,
     name: Option<&str>,
 ) -> Result<bool, Error> {
-    Ok(files::rule_allows(&state.db, &context(), rule.as_deref(), name).await?)
+    files::rule_allows(&state.db, &context(), rule.as_deref(), name).await
 }
 
 /// Who is asking.

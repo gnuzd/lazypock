@@ -357,7 +357,7 @@ impl Studio for StudioSvc {
                 .iter()
                 .map(|c| c.as_ref().clone())
                 .collect();
-            items.sort_by(|a, b| a.name.to_string().cmp(&b.name.to_string()));
+            items.sort_by_key(|a| a.name.to_string());
             Ok(Response::new(pb::ListCollectionsReply {
                 items: items.iter().map(collection_to_pb).collect(),
             }))

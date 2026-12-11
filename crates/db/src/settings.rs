@@ -280,7 +280,10 @@ mod tests {
 
     #[test]
     fn hooks_round_trip_and_run_nothing_unless_enabled() {
-        assert_eq!(HookSettings::from_value(&json!({})), HookSettings::default());
+        assert_eq!(
+            HookSettings::from_value(&json!({})),
+            HookSettings::default()
+        );
         // Source alone is not a deployment.
         let stored = HookSettings::from_value(&json!({ "source": "exports.onRecordCreate = 1" }));
         assert!(!stored.enabled);
@@ -302,7 +305,10 @@ mod tests {
             compiled: "exports.onRecordCreate = (e) => e.record".into(),
             enabled: true,
         };
-        assert_eq!(deployed.program(), Some("exports.onRecordCreate = (e) => e.record"));
+        assert_eq!(
+            deployed.program(),
+            Some("exports.onRecordCreate = (e) => e.record")
+        );
         // An enabled deployment with nothing in it is still nothing to run.
         let empty = HookSettings {
             source: "  ".into(),

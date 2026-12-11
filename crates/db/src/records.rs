@@ -282,10 +282,10 @@ fn valid_email(s: &str) -> bool {
 
 /// A select value must be one of `options.values`, when that list exists.
 fn allowed_value(f: &Field, name: &str, value: &str) -> Result<()> {
-    if let Some(allowed) = f.options.get("values").and_then(Value::as_array) {
-        if !allowed.iter().any(|a| a.as_str() == Some(value)) {
-            return Err(bad(format!("{name} is not one of the allowed values")));
-        }
+    if let Some(allowed) = f.options.get("values").and_then(Value::as_array)
+        && !allowed.iter().any(|a| a.as_str() == Some(value))
+    {
+        return Err(bad(format!("{name} is not one of the allowed values")));
     }
     Ok(())
 }
@@ -437,15 +437,15 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
                 return Err(bad(format!("{name} is required")));
             }
             let length = s.chars().count() as u64;
-            if let Some(min) = f.options.get("min").and_then(Value::as_u64) {
-                if length < min {
-                    return Err(bad(format!("{name} must be at least {min} characters")));
-                }
+            if let Some(min) = f.options.get("min").and_then(Value::as_u64)
+                && length < min
+            {
+                return Err(bad(format!("{name} must be at least {min} characters")));
             }
-            if let Some(max) = f.options.get("max").and_then(Value::as_u64) {
-                if length > max {
-                    return Err(bad(format!("{name} must be at most {max} characters")));
-                }
+            if let Some(max) = f.options.get("max").and_then(Value::as_u64)
+                && length > max
+            {
+                return Err(bad(format!("{name} must be at most {max} characters")));
             }
             check_pattern(f, name, s)?;
             s.to_string()
@@ -517,15 +517,15 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
         FieldType::Number => {
             let n = v.as_number().ok_or_else(|| wrong("a number"))?;
             let as_f64 = n.as_f64().unwrap_or(0.0);
-            if let Some(min) = f.options.get("min").and_then(Value::as_f64) {
-                if as_f64 < min {
-                    return Err(bad(format!("{name} must be at least {min}")));
-                }
+            if let Some(min) = f.options.get("min").and_then(Value::as_f64)
+                && as_f64 < min
+            {
+                return Err(bad(format!("{name} must be at least {min}")));
             }
-            if let Some(max) = f.options.get("max").and_then(Value::as_f64) {
-                if as_f64 > max {
-                    return Err(bad(format!("{name} must be at most {max}")));
-                }
+            if let Some(max) = f.options.get("max").and_then(Value::as_f64)
+                && as_f64 > max
+            {
+                return Err(bad(format!("{name} must be at most {max}")));
             }
             if crate::types::option_bool(&f.options, "onlyInt") {
                 match n.as_i64() {
@@ -550,15 +550,15 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
             }
             // ISO-8601 prefixes sort lexicographically, so no date parser is needed.
             let at = |value: &str| value.chars().take(19).collect::<String>();
-            if let Some(min) = option_string(f, "min") {
-                if at(s) < at(min) {
-                    return Err(bad(format!("{name} must be on or after {min}")));
-                }
+            if let Some(min) = option_string(f, "min")
+                && at(s) < at(min)
+            {
+                return Err(bad(format!("{name} must be on or after {min}")));
             }
-            if let Some(max) = option_string(f, "max") {
-                if at(s) > at(max) {
-                    return Err(bad(format!("{name} must be on or before {max}")));
-                }
+            if let Some(max) = option_string(f, "max")
+                && at(s) > at(max)
+            {
+                return Err(bad(format!("{name} must be on or before {max}")));
             }
             s.to_string()
         }
@@ -566,10 +566,10 @@ fn field_text(f: &Field, v: &Value) -> Result<Option<String>> {
         FieldType::GeoPoint => geo_point(name, v)?,
         FieldType::Json => {
             let s = v.to_string();
-            if let Some(max) = f.options.get("maxSize").and_then(Value::as_u64) {
-                if s.len() as u64 > max {
-                    return Err(bad(format!("{name} must be at most {max} bytes")));
-                }
+            if let Some(max) = f.options.get("maxSize").and_then(Value::as_u64)
+                && s.len() as u64 > max
+            {
+                return Err(bad(format!("{name} must be at most {max} bytes")));
             }
             s
         }

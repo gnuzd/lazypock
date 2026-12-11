@@ -64,5 +64,5 @@ pub(crate) async fn query_values<C: GenericClient>(
     values: &Values,
 ) -> Result<Vec<Row>> {
     let params = Params::from_values(values)?;
-    Ok(client.query_typed(sql, &params.as_typed()).await.pg()?)
+    client.query_typed(sql, &params.as_typed()).await.pg()
 }

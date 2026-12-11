@@ -92,7 +92,7 @@ pub async fn library(
     per_page: u32,
     offset: u32,
 ) -> Result<(Vec<FileRow>, u64), Error> {
-    Ok(files::library(&state.db, per_page, offset).await?)
+    files::library(&state.db, per_page, offset).await
 }
 
 /// A library file by name, or `NotFound`.
@@ -126,9 +126,8 @@ pub async fn authorize(
 ) -> Result<bool, Error> {
     if row.record.is_empty() {
         let rules = settings::file_rules(&state.db).await?;
-        return Ok(
-            files::rule_allows(&state.db, ctx, rules.read.as_deref(), Some(&row.filename)).await?,
-        );
+        return files::rule_allows(&state.db, ctx, rules.read.as_deref(), Some(&row.filename))
+            .await;
     }
     let Some(collection) = state.schemas.get(&row.collection) else {
         return Ok(false);
@@ -245,10 +244,10 @@ pub async fn read(
     };
     let (width, height) = parse_size(size)?;
 
-    if let Some(key) = row.variants.get(size).and_then(|v| v.as_str()) {
-        if let Ok(bytes) = state.files.read(key).await {
-            return Ok(("image/webp".into(), bytes));
-        }
+    if let Some(key) = row.variants.get(size).and_then(|v| v.as_str())
+        && let Ok(bytes) = state.files.read(key).await
+    {
+        return Ok(("image/webp".into(), bytes));
     }
 
     let source = state.files.read(&row.storage_path).await?;
