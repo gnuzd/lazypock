@@ -1,0 +1,66 @@
+---
+title: Lazypock
+description: A small backend for apps — collections, rules, records, files and realtime on Postgres, with a desktop Studio.
+template: splash
+hero:
+  tagline: Define collections and their access rules, then read and write records and files over HTTP. Postgres underneath, a Rust binary in front, and a Tauri desktop app for administration.
+  actions:
+    - text: Get started
+      link: /getting-started/
+      icon: right-arrow
+    - text: REST API
+      link: /rest-api/
+      icon: document
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## What you get
+
+<CardGrid stagger>
+  <Card title="Collections & rules" icon="setting">
+    `base` and `auth` collections with typed fields. Each operation (list, view,
+    create, update, delete) has a filter expression that becomes a Postgres RLS
+    policy — the database enforces it, not the handler.
+  </Card>
+  <Card title="Records REST API" icon="rocket">
+    Paginated list with `filter`, `sort`, `fields` and `expand`, plus get, create,
+    update and delete. Responses always use the same `{code, message, data}`
+    envelope.
+  </Card>
+  <Card title="End-user auth" icon="approve-check">
+    Email + password sign-up, sign-in, refresh, sign-out, verification and
+    password reset. Opaque session tokens, stored as SHA-256, sent as a bearer
+    token or an HttpOnly cookie.
+  </Card>
+  <Card title="Realtime" icon="random">
+    Server-sent events from `GET /api/realtime`. A write tagged with
+    `X-Connection-Id` is skipped on that connection's own stream and delivered to
+    every other one.
+  </Card>
+  <Card title="Files" icon="picture">
+    Upload to the media library or to a record field, serve with record rules,
+    and get fitted WebP variants from a `400x400` URL suffix. Local disk or an
+    S3-compatible bucket.
+  </Card>
+  <Card title="Record hooks" icon="puzzle">
+    One JavaScript program per project, run in a QuickJS sandbox on every create,
+    update and delete. It may rewrite the record or throw to refuse the write.
+  </Card>
+  <Card title="Studio" icon="laptop">
+    A Tauri desktop app for collections, records, files, hooks, logs, crons,
+    backups and server settings. It talks to the server's gRPC port, not to the
+    REST API.
+  </Card>
+  <Card title="Migrations at startup" icon="document">
+    Numbered SQL files applied once when the server starts. No separate migrate
+    step, no version table to babysit.
+  </Card>
+</CardGrid>
+
+## Not built yet
+
+View collections, OAuth2 sign-in, email change, custom HTTP headers on cron jobs,
+multi-node job locking, and a browser-based admin UI. The Studio's SQL console is a
+placeholder.
