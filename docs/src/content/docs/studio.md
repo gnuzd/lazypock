@@ -14,6 +14,8 @@ studio (Tauri, Rust)  ──gRPC + Ed25519 signed nonce──▶  lazypock :7700
      └── SvelteKit UI (invoke(), no HTTP client)
 ```
 
+![The Studio at launch: recent servers on one side, add a project on the other](/studio/studio-projects.jpg)
+
 ## Install it
 
 The release page carries the built installers: `.dmg` for macOS, the `.msi`/`.exe`
@@ -66,6 +68,8 @@ The schema editor. Create a collection, pick `base` or `auth`, then add fields:
 `text`, `editor`, `email`, `url`, `number`, `bool`, `date`, `select`, `file`,
 `relation`, `json`, `geoPoint`, `autodate` and `password`.
 
+![A collection's fields, with realtime and the rules tab behind](/studio/studio-collection.jpg)
+
 Field options cover the common cases — required, unique, hidden, a select's values,
 `maxSelect`, `onlyInt`, a relation's target collection. `id`, `created` and
 `updated` are system fields and cannot be removed. A collection is limited to 100
@@ -80,6 +84,8 @@ column is rejected in the editor.
 There is no undo: deleting a collection drops its table.
 
 ### Records
+
+![Records in a paginated table, filtered with the API's own syntax](/studio/studio-records.jpg)
 
 A paginated table with an inline editor for each field type. Relations and files get
 a picker; JSON gets a code editor. Filters and sorts are typed in the same grammar
