@@ -36,6 +36,11 @@ impl SchemaStore {
         self.cache.get(name)
     }
 
+    /// By `_collections.id`, for a caller that stored the id (an OAuth2 flow).
+    pub fn get_by_id(&self, id: &str) -> Option<Arc<Collection>> {
+        self.cache.snapshot().get_by_id(id).cloned()
+    }
+
     /// Initial load. Call at startup and let it fail the boot.
     pub async fn reload(&self) -> Result<usize> {
         let conn = self.db.conn().await?;

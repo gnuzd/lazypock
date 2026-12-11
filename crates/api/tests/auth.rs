@@ -26,7 +26,7 @@ use lazypock_db::auth as db_auth;
 use lazypock_db::pool::{Db, DbOptions};
 use lazypock_db::{
     Collection, CollectionType, Field, FieldType, Ident, RequestContext, Rules, SchemaStore,
-    migrate, records,
+    migrate, records, settings,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -43,6 +43,7 @@ fn rules(text: Value) -> Rules {
 
 #[tokio::test]
 async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
+    let _serial = serial();
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -619,6 +620,7 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
 
 #[tokio::test]
 async fn a_mailed_code_signs_a_user_in_without_a_password() {
+    let _serial = serial();
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -749,6 +751,7 @@ async fn a_mailed_code_signs_a_user_in_without_a_password() {
 
 #[tokio::test]
 async fn a_second_factor_stands_between_the_password_and_the_session() {
+    let _serial = serial();
     let db = match Db::connect(&url(), &DbOptions::default()).await {
         Ok(db) => db,
         Err(e) => {
@@ -984,6 +987,148 @@ async fn a_second_factor_stands_between_the_password_and_the_session() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[tokio::test]
+async fn an_oauth2_sign_in_starts_with_a_state_and_a_pkce_challenge() {
+    let _serial = serial();
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+
+    let schemas = SchemaStore::new(db.clone());
+    let users = Collection::new("users", CollectionType::Auth).unwrap();
+    schemas.create(&users).await.unwrap();
+
+    let mut providers = std::collections::BTreeMap::new();
+    providers.insert(
+        "google".to_string(),
+        settings::ProviderSettings {
+            client_id: "client-abc".into(),
+            client_secret: "shh".into(),
+        },
+    );
+    settings::set_oauth2(&db, &settings::Oauth2Settings { providers })
+        .await
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lazypock-api-oauth-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    state.cors.set(vec!["https://app.test".into()]);
+    let app = router(&state.cors).with_state(state);
+
+    // An unknown provider, and an origin the CORS list does not allow, are refused
+    // before anything is stored.
+    let unknown = call(
+        &app,
+        "GET",
+        "/api/collections/users/auth-oauth2/gitlab?redirect=https%3A%2F%2Fapp.test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    let elsewhere = call(
+        &app,
+        "GET",
+        "/api/collections/users/auth-oauth2/google?redirect=https%3A%2F%2Fevil.test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(elsewhere.status, StatusCode::BAD_REQUEST);
+
+    let started = call(
+        &app,
+        "GET",
+        "/api/collections/users/auth-oauth2/google?redirect=https%3A%2F%2Fapp.test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(started.status, StatusCode::FOUND);
+    let location = started.location.clone().unwrap();
+    assert!(
+        location.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
+        "{location}"
+    );
+    assert!(location.contains("client_id=client-abc"), "{location}");
+    assert!(
+        location.contains("code_challenge_method=S256"),
+        "{location}"
+    );
+    assert!(
+        location.contains(
+            "redirect_uri=http%3A%2F%2F127.0.0.1%3A8000%2Fapi%2Foauth2%2Fgoogle%2Fcallback"
+        ),
+        "{location}"
+    );
+    // The verifier stays on the server; only its challenge goes out.
+    assert!(!location.contains("verifier"), "{location}");
+    let state_token = location
+        .split("state=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+    assert_eq!(state_token.len(), 64);
+
+    // The callback spends that state once; an unknown one lands nowhere.
+    let expired = call(
+        &app,
+        "GET",
+        "/api/oauth2/google/callback?state=nope&code=x",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(expired.status, StatusCode::BAD_REQUEST);
+
+    // A provider error is carried back to the app origin in the fragment.
+    let refused = call(
+        &app,
+        "GET",
+        &format!("/api/oauth2/google/callback?state={state_token}&error=access_denied"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::FOUND);
+    let location = refused.location.clone().unwrap();
+    assert!(
+        location.starts_with("https://app.test#error=access_denied"),
+        "{location}"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// TOTP, written out again here: RFC 6238 with SHA-1, six digits. Deliberately not
 /// calling `auth::totp`, so the test is not the implementation agreeing with itself.
 fn code(secret: &str, offset_steps: i64) -> String {
@@ -1036,10 +1181,19 @@ async fn sign_in(app: &Router, email: &str, password: &str) -> Answer {
     .await
 }
 
+/// The tests share one database, and each starts by dropping `public`. Run them one
+/// at a time even when the harness is parallel: a poisoned lock (a failed test) is
+/// taken over rather than turned into a second failure.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Answer {
     status: StatusCode,
     body: Value,
     cookie: Option<String>,
+    location: Option<String>,
 }
 
 async fn call(
@@ -1064,6 +1218,11 @@ async fn call(
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let cookie = cookie(response.headers());
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
@@ -1071,6 +1230,7 @@ async fn call(
         status,
         body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         cookie,
+        location,
     }
 }
 

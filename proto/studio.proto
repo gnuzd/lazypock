@@ -27,6 +27,8 @@ service Studio {
   rpc SetFileRules(SetFileRulesRequest) returns (FileRules);
   rpc GetMailSettings(GetMailSettingsRequest) returns (MailSettings);
   rpc SetMailSettings(SetMailSettingsRequest) returns (MailSettings);
+  rpc GetOauth2(GetOauth2Request) returns (Oauth2Settings);
+  rpc SetOauth2(SetOauth2Request) returns (Oauth2Settings);
   rpc ListLogs(ListLogsRequest) returns (LogsPage);
   rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
   rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
@@ -495,6 +497,27 @@ message SetMailSettingsRequest {
   string password = 2;
 }
 
+
+/// One provider an app can sign in with. The endpoints are fixed in the server;
+/// a registration supplies the id and the secret.
+message Oauth2Provider {
+  /// `google` or `github`.
+  string name = 1;
+  string client_id = 2;
+  /// Written but never read back; `has_client_secret` says whether one is stored.
+  string client_secret = 3;
+  bool has_client_secret = 4;
+}
+
+message Oauth2Settings {
+  repeated Oauth2Provider providers = 1;
+}
+
+message GetOauth2Request {}
+
+message SetOauth2Request {
+  repeated Oauth2Provider providers = 1;
+}
 
 message ExportBackupRequest {}
 

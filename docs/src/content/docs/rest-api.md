@@ -162,6 +162,35 @@ sign-in code`. Attempts are counted per IP (`30` per 15 minutes), since the code
 alone names the account. An account with a confirmed second factor gets the
 `mfaToken` challenge here too, exactly as it does for a password.
 
+### OAuth2
+
+```http
+GET /api/collections/users/auth-oauth2/google?redirect=https://app.example.com
+```
+
+Sends the browser to the provider's consent screen. `redirect` must be an origin the
+CORS setting allows — it is where the session is going to be handed out, so the same
+list decides both. `google` and `github` are the known providers; each needs a client
+id and secret in the Studio first, and the provider's app registration must list
+`{server}/api/oauth2/{provider}/callback` as its redirect URI.
+
+The provider sends the browser back to that callback, and the server sends it on to
+`redirect` with the outcome in the **fragment** — never in the query, never in the
+`Location` that a log would keep:
+
+| Fragment | Meaning |
+| --- | --- |
+| `#auth=lzu_…` | a session token, the same one `auth-with-password` answers |
+| `#mfa=lzu_…` | the account has a second factor: spend it with `auth-with-mfa` |
+| `#error=…` | percent-encoded reason, e.g. `access_denied` |
+
+The flow is authorization-code with PKCE; the `state` and its verifier live in
+`_auth_origins` between the two requests and are spent on the way back. An account is
+found by its link in `_external_auths` first, then by email — so the address the
+provider vouches for must be verified, and a provider that shares none gets a `400`
+rather than an account without an email. A first sign-in creates the record with no
+password: the provider is the credential until one is set.
+
 ### Second factor
 
 A TOTP app (`otpauth://` URI) plus ten single-use recovery codes, per account. The

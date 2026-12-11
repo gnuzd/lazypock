@@ -16,10 +16,15 @@ SvelteKit) talks to the same server over gRPC for administration.
   it, and an anonymous request stays anonymous.
 - **End-user auth** — email + password sign-up, sign-in, refresh, sign-out and
   session (`/api/collections/{c}/auth-*`), plus verification and password-reset
-  tokens mailed to the address. Sessions are opaque tokens, stored as SHA-256, sent
-  as a bearer token or an `HttpOnly` cookie. Per collection, `allowSignup` and
-  `allowPasswordReset` in its options close those two doors (both on unless set to
-  `false`); Studio has a switch for each under Fields.
+  tokens mailed to the address. A mailed one-time code can stand in for the password
+  (`auth-request-otp` / `auth-with-otp`), and an account can add a second factor — a
+  TOTP app with ten single-use recovery codes (`auth-mfa-*`) — before which the first
+  factor buys a five-minute challenge, not a session. Google and GitHub can sign users
+  in instead (`auth-oauth2/{provider}`), with the session handed back in the URL
+  fragment. Sessions are opaque tokens, stored as SHA-256, sent as a bearer token or an
+  `HttpOnly` cookie. Per collection, `allowSignup` and `allowPasswordReset` in its
+  options close those two doors (both on unless set to `false`); Studio has a switch
+  for each under Fields.
 - **Realtime** — server-sent change events over `GET /api/realtime`. A write may
   carry `X-Connection-Id`; that connection's own stream skips its changes while
   another device receives them. Disable a collection with `options.realtime:
@@ -35,8 +40,7 @@ SvelteKit) talks to the same server over gRPC for administration.
   nonces and short-lived sessions.
 - **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
 
-Not implemented yet: view collections, OAuth2 sign-in, email change,
-remote file storage, a browser-based admin UI.
+Not implemented yet: view collections, email change, a browser-based admin UI.
 
 ## Architecture
 

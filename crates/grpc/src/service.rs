@@ -99,6 +99,22 @@ fn mail_settings(settings: settings::MailSettings) -> pb::MailSettings {
     }
 }
 
+/// Sign-in providers as the studio sees them: the secret only as a flag.
+fn oauth2_settings(settings: settings::Oauth2Settings) -> pb::Oauth2Settings {
+    pb::Oauth2Settings {
+        providers: settings
+            .providers
+            .into_iter()
+            .map(|(name, provider)| pb::Oauth2Provider {
+                name,
+                client_id: provider.client_id,
+                client_secret: String::new(),
+                has_client_secret: !provider.client_secret.is_empty(),
+            })
+            .collect(),
+    }
+}
+
 /// A `_files` row as the studio sees it.
 fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
     pb::FileItem {
@@ -761,6 +777,47 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(mail_settings(settings)))
+        }
+        .await
+    }
+
+    async fn get_oauth2(
+        &self,
+        request: Request<pb::GetOauth2Request>,
+    ) -> Result<Response<pb::Oauth2Settings>, Status> {
+        async {
+            self.authorize(&request)?;
+            let settings = settings::oauth2(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(oauth2_settings(settings)))
+        }
+        .await
+    }
+
+    async fn set_oauth2(
+        &self,
+        request: Request<pb::SetOauth2Request>,
+    ) -> Result<Response<pb::Oauth2Settings>, Status> {
+        async {
+            self.authorize(&request)?;
+            let mut settings = settings::oauth2(&self.state.db).await.map_err(map_err)?;
+            for provider in request.into_inner().providers {
+                if !settings::OAUTH2_PROVIDERS.contains(&provider.name.as_str()) {
+                    return Err(Status::invalid_argument(format!(
+                        "unknown OAuth2 provider {:?}",
+                        provider.name
+                    )));
+                }
+                let stored = settings.providers.entry(provider.name).or_default();
+                stored.client_id = provider.client_id.trim().to_string();
+                // Empty keeps the stored secret, the same way the mail password does.
+                if !provider.client_secret.is_empty() {
+                    stored.client_secret = provider.client_secret;
+                }
+            }
+            settings::set_oauth2(&self.state.db, &settings)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(oauth2_settings(settings)))
         }
         .await
     }

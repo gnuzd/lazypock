@@ -19,6 +19,7 @@
 
 pub mod limit;
 pub mod mail;
+pub mod oauth2;
 pub mod password;
 pub mod session;
 pub mod totp;
@@ -53,6 +54,7 @@ const MFA_TTL_SECS: i64 = 5 * 60;
 const ISSUER: &str = "lazypock";
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
+    let r = r.merge(oauth2::config(Router::new()));
     r.route(
         "/api/collections/{collection}/auth-with-password",
         post(with_password),
@@ -222,6 +224,20 @@ async fn sign_in(
     ip: Option<&str>,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
+    let token = mint_session(state, c, id, ip, headers).await?;
+    let record = record(state, c, id).await?;
+    Ok(signed_in(state, &token, record, headers))
+}
+
+/// Mint the session and hand back its token, for a caller that answers with
+/// something other than this module's JSON (the OAuth2 callback redirects).
+async fn mint_session(
+    state: &AppState,
+    c: &Collection,
+    id: &str,
+    ip: Option<&str>,
+    headers: &HeaderMap,
+) -> ApiResult<String> {
     let token = session::token();
     db_auth::issue_session(
         &state.db,
@@ -234,9 +250,7 @@ async fn sign_in(
         user_agent(headers).as_deref(),
     )
     .await?;
-
-    let record = record(state, c, id).await?;
-    Ok(signed_in(state, &token, record, headers))
+    Ok(token)
 }
 
 /// Trade a live session for a fresh token in the same family.
@@ -346,7 +360,7 @@ async fn request_otp(
             db_auth::AUTH_OTP,
             &session::hash(&code),
             &email,
-            1,
+            CODE_TTL_SECS,
         )
         .await?;
         if let Err(e) = mail::send(
@@ -424,25 +438,33 @@ async fn after_first_factor(
     ip: Option<&str>,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
-    match db_mfa::get(&state.db, &c.id, id).await? {
-        Some(factor) if factor.confirmed => {
-            // A one-shot token that only `auth-with-mfa` can spend; it names the
-            // account, so the body does not have to name it again.
-            let token = session::token();
-            db_auth::issue_otp(
-                &state.db,
-                &c.id,
-                id,
-                db_auth::MFA,
-                &session::hash(&token),
-                "",
-                MFA_TTL_SECS,
-            )
-            .await?;
-            Ok(ok(json!({ "mfaToken": token, "mfaRequired": true })).into_response())
-        }
-        _ => sign_in(state, c, id, ip, headers).await,
+    match challenge(state, c, id).await? {
+        Some(token) => Ok(ok(json!({ "mfaToken": token, "mfaRequired": true })).into_response()),
+        None => sign_in(state, c, id, ip, headers).await,
     }
+}
+
+/// A one-shot token that only `auth-with-mfa` can spend, when the account has a
+/// confirmed second factor; it names the account, so the challenge body need not.
+async fn challenge(state: &AppState, c: &Collection, id: &str) -> ApiResult<Option<String>> {
+    let Some(factor) = db_mfa::get(&state.db, &c.id, id).await? else {
+        return Ok(None);
+    };
+    if !factor.confirmed {
+        return Ok(None);
+    }
+    let token = session::token();
+    db_auth::issue_otp(
+        &state.db,
+        &c.id,
+        id,
+        db_auth::MFA,
+        &session::hash(&token),
+        "",
+        MFA_TTL_SECS,
+    )
+    .await?;
+    Ok(Some(token))
 }
 
 #[derive(Deserialize)]

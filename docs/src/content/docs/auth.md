@@ -124,6 +124,22 @@ With SMTP off (the default), the token is written to the server log instead of b
 mailed — convenient in development, obviously not for production. Mail settings live
 in the Studio under Settings → Server → Mail.
 
+## OAuth2
+
+`auth-oauth2/{provider}` hands the browser to Google or GitHub and the callback hands
+it back to the app with the session in the URL fragment. That makes an external
+identity a first factor like a password: the second factor still applies.
+
+Accounts are matched by the `_external_auths` link first and by verified email second,
+so a provider account that shares no email is refused. A first sign-in creates the
+record without a password.
+
+The client id and secret per provider are set in the Studio (Server → Auth) and stored
+in the `oauth2` row of `_settings`; the secret is never sent back to a client. The app registration at the provider needs
+`{public server address}/api/oauth2/{provider}/callback` as its redirect URI: the
+server builds it from `Host` and `X-Forwarded-Proto`, so behind a proxy it must see
+the public host name.
+
 ## Second factor
 
 A confirmed second factor changes what the first one buys: the password or mailed

@@ -22,8 +22,8 @@ pub fn secret() -> String {
 
 /// What the QR code holds. `issuer` is the app's name, `account` the email.
 pub fn uri(issuer: &str, account: &str, secret: &str) -> String {
-    let issuer = percent(issuer);
-    let account = percent(account);
+    let issuer = encode_component(issuer);
+    let account = encode_component(account);
     format!(
         "otpauth://totp/{issuer}:{account}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits={DIGITS}&period={STEP}"
     )
@@ -117,9 +117,9 @@ fn unbase32(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Percent-encode what a URI label cannot hold. Emails and app names are all that
-/// reaches this.
-fn percent(text: &str) -> String {
+/// Percent-encode what a URI component cannot hold: a label, a query value, a
+/// fragment.
+pub fn encode_component(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         match byte {
