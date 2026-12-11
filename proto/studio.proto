@@ -12,6 +12,9 @@ service Studio {
   rpc Nonce(NonceRequest) returns (NonceReply);
   rpc Session(SessionRequest) returns (SessionReply);
   rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsReply);
+  /// The tables the server keeps for itself (`_settings`, `_files`, …): names,
+  /// columns and row counts, for a read-only look when something is off.
+  rpc ListSystemTables(ListSystemTablesRequest) returns (ListSystemTablesReply);
   rpc CreateCollection(CreateCollectionRequest) returns (Collection);
   rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
   rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
@@ -514,6 +517,23 @@ message Oauth2Settings {
 }
 
 message GetOauth2Request {}
+
+message ListSystemTablesRequest {}
+
+message SystemColumn {
+  string name = 1;
+  string type = 2;
+}
+
+message SystemTable {
+  string name = 1;
+  uint64 rows = 2;
+  repeated SystemColumn columns = 3;
+}
+
+message ListSystemTablesReply {
+  repeated SystemTable tables = 1;
+}
 
 message SetOauth2Request {
   repeated Oauth2Provider providers = 1;

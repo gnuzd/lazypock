@@ -8,7 +8,13 @@
     Server,
     Trash2,
   } from "@lucide/svelte";
-  import { api, type FileRules, type MailSettings } from "$lib/api";
+  import {
+    api,
+    type FileRules,
+    type MailSettings,
+    type Oauth2Provider,
+    type SystemTable,
+  } from "$lib/api";
   import ApiKeys from "$lib/components/ApiKeys.svelte";
   import Backup from "$lib/components/Backup.svelte";
   import Cron from "$lib/components/Cron.svelte";
@@ -28,6 +34,8 @@
   type ServerTab =
     | "general"
     | "mail"
+    | "auth"
+    | "system"
     | "storage"
     | "keys"
     | "backup"
@@ -37,10 +45,12 @@
   const SERVER_TABS: readonly [ServerTab, string][] = [
     ["general", "General"],
     ["mail", "Mail"],
+    ["auth", "Auth"],
     ["storage", "Storage"],
     ["keys", "API keys"],
     ["backup", "Import / Export"],
     ["cron", "Cron"],
+    ["system", "System"],
     ["sql", "SQL console"],
   ];
 
@@ -85,7 +95,60 @@
   // a number, and an empty password means "keep the stored one".
   let mailPort = $state("");
   let mailPassword = $state("");
+  // Sign-in providers: the two the server knows, in that order, whatever is stored.
+  let oauth2 = $state<Oauth2Provider[] | null>(null);
+  let systemTables = $state<SystemTable[] | null>(null);
   let saving = $state(false);
+
+  async function loadOauth2() {
+    if (!app.project) return;
+    try {
+      oauth2 = withKnownProviders(await api.oauth2(app.project.url));
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
+
+  /** The server only stores what it has been given; the form shows both rows. */
+  function withKnownProviders(settings: {
+    providers: Oauth2Provider[];
+  }): Oauth2Provider[] {
+    return ["google", "github"].map(
+      (name) =>
+        settings.providers.find((p) => p.name === name) ?? {
+          name,
+          clientId: "",
+          clientSecret: "",
+          hasClientSecret: false,
+        },
+    );
+  }
+
+  async function saveOauth2() {
+    if (!app.project || !oauth2) return;
+    saving = true;
+    try {
+      const saved = await api.saveOauth2(
+        app.project.url,
+        oauth2.map((p) => ({ ...p, clientId: p.clientId.trim() })),
+      );
+      oauth2 = withKnownProviders(saved);
+      toast.success("Sign-in providers saved.");
+    } catch (cause) {
+      toast.error(String(cause));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function loadSystemTables() {
+    if (!app.project || systemTables) return;
+    try {
+      systemTables = await api.systemTables(app.project.url);
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
 
   async function loadMail() {
     if (!app.project) return;
@@ -178,7 +241,13 @@
     if (app.settingsPane === "server" && app.project) {
       void loadRules();
       void loadMail();
+      void loadOauth2();
     }
+  });
+
+  // Read once, when the tab is first looked at: these change with every write.
+  $effect(() => {
+    if (serverTab === "system") void loadSystemTables();
   });
 
   async function copyKey() {
@@ -473,6 +542,105 @@
             {:else}
               <div class="px-5 py-5 text-[12px] text-muted-2">
                 Loading mail settings…
+              </div>
+            {/if}
+          </SettingsCard>
+        {:else if serverTab === "auth"}
+          <SettingsCard
+            title="Auth"
+            description="Let users sign in with Google or GitHub. A registration at the provider needs the callback URL shown under it."
+          >
+            {#snippet footer()}
+              <Button
+                disabled={saving || !oauth2}
+                onclick={() => void saveOauth2()}
+              >
+                {saving ? "Saving…" : "Save changes"}
+              </Button>
+            {/snippet}
+            {#if oauth2}
+              <div class="divide-y">
+                {#each oauth2 as provider (provider.name)}
+                  <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
+                    <label class="min-w-0">
+                      <span class="mb-1 block text-[11px] capitalize text-muted-2"
+                        >{provider.name} client ID</span
+                      >
+                      <Input
+                        bind:value={provider.clientId}
+                        placeholder={provider.name === "google"
+                          ? "…apps.googleusercontent.com"
+                          : "Iv1.…"}
+                      />
+                      <span class="mt-1 block text-[11px] text-muted-2">
+                        Empty turns the provider off.
+                      </span>
+                    </label>
+                    <label class="min-w-0">
+                      <span class="mb-1 block text-[11px] text-muted-2"
+                        >Client secret</span
+                      >
+                      <Input
+                        bind:value={provider.clientSecret}
+                        type="password"
+                        autocomplete="new-password"
+                        placeholder={provider.hasClientSecret
+                          ? "Stored — leave empty to keep"
+                          : ""}
+                      />
+                      <span class="mt-1 block break-all font-mono text-[11px] text-muted-2">
+                        {app.project?.url}/api/oauth2/{provider.name}/callback
+                      </span>
+                    </label>
+                  </div>
+                {/each}
+              </div>
+              <p class="border-t px-5 py-3.5 text-[12px] leading-5 text-muted-2">
+                A second factor (authenticator app) is set up per user, not here.
+                Mailed one-time codes use the Mail settings.
+              </p>
+            {:else}
+              <div class="px-5 py-5 text-[12px] text-muted-2">
+                Loading sign-in providers…
+              </div>
+            {/if}
+          </SettingsCard>
+        {:else if serverTab === "system"}
+          <SettingsCard
+            title="System tables"
+            description="What the server keeps for itself. Read-only: these are written by the server, and most have a settings page or an API of their own."
+          >
+            {#snippet footer()}
+              <Button
+                variant="ghost"
+                onclick={() => {
+                  systemTables = null;
+                  void loadSystemTables();
+                }}
+              >
+                <RefreshCw size={13} /> Refresh
+              </Button>
+            {/snippet}
+            {#if systemTables}
+              <div class="divide-y">
+                {#each systemTables as table (table.name)}
+                  <div class="px-5 py-3">
+                    <div class="flex items-baseline gap-2">
+                      <span class="font-mono text-[12px]">{table.name}</span>
+                      <span class="text-[11px] text-muted-2"
+                        >{table.rows.toLocaleString()}
+                        {table.rows === 1 ? "row" : "rows"}</span
+                      >
+                    </div>
+                    <p class="mt-1 break-all font-mono text-[11px] text-muted-2">
+                      {table.columns.map((c) => `${c.name} ${c.type}`).join(", ")}
+                    </p>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <div class="px-5 py-5 text-[12px] text-muted-2">
+                Loading system tables…
               </div>
             {/if}
           </SettingsCard>

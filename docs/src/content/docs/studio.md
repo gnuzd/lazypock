@@ -123,10 +123,12 @@ A project has one settings page with these tabs:
 | --- | --- |
 | General | Project name and admin URL (labels only), server version, setup state, REST API port, file access rules, realtime switch, CORS allowlist; the device's public key |
 | Mail | SMTP host, port, username, password, sender name and address; with SMTP off the token is logged instead of mailed |
+| Auth | Client id and secret for Google and GitHub sign-in, with the callback URL to register at the provider; an empty client id turns a provider off. Mailed codes are configured under Mail, the second factor is per user |
 | Storage | Local directory or S3-compatible bucket, with a Test button that writes, reads and removes one object |
 | API keys | Create and revoke keys for the SDK's schema read; the value is shown once |
 | Import / Export | Download a backup zip; import one, optionally deleting what the archive does not mention |
 | Cron | Scheduled SQL or HTTP jobs, their last status, and the next runs |
+| System | The tables the server keeps for itself (`_settings`, `_files`, `_otps`, …), their columns and row counts — read-only, for when a number looks wrong |
 | SQL console | Not built yet |
 
 ## Notes
