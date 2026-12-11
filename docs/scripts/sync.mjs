@@ -2,16 +2,32 @@
 //   - the palette from studio/src/app.css -> src/styles/theme.css
 //   - the SDK docs in lazypock-ts/docs      -> src/content/docs/sdk/
 // Both outputs are gitignored; this script is the only writer.
-import { readdir, rm, mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readdir, rm, mkdir, copyFile, readFile, writeFile, mkdtemp } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { dirname, join, extname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const docsDir = fileURLToPath(new URL('..', import.meta.url))
 const appCss = join(docsDir, '..', 'studio', 'src', 'app.css')
 // LAZYPOCK_SDK_DOCS points CI at a checkout of lazypock-ts (a separate repo).
-const sdkSrc = resolve(
+// Cloudflare Pages has neither, so fetch one there; if that fails too, the
+// placeholder page below is written instead of failing the site build.
+let sdkSrc = resolve(
   process.env.LAZYPOCK_SDK_DOCS ?? join(docsDir, '..', '..', 'lazypock-ts', 'docs')
 )
+if (!existsSync(sdkSrc)) {
+  try {
+    const clone = await mkdtemp(join(tmpdir(), 'lazypock-ts-'))
+    execFileSync('git', ['clone', '--depth', '1', '--quiet', 'https://github.com/gnuzd/lazypock-ts', clone], {
+      stdio: 'inherit',
+    })
+    sdkSrc = join(clone, 'docs')
+  } catch (error) {
+    console.warn(`sync: could not fetch lazypock-ts (${error.message}), leaving the placeholder`)
+  }
+}
 const sdkDest = join(docsDir, 'src', 'content', 'docs', 'sdk')
 const themeFile = join(docsDir, 'src', 'styles', 'theme.css')
 
