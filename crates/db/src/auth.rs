@@ -27,6 +27,8 @@ pub struct SessionRow {
 /// The token kinds `_otps.purpose` can hold.
 pub const VERIFICATION: &str = "verification";
 pub const PASSWORD_RESET: &str = "password_reset";
+/// A short sign-in code, mailed instead of a long token.
+pub const AUTH_OTP: &str = "auth_otp";
 
 /// Store a new session. `token_hash` is SHA-256 of the opaque token, hex.
 /// The arguments are all columns of one row; a builder struct would only rename them.
@@ -267,7 +269,7 @@ pub async fn confirm_verification(
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
     let tx = client.transaction().await.pg()?;
-    let Some(record_id) = take(&tx, c, VERIFICATION, token_hash, ttl_hours).await? else {
+    let Some(record_id) = take(&tx, c, VERIFICATION, token_hash, ttl_hours * 3600).await? else {
         return Ok(None);
     };
     let sql = format!(
@@ -293,7 +295,7 @@ pub async fn reset_password(
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
     let tx = client.transaction().await.pg()?;
-    let Some(record_id) = take(&tx, c, PASSWORD_RESET, token_hash, ttl_hours).await? else {
+    let Some(record_id) = take(&tx, c, PASSWORD_RESET, token_hash, ttl_hours * 3600).await? else {
         return Ok(None);
     };
     let sql = format!(
@@ -318,25 +320,38 @@ pub async fn reset_password(
     Ok(Some(record_id))
 }
 
+/// Spend a sign-in code, deleting it: one sign-in per code. `None` when it is
+/// unknown, expired, or another flow's.
+pub async fn take_sign_in_code(
+    db: &Db,
+    c: &Collection,
+    code_hash: &str,
+    ttl_secs: i64,
+) -> Result<Option<String>> {
+    let mut conn = db.conn().await?;
+    let client: &mut tokio_postgres::Client = &mut conn;
+    take(client, c, AUTH_OTP, code_hash, ttl_secs).await
+}
+
 /// `_otps` rows have no `expires_at`; a token's age is `now() - created`.
 async fn take<C: tokio_postgres::GenericClient>(
     client: &C,
     c: &Collection,
     purpose: &str,
     token_hash: &str,
-    ttl_hours: i64,
+    ttl_secs: i64,
 ) -> Result<Option<String>> {
     let rows = client
         .query_typed(
             "delete from _otps \
              where collection_ref = $1::text and purpose = $2::text and password_hash = $3::text \
-               and created > now() - $4::bigint * interval '1 hour' \
+               and created > now() - $4::bigint * interval '1 second' \
              returning record_ref::text",
             &[
                 typed!(c.id, TEXT),
                 typed!(purpose, TEXT),
                 typed!(token_hash, TEXT),
-                typed!(ttl_hours, INT8),
+                typed!(ttl_secs, INT8),
             ],
         )
         .await

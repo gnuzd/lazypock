@@ -110,8 +110,14 @@ spends itself on use.
 | --- | --- | --- |
 | verification | 24 hours | `auth-confirm-verification` |
 | password reset | 24 hours | `auth-confirm-password-reset` |
+| sign-in code | 15 minutes | `auth-with-otp` |
 
 A reset sets the new password and revokes **every** session of that account.
+
+A sign-in code is 12 hex characters, mailed by `auth-request-otp` in place of a
+password: `auth-with-otp` spends it and answers a session. It names the account, so
+the caller does not have to say which one — and the request route answers `204` for
+an unknown address too.
 
 With SMTP off (the default), the token is written to the server log instead of being
 mailed — convenient in development, obviously not for production. Mail settings live

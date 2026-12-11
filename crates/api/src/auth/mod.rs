@@ -1,4 +1,5 @@
-//! End-user auth: email + password, sessions, and the email-token flows.
+//! End-user auth: email + password or a mailed code, sessions, and the other
+//! email-token flows.
 //!
 //! This is deliberately *not* [`crate::device`], which authenticates the studio's
 //! enrolled key over a nonce signature. The two share nothing: a device token lives in
@@ -42,11 +43,21 @@ use crate::state::AppState;
 
 /// How long a verification or reset token stays good for.
 const OTP_TTL_HOURS: i64 = 24;
+/// How long a sign-in code stays good for: short, because it is typed off a screen.
+const CODE_TTL_SECS: i64 = 15 * 60;
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route(
         "/api/collections/{collection}/auth-with-password",
         post(with_password),
+    )
+    .route(
+        "/api/collections/{collection}/auth-request-otp",
+        post(request_otp),
+    )
+    .route(
+        "/api/collections/{collection}/auth-with-otp",
+        post(with_otp),
     )
     .route("/api/collections/{collection}/auth-refresh", post(refresh))
     .route(
@@ -178,21 +189,32 @@ async fn with_password(
     };
     state.limits.forgive(&identity);
 
+    sign_in(&state, &c, &id, ip.as_deref(), &headers).await
+}
+
+/// Mint a session and answer with the token, the record, and the cookie.
+async fn sign_in(
+    state: &AppState,
+    c: &Collection,
+    id: &str,
+    ip: Option<&str>,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
     let token = session::token();
     db_auth::issue_session(
         &state.db,
         &c.id,
-        &id,
+        id,
         &session::hash(&token),
         &session::family(),
         ttl(&state.config.auth),
-        ip.as_deref(),
-        user_agent(&headers).as_deref(),
+        ip,
+        user_agent(headers).as_deref(),
     )
     .await?;
 
-    let record = record(&state, &c, &id).await?;
-    Ok(signed_in(&state, &token, record, &headers))
+    let record = record(state, c, id).await?;
+    Ok(signed_in(state, &token, record, headers))
 }
 
 /// Trade a live session for a fresh token in the same family.
@@ -258,6 +280,107 @@ fn own_account<'a>(caller: &'a Caller, c: &Collection) -> ApiResult<&'a User> {
         Some(user) if user.collection.id == c.id => Ok(user),
         _ => Err(Error::Unauthorized("sign in to this collection first".into()).into()),
     }
+}
+
+#[derive(Deserialize)]
+struct OtpSignIn {
+    #[serde(default)]
+    email: String,
+    code: String,
+}
+
+/// Mail a sign-in code. The answer never says whether the address exists: 204 either
+/// way, so this cannot be used to enumerate accounts.
+async fn request_otp(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<EmailBody>,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    let email = body.email.trim().to_string();
+    if email.is_empty() {
+        return Err(Error::BadRequest("an email is required".into()).into());
+    }
+    let ip = session::client_ip(&headers);
+    if let Err(retry) = state.limits.check(&email, ip.as_deref()) {
+        return Ok(too_many_requests(
+            retry,
+            "too many sign-in codes; try again later",
+        ));
+    }
+
+    let found = {
+        let conn = state.db.conn().await?;
+        db_auth::find_by_email(&**conn, &c, &email).await?
+    };
+    if let Some((id, _)) = found {
+        let code = session::code();
+        // `issue_otp` takes hours, for its sweep; the row is spent by `CODE_TTL_SECS`.
+        db_auth::issue_otp(
+            &state.db,
+            &c.id,
+            &id,
+            db_auth::AUTH_OTP,
+            &session::hash(&code),
+            &email,
+            1,
+        )
+        .await?;
+        if let Err(e) = mail::send(
+            &state.db,
+            &email,
+            "Your sign-in code",
+            format!(
+                "Your sign-in code is {code}\nIt expires in {} minutes.",
+                CODE_TTL_SECS / 60
+            ),
+        )
+        .await
+        {
+            // The caller learns nothing; the operator must.
+            tracing::error!(error = %e, "could not mail a sign-in code");
+        }
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Spend a sign-in code. The code is the proof, so no password is asked for. Attempts
+/// are counted per caller address rather than per email: the code alone names the
+/// account, so there is no email to key on.
+async fn with_otp(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<OtpSignIn>,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    let ip = session::client_ip(&headers);
+    let key = ip.clone().unwrap_or_default();
+    if let Err(retry) = state.limits.check(&key, ip.as_deref()) {
+        return Ok(too_many_requests(
+            retry,
+            "too many sign-in attempts; try again later",
+        ));
+    }
+
+    // Typed off a screen: ignore case, spaces and dashes.
+    let code: String = body
+        .code
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let taken =
+        db_auth::take_sign_in_code(&state.db, &c, &session::hash(&code), CODE_TTL_SECS).await?;
+    let Some(id) = taken else {
+        return Err(Error::Unauthorized("invalid or expired sign-in code".into()).into());
+    };
+
+    if !body.email.trim().is_empty() {
+        state.limits.forgive(body.email.trim());
+    }
+    sign_in(&state, &c, &id, ip.as_deref(), &headers).await
 }
 
 #[derive(Deserialize)]

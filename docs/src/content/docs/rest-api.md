@@ -101,6 +101,8 @@ All routes are scoped to one `auth` collection.
 
 ```http
 POST /api/collections/{c}/auth-with-password
+POST /api/collections/{c}/auth-request-otp
+POST /api/collections/{c}/auth-with-otp
 POST /api/collections/{c}/auth-refresh
 POST /api/collections/{c}/auth-sign-out
 GET  /api/collections/{c}/auth-session
@@ -128,6 +130,31 @@ Sign-in is rate limited per email and per IP: `10` attempts per 15 minutes for o
 email, `30` per IP; the over-limit answer is `429` with `Retry-After`.
 
 Sign-up is a plain record `POST` with a `password` field.
+
+### Sign in with a code
+
+```http
+POST /api/collections/users/auth-request-otp
+Content-Type: application/json
+
+{ "email": "ada@example.com" }
+```
+
+Mails a 12-character code and answers `204` whether or not the address exists. The
+code lives 15 minutes, is single-use, and replaces any older one for the account.
+
+```http
+POST /api/collections/users/auth-with-otp
+Content-Type: application/json
+
+{ "code": "A1B2C3D4E5F6" }
+```
+
+Spends the code and answers exactly what `auth-with-password` answers: `data` is
+`{ "token": "lzu_…", "record": {…} }` plus the cookie. Case, spaces and dashes in
+the code are ignored. A wrong, spent or expired code is `401 invalid or expired
+sign-in code`. Attempts are counted per IP (`30` per 15 minutes), since the code
+alone names the account.
 
 ### Refresh
 

@@ -11,7 +11,9 @@
 //! ```
 //!
 //! Without a reachable database the test reports and passes, so `cargo test`
-//! still works on a machine that has no Postgres.
+//! still works on a machine that has no Postgres. Every test here empties `public`,
+//! so they share one database only if run one at a time:
+//! `cargo test -p lazypock-api --test auth -- --test-threads=1`.
 
 use axum::Router;
 use axum::body::Body;
@@ -611,6 +613,136 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
             .status,
         StatusCode::OK
     );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn a_mailed_code_signs_a_user_in_without_a_password() {
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+
+    let schemas = SchemaStore::new(db.clone());
+    let users = Collection::new("users", CollectionType::Auth).unwrap();
+    let users = schemas.create(&users).await.unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({ "createRule": "" })),
+        )
+        .await
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lazypock-api-otp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({ "email": "ada@example.test", "password": "correct horse" })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_up.status, StatusCode::OK);
+    let ada = signed_up.body["data"]["id"].as_str().unwrap().to_string();
+
+    // A known and an unknown address answer the same way: no enumeration.
+    for email in ["ada@example.test", "nobody@example.test"] {
+        let asked = call(
+            &app,
+            "POST",
+            "/api/collections/users/auth-request-otp",
+            Some(json!({ "email": email })),
+            None,
+        )
+        .await;
+        assert_eq!(asked.status, StatusCode::NO_CONTENT);
+    }
+
+    // The mailed code is stored only as a hash, so the test plants one the way
+    // `request_otp` does rather than trying to read it back.
+    let code = "ABCDEF123456";
+    db_auth::issue_otp(
+        &db,
+        &users.id,
+        &ada,
+        db_auth::AUTH_OTP,
+        &lazypock_api::auth::session::hash(code),
+        "ada@example.test",
+        1,
+    )
+    .await
+    .unwrap();
+
+    // Case, spaces and dashes are ignored: the code is typed off a screen.
+    let signed_in = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-otp",
+        Some(json!({ "code": "abcdef-123456" })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_in.status, StatusCode::OK);
+    assert_eq!(signed_in.body["data"]["record"]["id"], json!(ada));
+    let token = signed_in.body["data"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(signed_in.cookie.is_some());
+
+    // One sign-in per code, and a wrong code is a 401 with no hint.
+    for code in [code, "000000000000"] {
+        let again = call(
+            &app,
+            "POST",
+            "/api/collections/users/auth-with-otp",
+            Some(json!({ "code": code })),
+            None,
+        )
+        .await;
+        assert_eq!(again.status, StatusCode::UNAUTHORIZED);
+    }
+
+    let session = call(
+        &app,
+        "GET",
+        "/api/collections/users/auth-session",
+        None,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(session.status, StatusCode::OK);
+    assert_eq!(session.body["data"]["record"]["id"], json!(ada));
 
     std::fs::remove_dir_all(&dir).ok();
 }
