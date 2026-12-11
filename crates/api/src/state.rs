@@ -1,109 +1,50 @@
-//! Shared application state.
-
 use std::sync::Arc;
 
-use lazypock_auth::AuthService;
-use lazypock_core::config::Config;
-use lazypock_db::pool::Db;
-use lazypock_db::schema::SchemaCache;
-
-use crate::rate_limit::Limits;
+use lazypock_core::Config;
+use lazypock_db::{Db, SchemaStore};
 use lazypock_files::Files;
-use lazypock_hooks::HookService;
 
-use crate::cors::CorsPolicy;
-use lazypock_realtime::Hub;
+use crate::auth::limit::Limits;
+use crate::cors::Cors;
+use crate::device::Auth;
+use crate::hooks::Hooks;
+use crate::realtime::Realtime;
 
-/// State handed to every handler.
-///
-/// `Db` is cheap to clone (the pool is reference counted) and the schema cache is
-/// shared so a reload on any node is visible to every handler immediately.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct AppState {
-    /// Resolved runtime configuration.
     pub config: Arc<Config>,
-    /// Database handle.
+    pub auth: Arc<Auth>,
     pub db: Db,
-    /// Schema snapshot cache.
-    pub schema: Arc<SchemaCache>,
-    /// Signing keys and the login/refresh flows.
-    pub auth: Arc<AuthService>,
-    /// Live subscriptions on this node.
-    pub hub: Arc<Hub>,
-    /// File storage: validation rules plus the object backend.
-    pub files: Arc<Files>,
-    /// The hook worker, or a handle to one that has nothing loaded.
-    pub hooks: Arc<HookService>,
-    /// Mail templates: the built-in defaults with any file overrides applied.
-    pub mail_templates: Arc<lazypock_mail::Templates>,
-    /// The CORS allowlist, reloadable while the node runs.
-    pub cors: Arc<CorsPolicy>,
-    /// Per-node rate allowances.
-    ///
-    /// Behind an `Arc` because cloning the state must share the counters: a clone
-    /// that carried its own would give every clone a fresh allowance, which is the
-    /// same as having none.
-    pub rate_limits: Arc<Limits>,
+    /// Collections: read with `.get()` / `.cache().snapshot()`, change with `.create()` etc.
+    pub schemas: SchemaStore,
+    /// The bytes behind every `_files` row.
+    pub files: Files,
+    /// In-memory attempt counters for sign-in and reset (per node).
+    pub limits: Arc<Limits>,
+    /// Fan-out for `/api/realtime`; one database listener feeds it (see `serve`).
+    pub realtime: Realtime,
+    /// Browser origins allowed to call the API; reloaded by `serve` and by a save.
+    pub cors: Cors,
+    /// The record-event hooks a write runs through; reloaded by `serve` and a deploy.
+    pub hooks: Hooks,
+    /// Rows the API records, for the Studio's live log view.
+    pub log_feed: tokio::sync::broadcast::Sender<lazypock_db::logs::LogRow>,
 }
 
 impl AppState {
-    /// Build the state.
-    pub fn new(config: Config, db: Db, schema: Arc<SchemaCache>, services: Services) -> Self {
-        let Services {
-            auth,
-            hub,
-            files,
-            hooks,
-            mail_templates,
-            cors,
-        } = services;
-
-        // Built from the configuration rather than handed in as a service, so a
-        // caller that only wants a router does not have to know limits exist.
-        let rate_limits = Arc::new(Limits::new(
-            config.rate_limit_credentials_per_minute,
-            config.rate_limit_requests_per_minute,
-            config.rate_limit_account_failures,
-        ));
-
-        Self {
+    pub fn new(config: Config, auth: Auth, db: Db, schemas: SchemaStore) -> Self {
+        let files = Files::new(&config.files_dir);
+        AppState {
             config: Arc::new(config),
+            auth: Arc::new(auth),
             db,
-            schema,
-            auth,
-            hub,
+            schemas,
             files,
-            hooks,
-            mail_templates,
-            cors,
-            rate_limits,
+            limits: Arc::new(Limits::default()),
+            realtime: Realtime::new(),
+            cors: Cors::default(),
+            hooks: Hooks::default(),
+            log_feed: tokio::sync::broadcast::channel(256).0,
         }
-    }
-}
-
-/// The services a node wires together.
-///
-/// Grouped so the state constructor takes four arguments rather than eight: a
-/// positional list that long is one where two Arc-wrapped services of similar shape
-/// can be swapped without the compiler noticing.
-#[derive(Clone)]
-pub struct Services {
-    /// Authentication: passwords, tokens, sessions.
-    pub auth: Arc<AuthService>,
-    /// Realtime fan-out on this node.
-    pub hub: Arc<Hub>,
-    /// File storage.
-    pub files: Arc<Files>,
-    /// The hook worker.
-    pub hooks: Arc<HookService>,
-    /// Mail templates (built-in, with file overrides).
-    pub mail_templates: Arc<lazypock_mail::Templates>,
-    /// The CORS allowlist.
-    pub cors: Arc<CorsPolicy>,
-}
-
-impl std::fmt::Debug for AppState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppState").finish_non_exhaustive()
     }
 }

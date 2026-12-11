@@ -1,375 +1,205 @@
-//! Versioned migration runner.
+//! Forward-only SQL migrations (same logic as the rest of lazypock).
 //!
-//! * System migrations are compiled into the binary, so they apply even when
-//!   the `migrations/` directory is absent.
-//! * Each run takes a Postgres **advisory lock**, so when several nodes boot at
-//!   once only one of them migrates and the others wait (see `PLAN.md` §9).
-//! * Every migration is applied inside its own transaction together with its
-//!   ledger row: DDL in Postgres is transactional, so a failure leaves no
-//!   half-applied migration.
-//! * The ledger records a checksum per migration. An edited or unknown applied
-//!   migration is a hard error rather than a silent divergence.
+//! - Files live in the workspace's `migrations/` and are embedded at build time.
+//! - Each migration runs in **its own transaction together with its ledger row**,
+//!   so a failure leaves nothing half-applied and the next boot resumes there.
+//! - Applied migrations are checksummed; editing one is an error.
+//! - A database that has migrations this binary does not know is refused: the
+//!   binary is older than the data, and running it could corrupt it.
+//!
+//! Locking is **per transaction** (`pg_advisory_xact_lock`), taken at the start of
+//! each migration's transaction, which re-checks the ledger before applying. That
+//! is correct on its own (two nodes booting together just serialise) and, unlike a
+//! session-level lock held across several transactions, it works through a
+//! transaction-mode pooler such as PgBouncer.
 
-use lazypock_core::error::{Error, Result};
+use crate::error::PgExt;
+use crate::params::typed;
+use crate::pool::Db;
+use lazypock_core::Error;
 use sha2::{Digest, Sha256};
-use tokio_postgres::Client;
+use std::collections::HashMap;
 
-use crate::pool::db_error;
+use lazypock_core::Result;
 
-/// Advisory-lock key that serialises migration runs across nodes.
-///
-/// The ASCII bytes of "lazypock"; any constant works as long as it is stable.
-const MIGRATION_LOCK_KEY: i64 = 0x6c61_7a79_706f_636b;
-
-/// Ledger DDL.
-///
-/// Must exist before the first migration can be recorded, so it is created up
-/// front. Mirrors the definition in `0001_system_tables.sql` and is idempotent.
-const LEDGER_DDL: &str = "\
-create table if not exists _migrations (
-    version    bigint primary key,
-    name       text        not null,
-    checksum   text        not null,
-    applied_at timestamptz not null default now()
-)";
-
-/// A single migration compiled into the binary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Migration {
-    /// Monotonically increasing version. Applied in ascending order.
     pub version: i64,
-    /// Stable human-readable name.
     pub name: &'static str,
-    /// The SQL to execute.
     pub sql: &'static str,
 }
 
-/// Every known system migration, in application order.
-pub static SYSTEM_MIGRATIONS: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "system_tables",
-        sql: include_str!("../../../migrations/0001_system_tables.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "superusers",
-        sql: include_str!("../../../migrations/0002_superusers.sql"),
-    },
-    Migration {
-        version: 3,
-        name: "rls",
-        sql: include_str!("../../../migrations/0003_rls.sql"),
-    },
-    Migration {
-        version: 4,
-        name: "realtime",
-        sql: include_str!("../../../migrations/0004_realtime.sql"),
-    },
-    Migration {
-        version: 5,
-        name: "image_presets",
-        sql: include_str!("../../../migrations/0005_image_presets.sql"),
-    },
-    Migration {
-        version: 6,
-        name: "auth_system_fields",
-        sql: include_str!("../../../migrations/0006_auth_system_fields.sql"),
-    },
-    Migration {
-        version: 7,
-        name: "request_logs",
-        sql: include_str!("../../../migrations/0007_request_logs.sql"),
-    },
-    Migration {
-        version: 8,
-        name: "crons",
-        sql: include_str!("../../../migrations/0008_crons.sql"),
-    },
-    Migration {
-        version: 9,
-        name: "import_snapshots",
-        sql: include_str!("../../../migrations/0009_import_snapshots.sql"),
-    },
-    Migration {
-        version: 10,
-        name: "token_key_is_not_a_field",
-        sql: include_str!("../../../migrations/0010_token_key_is_not_a_field.sql"),
-    },
-    Migration {
-        version: 11,
-        name: "files",
-        sql: include_str!("../../../migrations/0011_files.sql"),
-    },
-    Migration {
-        version: 12,
-        name: "oauth2",
-        sql: include_str!("../../../migrations/0012_oauth2.sql"),
-    },
-    Migration {
-        version: 13,
-        name: "otps",
-        sql: include_str!("../../../migrations/0013_otps.sql"),
-    },
-    Migration {
-        version: 14,
-        name: "api_keys",
-        sql: include_str!("../../../migrations/0014_api_keys.sql"),
-    },
-    Migration {
-        version: 15,
-        name: "file_rls",
-        sql: include_str!("../../../migrations/0015_file_rls.sql"),
-    },
-    Migration {
-        version: 16,
-        name: "reflected_field_defaults",
-        sql: include_str!("../../../migrations/0016_reflected_field_defaults.sql"),
-    },
-    Migration {
-        version: 17,
-        name: "auth_claims",
-        sql: include_str!("../../../migrations/0017_auth_claims.sql"),
-    },
-    Migration {
-        version: 18,
-        name: "realtime_hardening",
-        sql: include_str!("../../../migrations/0018_realtime_hardening.sql"),
-    },
-    // The numbers are only an order, not a sequence: the ledger applies whatever is
-    // not yet recorded, so a binary carrying this migration and not the realtime one
-    // applies both when it sees them.
-    Migration {
-        version: 19,
-        name: "mail_templates",
-        sql: include_str!("../../../migrations/0019_mail_templates.sql"),
-    },
+macro_rules! migration {
+    ($v:expr, $file:literal) => {
+        Migration {
+            version: $v,
+            name: $file,
+            sql: include_str!(concat!("../../../migrations/", $file, ".sql")),
+        }
+    };
+}
+
+/// Migrations that ship with the engine. Append only; never edit an applied one.
+pub const SYSTEM: &[Migration] = &[
+    migration!(1, "0001_system_tables"),
+    migration!(2, "0002_rls"),
+    migration!(3, "0003_realtime"),
+    migration!(4, "0004_image_presets"),
+    migration!(5, "0005_auth_system_fields"),
+    migration!(6, "0006_request_logs"),
+    migration!(7, "0007_crons"),
+    migration!(8, "0008_import_snapshots"),
+    migration!(9, "0009_token_key_is_not_a_field"),
+    migration!(10, "0010_files"),
+    migration!(11, "0011_oauth2"),
+    migration!(12, "0012_otps"),
+    migration!(13, "0013_api_keys"),
+    migration!(14, "0014_file_rls"),
+    migration!(15, "0015_reflected_field_defaults"),
+    migration!(16, "0016_auth_claims"),
+    migration!(17, "0017_realtime_hardening"),
+    migration!(18, "0018_grant_roles_to_owner"),
+    migration!(19, "0019_revoke_system_tables"),
+    migration!(20, "0020_uniform_timestamps"),
+    migration!(21, "0021_otp_purpose"),
+    migration!(22, "0022_realtime_triggers"),
+    migration!(23, "0023_realtime_record"),
 ];
 
-/// Outcome of a migration run.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct MigrationReport {
-    /// Versions applied by this run.
+const LOCK_KEY: i64 = 0x6c70_6d69_6772; // "lpmigr"
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Versions applied by this call.
     pub applied: Vec<i64>,
-    /// Versions that were already applied and unchanged.
-    pub already_applied: Vec<i64>,
+    /// Highest version in the database afterwards.
+    pub current: Option<i64>,
 }
 
-/// State of a known migration relative to the database.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MigrationStatus {
-    /// Migration version.
-    pub version: i64,
-    /// Migration name.
-    pub name: String,
-    /// Whether it has been applied.
-    pub applied: bool,
-    /// Whether the recorded checksum matches the compiled-in SQL.
-    pub checksum_matches: bool,
-}
+pub async fn run(db: &Db, migrations: &[Migration]) -> Result<Report> {
+    validate(migrations)?;
+    let mut conn = db.conn().await?;
+    let client: &mut tokio_postgres::Client = &mut conn;
 
-/// SHA-256 checksum of a migration's SQL, hex encoded.
-pub fn checksum(sql: &str) -> String {
-    let digest = Sha256::digest(sql.as_bytes());
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
-}
-
-/// Apply every pending system migration.
-///
-/// Safe to call concurrently from multiple processes: the advisory lock
-/// serialises them, and the ledger makes double-application a no-op.
-pub async fn run(client: &mut Client) -> Result<MigrationReport> {
-    // Take the lock *before* touching the ledger: `create table if not exists`
-    // from two connections at once races on the system catalogs even though it
-    // looks idempotent, which is exactly what happens when several nodes boot
-    // together.
-    lock(client).await?;
-
-    let outcome = run_locked(client).await;
-
-    // Always release before returning: session-level advisory locks survive
-    // connection reuse in the pool, so leaking one would deadlock every later
-    // migration run.
-    let unlocked = unlock(client).await;
-
-    let report = outcome?;
-    unlocked?;
-    Ok(report)
-}
-
-/// Take the migration advisory lock on `client`.
-async fn lock(client: &Client) -> Result<()> {
-    client
-        .execute(
-            "select pg_advisory_lock($1::bigint)",
-            &[&MIGRATION_LOCK_KEY],
+    // The ledger itself: created under the lock so two first boots cannot race.
+    {
+        let tx = client.transaction().await.pg()?;
+        lock(&tx).await?;
+        tx.batch_execute(
+            "create table if not exists _migrations (
+                 version    bigint primary key,
+                 name       text not null,
+                 checksum   text not null,
+                 applied_at timestamptz not null default now()
+             )",
         )
         .await
-        .map_err(db_error)?;
-    Ok(())
-}
-
-/// Release the migration advisory lock on `client`.
-async fn unlock(client: &Client) -> Result<()> {
-    client
-        .execute(
-            "select pg_advisory_unlock($1::bigint)",
-            &[&MIGRATION_LOCK_KEY],
-        )
-        .await
-        .map_err(db_error)?;
-    Ok(())
-}
-
-/// Report which known migrations are applied and whether the database contains
-/// migrations this binary does not know about.
-pub async fn status(client: &Client) -> Result<Vec<MigrationStatus>> {
-    // Serialise with migration runs so the ledger cannot be created
-    // concurrently and the result is consistent with a run in flight.
-    lock(client).await?;
-    let outcome = status_locked(client).await;
-    let unlocked = unlock(client).await;
-    let statuses = outcome?;
-    unlocked?;
-    Ok(statuses)
-}
-
-async fn status_locked(client: &Client) -> Result<Vec<MigrationStatus>> {
-    ensure_ledger(client).await?;
-    let applied = load_applied(client).await?;
-
-    Ok(SYSTEM_MIGRATIONS
-        .iter()
-        .map(|migration| {
-            let recorded = applied
-                .iter()
-                .find(|(version, _, _)| *version == migration.version);
-            MigrationStatus {
-                version: migration.version,
-                name: migration.name.to_string(),
-                applied: recorded.is_some(),
-                checksum_matches: recorded
-                    .map(|(_, _, sum)| sum == &checksum(migration.sql))
-                    .unwrap_or(false),
-            }
-        })
-        .collect())
-}
-
-async fn ensure_ledger(client: &Client) -> Result<()> {
-    // Check first instead of relying on `create table if not exists`: the latter
-    // emits a NOTICE on every run, which is pure log noise on a busy node.
-    // Callers hold the migration lock, so this cannot race.
-    let exists: bool = client
-        .query_one("select to_regclass('_migrations') is not null", &[])
-        .await
-        .map_err(db_error)?
-        .get(0);
-    if exists {
-        return Ok(());
+        .pg()?;
+        tx.commit().await.pg()?;
     }
 
-    client
-        .batch_execute(LEDGER_DDL)
+    let applied: HashMap<i64, String> = client
+        .query_typed("select version, checksum from _migrations", &[])
         .await
-        .map_err(|err| Error::internal(format!("failed to create the migration ledger: {err}")))
-}
+        .pg()?
+        .into_iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect();
 
-/// Returns `(version, name, checksum)` ordered by version.
-async fn load_applied(client: &Client) -> Result<Vec<(i64, String, String)>> {
-    let rows = client
-        .query(
-            "select version, name, checksum from _migrations order by version",
-            &[],
-        )
-        .await
-        .map_err(db_error)?;
-    Ok(rows
-        .iter()
-        .map(|row| (row.get(0), row.get(1), row.get(2)))
-        .collect())
-}
-
-async fn run_locked(client: &mut Client) -> Result<MigrationReport> {
-    ensure_ledger(client).await?;
-    let applied = load_applied(client).await?;
-
-    // A migration recorded in the database that this binary does not know about
-    // means the database is ahead of the code: refuse to guess.
-    for (version, name, _) in &applied {
-        if !SYSTEM_MIGRATIONS.iter().any(|m| m.version == *version) {
-            return Err(Error::invalid(format!(
-                "database has migration {version} ({name}) applied but this binary does not know it; \
-                 the database is newer than the server"
+    let known: HashMap<i64, &Migration> = migrations.iter().map(|m| (m.version, m)).collect();
+    let newest_known = migrations.last().map_or(0, |m| m.version);
+    if let Some(unknown) = applied.keys().filter(|v| !known.contains_key(v)).max() {
+        return Err(Error::Database(format!(
+            "the database has migration {unknown} but this binary only knows up to {newest_known}: \
+             it is newer than the binary — upgrade the binary"
+        )));
+    }
+    for (v, sum) in &applied {
+        if known[v].checksum() != *sum {
+            return Err(Error::Database(format!(
+                "migration {v} ({}) was changed after it was applied",
+                known[v].name
             )));
         }
     }
 
-    let mut report = MigrationReport::default();
-
-    for migration in SYSTEM_MIGRATIONS {
-        match applied
-            .iter()
-            .find(|(version, _, _)| *version == migration.version)
-        {
-            Some((_, name, recorded_checksum)) => {
-                let current = checksum(migration.sql);
-                if recorded_checksum != &current {
-                    return Err(Error::invalid(format!(
-                        "migration {} ({name}) was modified after it was applied \
-                         (recorded checksum {recorded_checksum}, current {current}); \
-                         add a new migration instead of editing an applied one",
-                        migration.version
-                    )));
-                }
-                report.already_applied.push(migration.version);
-            }
-            None => {
-                apply(client, migration).await?;
-                report.applied.push(migration.version);
-                tracing::info!(
-                    version = migration.version,
-                    name = migration.name,
-                    "applied migration"
-                );
-            }
+    let mut report = Report::default();
+    for m in migrations {
+        if applied.contains_key(&m.version) {
+            continue;
         }
-    }
-
-    Ok(report)
-}
-
-async fn apply(client: &mut Client, migration: &Migration) -> Result<()> {
-    let transaction = client.transaction().await.map_err(db_error)?;
-
-    transaction
-        .batch_execute(migration.sql)
-        .await
-        .map_err(|err| {
-            Error::internal(format!(
-                "migration {} ({}) failed: {err}",
-                migration.version, migration.name
+        let tx = client.transaction().await.pg()?;
+        lock(&tx).await?;
+        // Another node may have applied it while we waited for the lock.
+        let done = tx
+            .query_typed(
+                "select 1 from _migrations where version = $1",
+                &[typed!(m.version, INT8)],
+            )
+            .await
+            .pg()?;
+        if !done.is_empty() {
+            tx.rollback().await.pg()?;
+            continue;
+        }
+        // Startup-time and operator-facing: keep the server's own message.
+        tx.batch_execute(m.sql).await.map_err(|e| {
+            Error::Database(format!(
+                "migration {} ({}) failed: {}",
+                m.version,
+                m.name,
+                e.as_db_error()
+                    .map_or_else(|| e.to_string(), |d| d.message().to_owned())
             ))
         })?;
-
-    transaction
-        .execute(
+        let sum = m.checksum();
+        tx.query_typed(
             "insert into _migrations (version, name, checksum) values ($1, $2, $3)",
             &[
-                &migration.version,
-                &migration.name,
-                &checksum(migration.sql),
+                typed!(m.version, INT8),
+                typed!(m.name, TEXT),
+                typed!(sum, TEXT),
             ],
         )
         .await
-        .map_err(db_error)?;
+        .pg()?;
+        tx.commit().await.pg()?;
+        tracing::info!(version = m.version, name = m.name, "migration applied");
+        report.applied.push(m.version);
+    }
+    report.current = migrations.last().map(|m| m.version);
+    Ok(report)
+}
 
-    transaction.commit().await.map_err(db_error)?;
+async fn lock(tx: &tokio_postgres::Transaction<'_>) -> Result<()> {
+    tx.batch_execute(&format!("select pg_advisory_xact_lock({LOCK_KEY})"))
+        .await
+        .pg()
+}
+
+fn validate(migrations: &[Migration]) -> Result<()> {
+    for m in migrations {
+        if m.sql.trim().is_empty() {
+            return Err(Error::Internal(format!("migration {} is empty", m.version)));
+        }
+    }
+    for w in migrations.windows(2) {
+        if w[0].version >= w[1].version {
+            return Err(Error::Internal(format!(
+                "migration versions must be strictly increasing ({} then {})",
+                w[0].version, w[1].version
+            )));
+        }
+    }
     Ok(())
+}
+
+impl Migration {
+    pub fn checksum(&self) -> String {
+        Sha256::digest(self.sql.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -377,48 +207,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migrations_are_unique_and_ordered() {
-        let mut versions: Vec<i64> = SYSTEM_MIGRATIONS.iter().map(|m| m.version).collect();
-        let count = versions.len();
-        versions.sort_unstable();
-        versions.dedup();
-        assert_eq!(versions.len(), count, "duplicate migration version");
-        assert!(
-            versions.windows(2).all(|pair| pair[0] < pair[1]),
-            "migrations are not strictly ordered"
-        );
-        assert!(versions[0] > 0, "versions start at 1");
+    fn system_migrations_are_valid() {
+        validate(SYSTEM).unwrap();
+        assert_eq!(SYSTEM.len(), 23);
     }
 
     #[test]
-    fn checksum_is_stable_and_content_sensitive() {
-        assert_eq!(checksum("select 1"), checksum("select 1"));
-        assert_ne!(checksum("select 1"), checksum("select 1 "));
-        // Known SHA-256 of "a".
+    fn every_file_in_migrations_is_registered_with_the_right_version() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".sql"))
+            .collect();
+        files.sort();
+        let registered: Vec<String> = SYSTEM.iter().map(|m| format!("{}.sql", m.name)).collect();
         assert_eq!(
-            checksum("a"),
-            "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+            files, registered,
+            "a migration file is not registered in SYSTEM (or the reverse)"
         );
-    }
-
-    #[test]
-    fn system_sql_is_non_empty_and_unqualified() {
-        for migration in SYSTEM_MIGRATIONS {
-            assert!(!migration.sql.trim().is_empty());
-            // Tenant-safe: no *statement* may hard-code the `public` schema.
-            // Comments are stripped first so prose mentioning `public.` is
-            // not mistaken for a qualified identifier.
-            let statements: String = migration
-                .sql
-                .lines()
-                .map(|line| line.split_once("--").map_or(line, |(code, _)| code))
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(
-                !statements.contains("public."),
-                "migration {} hard-codes the public schema",
-                migration.name
+        for m in SYSTEM {
+            let prefix: i64 = m.name[..4].parse().unwrap();
+            assert_eq!(
+                prefix, m.version,
+                "{}: version does not match the file prefix",
+                m.name
             );
         }
+    }
+
+    #[test]
+    fn checksum_is_stable_hex() {
+        let m = Migration {
+            version: 1,
+            name: "x",
+            sql: "x",
+        };
+        assert_eq!(
+            m.checksum(),
+            "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+        );
+    }
+
+    #[test]
+    fn out_of_order_or_empty_lists_are_refused() {
+        let a = Migration {
+            version: 2,
+            name: "a",
+            sql: "select 1",
+        };
+        let b = Migration {
+            version: 1,
+            name: "b",
+            sql: "select 1",
+        };
+        assert!(validate(&[a, b]).is_err());
+        assert!(
+            validate(&[Migration {
+                version: 1,
+                name: "e",
+                sql: "  "
+            }])
+            .is_err()
+        );
     }
 }

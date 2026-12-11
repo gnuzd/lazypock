@@ -1,188 +1,145 @@
 //! Cross-origin requests, driven by the `cors_origins` setting.
 //!
-//! Studio lets an operator edit the allowed origins and then calls
-//! `POST /api/settings/refresh-cors` to apply them "immediately". That only means
-//! anything if CORS is actually enforced somewhere — an endpoint that accepts the
-//! call and changes nothing is worse than a 404, because it reports success. So this
-//! module is the enforcement, and the refresh endpoint reloads it.
-//!
-//! The allowlist is held in a swap cell rather than baked into a layer at startup,
-//! so a change takes effect on the next request without a restart — which is the
-//! behaviour the refresh call is asking for.
+//! The allowlist is held in a swap cell rather than baked into a layer at
+//! startup, so an edit takes effect on the next request instead of at the next
+//! restart. `tower-http` keeps doing the mechanics (preflight, `Vary: Origin`,
+//! echoing the origin); this module only answers "is this origin allowed".
 
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
-use axum::extract::{Request, State};
-use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode};
-use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
-use lazypock_db::tokio_postgres::Client;
+use lazypock_core::Result;
+use lazypock_db::{Db, settings};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
-use lazypock_core::error::Result;
-
-use crate::state::AppState;
-
-/// The `_settings` key the allowlist lives under.
-pub const SETTINGS_KEY: &str = "cors_origins";
-
-/// The value that allows any origin.
+/// The entry that allows every origin.
 const ANY: &str = "*";
 
-/// The methods a browser is told it may use.
-const ALLOWED_METHODS: &str = "GET, POST, PATCH, DELETE, OPTIONS";
-
-/// How long a browser may cache a preflight result.
-const MAX_AGE: &str = "600";
-
-/// The allowed origins, replaceable without a restart.
-#[derive(Debug)]
-pub struct CorsPolicy {
-    origins: ArcSwap<Vec<String>>,
+/// The origins a browser page may call the API from.
+///
+/// Closed by default: a request that arrives before the settings load gets no
+/// CORS headers, which is the same treatment as one from a disallowed origin.
+#[derive(Clone, Debug, Default)]
+pub struct Cors {
+    origins: Arc<ArcSwap<Vec<String>>>,
 }
 
-impl Default for CorsPolicy {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl CorsPolicy {
-    /// A policy that allows nothing until it is loaded.
-    ///
-    /// Closed by default: a request that arrives before the settings load gets no
-    /// CORS headers, which is the same treatment as one from a disallowed origin.
-    pub fn new() -> Self {
-        Self {
-            origins: ArcSwap::from_pointee(Vec::new()),
-        }
-    }
-
-    /// Load the allowlist from settings.
-    pub async fn load(&self, client: &Client) -> Result<()> {
-        let row = client
-            .query_opt(
-                "select value from _settings where key = $1::text",
-                &[&SETTINGS_KEY.to_string()],
-            )
-            .await
-            .map_err(lazypock_db::pool::db_error)?;
-
-        // Absent, or not a list, means nothing is allowed. A settings value that
-        // cannot be read as a list is not something to guess at.
-        let origins = row
-            .map(|row| row.get::<_, serde_json::Value>("value"))
-            .and_then(|value| value.as_array().cloned())
-            .map(|list| {
-                list.iter()
-                    .filter_map(|entry| entry.as_str())
-                    .map(|entry| entry.trim().trim_end_matches('/').to_string())
-                    .filter(|entry| !entry.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-
-        tracing::info!(origins = ?origins, "loaded the CORS allowlist");
-        self.origins.store(Arc::new(origins));
+impl Cors {
+    /// Load the allowlist from settings. An absent row keeps `fallback`, the
+    /// origins the server was configured with, so an existing deployment that
+    /// never opens this tab does not lose its list.
+    pub async fn load(&self, db: &Db, fallback: &[String]) -> Result<()> {
+        let stored = settings::get(db, settings::CORS).await?;
+        let origins = match stored.as_ref().and_then(|value| value.as_array()) {
+            Some(list) => normalise(list.iter().filter_map(|entry| entry.as_str())),
+            // A value that cannot be read as a list is not something to guess at.
+            None if stored.is_some() => {
+                tracing::warn!("`cors_origins` is not a list; no origin is allowed");
+                Vec::new()
+            }
+            None => normalise(fallback.iter().map(String::as_str)),
+        };
+        tracing::info!(?origins, "loaded the CORS allowlist");
+        self.replace(origins);
         Ok(())
     }
 
-    /// The origins currently allowed.
+    /// Replace the allowlist, returning it as it was stored (trimmed, no trailing
+    /// slash) so a caller can echo what the server actually kept.
+    pub fn set(&self, origins: Vec<String>) -> Vec<String> {
+        let list = normalise(origins.iter().map(String::as_str));
+        self.replace(list.clone());
+        list
+    }
+
     pub fn origins(&self) -> Vec<String> {
         self.origins.load().as_ref().clone()
     }
 
-    /// Whether an origin is allowed.
     pub fn allows(&self, origin: &str) -> bool {
-        let candidate = origin.trim().trim_end_matches('/');
-        let allowed = self.origins.load();
-        allowed
+        allows_in(&self.origins.load(), origin)
+    }
+
+    /// The layer the router applies; `tower-http` echoes the origin back when the
+    /// predicate says yes, which is what a client sending credentials needs.
+    pub fn layer(&self) -> CorsLayer {
+        let origins = Arc::clone(&self.origins);
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::predicate(move |origin, _| {
+                origin
+                    .to_str()
+                    .map(|origin| allows_in(&origins.load(), origin))
+                    .unwrap_or(false)
+            }))
+            .allow_methods(Any)
+            .allow_headers(Any)
+    }
+
+    fn replace(&self, origins: Vec<String>) {
+        self.origins.store(Arc::new(origins));
+    }
+}
+
+/// Trim what a browser never sends and drop the entries that say nothing.
+fn normalise<'a>(origins: impl Iterator<Item = &'a str>) -> Vec<String> {
+    origins
+        .map(|origin| origin.trim().trim_end_matches('/'))
+        .filter(|origin| !origin.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// An origin is allowed when the list names it (`*` names everything). The port
+/// and scheme count: `https://a.example` is not `http://a.example`.
+fn allows_in(origins: &[String], origin: &str) -> bool {
+    let candidate = origin.trim().trim_end_matches('/');
+    !candidate.is_empty()
+        && origins
             .iter()
             .any(|entry| entry == ANY || entry.eq_ignore_ascii_case(candidate))
-    }
 }
 
-/// Apply CORS to every request.
-///
-/// A disallowed origin gets a normal response with no CORS headers, which is what
-/// the browser needs to block it — refusing the request outright would turn a
-/// cross-origin read into an error the application cannot distinguish from a real
-/// failure.
-pub async fn apply(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let origin = request
-        .headers()
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let allowed = origin.as_deref().filter(|origin| state.cors.allows(origin));
-
-    // Read before the request is handed on, since it does not survive the move.
-    let requested_headers = request
-        .headers()
-        .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
-        .cloned();
-
-    // A preflight is answered here rather than by the router, because the route it
-    // names may not accept OPTIONS at all.
-    if request.method() == Method::OPTIONS {
-        let mut response = if allowed.is_some() {
-            StatusCode::NO_CONTENT.into_response()
-        } else {
-            // No CORS headers, so the browser fails the preflight.
-            StatusCode::NO_CONTENT.into_response()
-        };
-        if let Some(origin) = allowed {
-            decorate(response.headers_mut(), origin, requested_headers.as_ref());
-        } else {
-            vary(response.headers_mut());
-        }
-        return response;
+    fn cors(origins: &[&str]) -> Cors {
+        let cors = Cors::default();
+        cors.set(origins.iter().map(|origin| origin.to_string()).collect());
+        cors
     }
 
-    let mut response = next.run(request).await;
-    // `Vary` is set either way: the response differs by origin, and a shared cache
-    // that misses that will serve one origin's headers to another.
-    vary(response.headers_mut());
-    if let Some(origin) = allowed {
-        decorate(response.headers_mut(), origin, requested_headers.as_ref());
+    #[test]
+    fn only_a_named_origin_is_allowed() {
+        let cors = cors(&["https://app.example", "http://localhost:1420"]);
+        assert!(cors.allows("https://app.example"));
+        assert!(cors.allows("HTTPS://APP.EXAMPLE"));
+        // A trailing slash is what a browser may add, and a different port or
+        // scheme is a different origin.
+        assert!(cors.allows("https://app.example/"));
+        assert!(!cors.allows("https://app.example:8443"));
+        assert!(!cors.allows("http://app.example"));
+        assert!(!cors.allows("https://evil.example"));
+        assert!(!cors.allows(""));
     }
-    response
-}
 
-/// Tell caches the response depends on the origin.
-fn vary(headers: &mut axum::http::HeaderMap) {
-    headers.append(header::VARY, HeaderValue::from_static("Origin"));
-}
-
-/// Add the CORS headers for an allowed origin.
-fn decorate(
-    headers: &mut axum::http::HeaderMap,
-    origin: &str,
-    requested_headers: Option<&HeaderValue>,
-) {
-    // The origin is echoed rather than answered with `*`, because `*` is invalid
-    // alongside credentials — a client that sends an Authorization header needs the
-    // specific origin back.
-    if let Ok(value) = HeaderValue::from_str(origin) {
-        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    #[test]
+    fn a_star_allows_anything() {
+        let cors = cors(&["*"]);
+        assert!(cors.allows("https://anything.example"));
     }
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_METHODS,
-        HeaderValue::from_static(ALLOWED_METHODS),
-    );
-    // The headers the client asked for, so a new request header does not need a
-    // server change to start working.
-    let requested = requested_headers
-        .cloned()
-        .unwrap_or_else(|| HeaderValue::from_static("content-type, authorization"));
-    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, requested);
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
-        HeaderValue::from_static("true"),
-    );
-    headers.insert(
-        HeaderName::from_static("access-control-max-age"),
-        HeaderValue::from_static(MAX_AGE),
-    );
+
+    #[test]
+    fn entries_are_trimmed_and_empty_ones_dropped() {
+        let cors = cors(&[" https://app.example/ ", "", "   "]);
+        assert_eq!(cors.origins(), vec!["https://app.example".to_string()]);
+        assert!(cors.allows("https://app.example"));
+    }
+
+    #[test]
+    fn nothing_is_allowed_by_default() {
+        let cors = Cors::default();
+        assert!(cors.origins().is_empty());
+        assert!(!cors.allows("https://app.example"));
+    }
 }

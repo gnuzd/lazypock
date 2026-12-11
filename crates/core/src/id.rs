@@ -9,7 +9,22 @@
 pub const ID_LEN: usize = 15;
 
 /// Alphabet used for IDs, in a fixed order so the mapping is deterministic.
+///
+/// Every byte is ASCII, so `u8 as char` is a lossless cast. If a non-ASCII
+/// character is ever added, switch to `&[char; N]` instead.
 const ALPHABET: &[u8; 62] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/// Lookup table for membership in [`ALPHABET`], so `is_valid_id` is O(1)
+/// per byte instead of scanning the alphabet.
+const IS_VALID_BYTE: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < 62 {
+        table[ALPHABET[i] as usize] = true;
+        i += 1;
+    }
+    table
+};
 
 /// Largest multiple of 62 that fits in a `u8`; bytes at or above this are
 /// rejected to keep the distribution uniform (no modulo bias).
@@ -42,7 +57,7 @@ pub fn new_id() -> String {
 
 /// Whether `candidate` is a syntactically valid lazypock id.
 pub fn is_valid_id(candidate: &str) -> bool {
-    candidate.len() == ID_LEN && candidate.bytes().all(|b| ALPHABET.contains(&b))
+    candidate.len() == ID_LEN && candidate.bytes().all(|b| IS_VALID_BYTE[b as usize])
 }
 
 #[cfg(test)]
@@ -82,5 +97,29 @@ mod tests {
         assert!(!is_valid_id(&"a".repeat(ID_LEN + 1)));
         assert!(!is_valid_id("!!!!!!!!!!!!!!!"));
         assert!(is_valid_id(&"a".repeat(ID_LEN)));
+    }
+
+    #[test]
+    fn validation_accepts_boundary_characters() {
+        // The lowest and highest byte of each alphabet range.
+        for ch in ['a', 'z', 'A', 'Z', '0', '9'] {
+            assert!(
+                is_valid_id(&ch.to_string().repeat(ID_LEN)),
+                "boundary character {ch:?} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn validation_rejects_bytes_just_outside_alphabet() {
+        // '@' (64) is just below 'A' (65), '[' (91) just above 'Z' (90),
+        // '`' (96) just below 'a' (97), '{' (123) just above 'z' (122),
+        // '/' (47) just below '0' (48), ':' (58) just above '9' (57).
+        for ch in ['@', '[', '`', '{', '/', ':'] {
+            assert!(
+                !is_valid_id(&ch.to_string().repeat(ID_LEN)),
+                "non-alphabet character {ch:?} should be rejected"
+            );
+        }
     }
 }

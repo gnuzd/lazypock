@@ -1,48 +1,58 @@
 [package]
 name = "lazypock-api"
-description = "lazypock HTTP API: axum router, middleware and error mapping"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-
-[features]
-default = ["local-image-codecs"]
-# Forwards to `lazypock-files`: without it, thumbnails come from
-# `LAZYPOCK_IMAGE_SERVICE_URL` and this build carries no image codecs.
-local-image-codecs = ["lazypock-files/local-image-codecs"]
+description.workspace = true
 
 [dependencies]
-arc-swap = "1.9.2"
-axum = { version = "0.8.9", features = ["multipart"] }
-base64 = "0.23.1"
-bytes = "1.12.1"
-chrono = "0.4.42"
-chrono-tz = "0.10.4"
-croner = "4.0.1"
-futures-util = "0.3.34"
-getrandom = "0.3"
-lazypock-auth = { path = "../auth" }
-lazypock-core.workspace = true
-lazypock-db = { path = "../db" }
-lazypock-files = { path = "../files", default-features = false }
-lazypock-hooks = { path = "../hooks" }
-lazypock-mail = { path = "../mail" }
-lazypock-realtime = { path = "../realtime" }
-lazypock-studio-embed = { path = "../studio-embed" }
-reqwest = { version = "0.13.5" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-serde_urlencoded = "0.7.1"
-sha2 = "0.10"
-subtle = "2"
-tokio = { version = "1.53.2", features = ["rt"] }
-tracing = "0.1.44"
+lazypock-core = { workspace = true }
+lazypock-db = { workspace = true }
+lazypock-files = { workspace = true }
+lazypock-hooks = { workspace = true }
+axum = { workspace = true, features = ["multipart"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tower-http = { workspace = true }
+# The CORS allowlist is swapped in place so a saved edit applies at once.
+arc-swap = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+futures-util = "0.3"
+# `query_typed`: a statement with no parameters, which a transaction-mode pooler
+# can route (see `lazypock_db::params`).
+tokio-postgres = { workspace = true }
+
+# Device authentication: the server only ever verifies an Ed25519 key.
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+hex = "0.4"
+
+# End-user auth: argon2id password hashing, SHA-256 of tokens at rest.
+argon2 = "0.6"
+sha2 = { workspace = true }
+
+# Verification and reset mail. Blocking, so it runs on `spawn_blocking`.
+lettre = { version = "0.11", default-features = false, features = [
+    "smtp-transport",
+    "builder",
+    "rustls-tls",
+    "hostname",
+] }
+
+# Cron schedules, and the `http` action a job can take.
+croner = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+reqwest = { workspace = true }
 
 [dev-dependencies]
-image = { version = "0.25.9", default-features = false, features = ["png"] }
-tokio = { version = "1.53.2", features = ["macros", "rt-multi-thread"] }
-tower = { version = "0.5.3", features = ["util"] }
+# Integration tests link the crate as a library, so the types they build
+# (`Config`, `Db`) are named here again.
+tower = { version = "0.5", features = ["util"] }
+tokio = { workspace = true }
+lazypock-core = { workspace = true }
+lazypock-db = { workspace = true }

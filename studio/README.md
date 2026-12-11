@@ -1,42 +1,43 @@
-# sv
+# lazypock studio
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+Desktop console for lazypock servers. Tauri 2 + Svelte 5, UI ported from the
+Native Shell app in `../studio_nsh`.
 
-## Creating a project
+## Shape
 
-If you're seeing this, you've probably already done this step. Congrats!
+- `src/` — Svelte UI only. No HTTP and no keys here.
+- `src-tauri/` — Rust owns the gRPC channel, device key, session tokens, and the
+  project list. The UI calls Tauri commands, not the server.
+- `../proto/studio.proto` — the whole public surface. `src-tauri/build.rs` and
+  `../crates/grpc/build.rs` generate the client and server from it.
 
-```sh
-# create a new project
-npx sv create my-app
-```
+The server serves gRPC on `LAZYPOCK_GRPC_ADDR` (default `0.0.0.0:7700`) and keeps
+the old HTTP listener on `LAZYPOCK_LISTEN_ADDR` (default `127.0.0.1:8000`) for
+health checks. REST admin routes are gone.
 
-To recreate this project with the same configuration:
-
-```sh
-# recreate this project
-bun x sv@0.16.5 create --template minimal --types ts --add prettier eslint tailwindcss="plugins:none" --install bun studio
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+## Run
 
 ```sh
-npm run dev
+# terminal 1: server (needs LAZYPOCK_DATABASE_URL)
+cargo run -p lazypock -- serve
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+# terminal 2: desktop app
+cd studio
+bun install
+bun run tauri dev
 ```
 
-## Building
+At the server's first start it prints a setup token. Paste that plus a device
+name into the app once; after that the device key signs in on its own.
 
-To create a production version of your app:
+The app stores `projects.json` and `devices.json` under the Tauri app data
+directory (owner-only permissions). Sessions live in memory and refresh shortly
+before they expire.
 
-```sh
-npm run build
-```
+## Notes
 
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+- The gRPC listener is plaintext (h2c). Put a TLS terminator in front for remote
+  servers; the app uses `https://` and the platform trust roots when the project
+  URL says so.
+- Renaming a collection and its API rules are supported over gRPC. Field
+  add/drop/rename is not exposed yet.

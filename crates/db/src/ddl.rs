@@ -1,629 +1,364 @@
-//! DDL generation for user collections.
+//! Pure SQL generation for table changes (no I/O, easy to unit-test).
 //!
-//! Every identifier is validated upstream ([`crate::types`]) and quoted here, so
-//! a name can never escape its statement. Column *types* come from the type
-//! mapper and are chosen from a fixed set of literals, never interpolated from
-//! user input.
+//! Structure comes from sea-query (identifiers always quoted). Statements it has
+//! no builder for (unique indexes by repo naming, RLS) are assembled from
+//! `Ident::quoted()`, whose charset cannot contain a quote.
+//!
+//! Shape matches the rest of lazypock: `id text primary key` (the application
+//! generates ids), `created`/`updated` with `default now()`, uniqueness via a
+//! separate `idx_<table>_<column>` index.
 
-use lazypock_core::error::{Error, Result};
+use crate::ident::Ident;
+use crate::schema::{Collection, Field};
+use crate::types::{FieldType, option_bool};
+use sea_query::{Alias, ColumnDef, ColumnType, Expr, PostgresQueryBuilder, Table};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::collections::{Collection, Field};
-use crate::types::{
-    self, validate_identifier, CollectionType, AUTH_SYSTEM_COLUMNS, MAX_IDENTIFIER_LEN,
-    SYSTEM_COLUMNS,
-};
+use lazypock_core::Result;
 
-/// Quote an identifier for use in SQL.
-///
-/// Validated callers cannot produce a quote character, but the escaping is kept
-/// so this stays correct if it is ever called with unchecked input.
-pub fn quote_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
+const MAX_IDENTIFIER_LEN: usize = 63;
 
-/// Deterministic, collision-resistant index name for a column.
-///
-/// Postgres index names are per-schema and capped at 63 bytes, so long
-/// `table_field` pairs are truncated with a content hash suffix.
+/// Deterministic index name; long `table_column` pairs get a hash suffix.
 pub fn index_name(table: &str, column: &str) -> String {
     let base = format!("idx_{table}_{column}");
     if base.len() <= MAX_IDENTIFIER_LEN {
         return base;
     }
     let digest = Sha256::digest(base.as_bytes());
-    let suffix: String = digest[..4]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let suffix: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
     let keep = MAX_IDENTIFIER_LEN - suffix.len() - 1;
     format!("{}_{suffix}", &base[..keep])
 }
 
-/// `create table` for a collection, including system columns and single-relation
-/// foreign keys.
-///
-/// `resolve_table` maps a relation field's `collectionId` to a table name.
-pub fn create_table_statement(
-    collection: &Collection,
-    resolve_table: &dyn Fn(&str) -> Option<String>,
-) -> Result<String> {
-    validate_identifier("collection name", &collection.name)?;
-    if collection.collection_type == CollectionType::View {
-        return Err(Error::unsupported(
-            "create_table_statement does not build views",
-        ));
-    }
-
-    let mut columns = vec![
-        format!("{} text primary key", quote_ident("id")),
-        format!(
-            "{} timestamptz not null default now()",
-            quote_ident("created")
-        ),
-        format!(
-            "{} timestamptz not null default now()",
-            quote_ident("updated")
-        ),
-    ];
-
-    if collection.collection_type == CollectionType::Auth {
-        // From the shared definition, never hardcoded: a column the constant lists
-        // but this misses is a column the definition advertises and the table lacks.
-        for (name, definition) in types::auth_system_column_definitions() {
-            columns.push(format!("{} {definition}", quote_ident(name)));
-        }
-    }
-
-    for field in &collection.fields {
-        columns.push(column_definition(field, resolve_table)?);
-    }
-
-    Ok(format!(
-        "create table {} (\n    {}\n)",
-        quote_ident(&collection.name),
-        columns.join(",\n    ")
-    ))
-}
-
-fn column_definition(
-    field: &Field,
-    resolve_table: &dyn Fn(&str) -> Option<String>,
-) -> Result<String> {
-    let column = quote_ident(&field.name);
-    let column_type = field.column_type()?;
-    let mut definition = format!("{column} {column_type}");
-
-    // The declared `default` is part of the column, so the database applies it to a
-    // row that omits the value — which is what the documented option promises.
-    if let Some(default) = types::default_sql(field.field_type, &field.options)? {
-        definition.push_str(&format!(" default {default}"));
-    }
-
-    if field.required {
-        definition.push_str(" not null");
-    }
-
-    // A single relation gets a real foreign key so the database enforces
-    // referential integrity. Multi-relations cannot (Postgres has no array
-    // element FK) and are validated by the records layer.
-    if field.field_type == types::FieldType::Relation && !field.is_multiple() {
-        let target_id = types::relation_target(&field.options).ok_or_else(|| {
-            Error::invalid(format!(
-                "relation field {:?} has no collectionId",
-                field.name
-            ))
-        })?;
-        let target = resolve_table(target_id).ok_or_else(|| {
-            Error::invalid(format!(
-                "relation field {:?} references unknown collection {target_id:?}",
-                field.name
-            ))
-        })?;
-        let on_delete = if types::option_bool(&field.options, "cascadeDelete") {
-            "on delete cascade"
-        } else {
-            "on delete set null"
-        };
-        definition.push_str(&format!(
-            " references {} ({}) {on_delete}",
-            quote_ident(&target),
-            quote_ident("id")
-        ));
-    }
-
-    Ok(definition)
-}
-
-/// Statements to add a column, in order.
-///
-/// A required column is added as `not null default <zero>` and the default is
-/// then dropped: on Postgres 11+ a constant default is stored as metadata, so
-/// this does not rewrite the table, and dropping the default means later inserts
-/// must supply a value rather than silently getting the placeholder.
-pub fn add_column_statements(table: &str, field: &Field) -> Result<Vec<String>> {
-    validate_identifier("collection name", table)?;
-    let target = quote_ident(table);
-    let column = quote_ident(&field.name);
-    let column_type = field.column_type()?;
-
-    if !field.required {
-        let default = types::default_sql(field.field_type, &field.options)?
-            .map(|literal| format!(" default {literal}"))
-            .unwrap_or_default();
-        return Ok(vec![format!(
-            "alter table {target} add column {column} {column_type}{default}"
-        )]);
-    }
-
-    // A declared default is already a valid value for the rows that exist, and it is
-    // what the declaration asked for, so it is installed instead of the placeholder
-    // below — and kept, rather than dropped.
-    if let Some(literal) = types::default_sql(field.field_type, &field.options)? {
-        return Ok(vec![format!(
-            "alter table {target} add column {column} {column_type} not null default {literal}"
-        )]);
-    }
-
-    let Some(zero) = types::zero_default(field.field_type, &field.options) else {
-        return Err(Error::invalid(format!(
-            "cannot add the required field {:?}: a required {} field has no safe placeholder value. \
-             Add it as optional, populate it, then set it required.",
-            field.name, field.field_type
-        )));
+fn typed_column(name: Alias, ty: FieldType, options: &Value) -> Result<ColumnDef> {
+    let mut c = ColumnDef::new(name);
+    match ty.column_type(options)? {
+        "text" => c.text(),
+        "bigint" => c.big_integer(),
+        "double precision" => c.double(),
+        "boolean" => c.boolean(),
+        "timestamptz" => c.timestamp_with_time_zone(),
+        "text[]" => c.array(ColumnType::Text),
+        _ => c.json_binary(),
     };
-
-    Ok(vec![
-        format!("alter table {target} add column {column} {column_type} not null default {zero}"),
-        format!("alter table {target} alter column {column} drop default"),
-    ])
+    Ok(c)
 }
 
-/// `alter table ... drop column`.
-pub fn drop_column_statement(table: &str, column: &str) -> Result<String> {
-    validate_identifier("collection name", table)?;
-    validate_identifier("field name", column)?;
-    if SYSTEM_COLUMNS.contains(&column) || AUTH_SYSTEM_COLUMNS.contains(&column) {
-        return Err(Error::invalid(format!(
-            "{column:?} is a built-in column and cannot be dropped"
-        )));
+fn column(f: &Field) -> Result<ColumnDef> {
+    let mut c = typed_column(f.name.alias(), f.ty, &f.options)?;
+    if f.required {
+        c.not_null();
     }
-    Ok(format!(
-        "alter table {} drop column {}",
-        quote_ident(table),
-        quote_ident(column)
-    ))
+    Ok(c)
 }
 
-/// `alter table ... alter column ... type ...`, with an explicit cast.
-pub fn alter_column_type_statement(table: &str, column: &str, column_type: &str) -> Result<String> {
-    validate_identifier("collection name", table)?;
-    validate_identifier("field name", column)?;
-    if !is_known_column_type(column_type) {
-        return Err(Error::invalid(format!(
-            "refusing to alter a column to unknown type {column_type:?}"
-        )));
+/// `create table` plus its indexes, as separate statements.
+pub fn create_table(c: &Collection) -> Result<Vec<String>> {
+    let mut t = Table::create();
+    t.table(c.name.alias())
+        .col(
+            ColumnDef::new(Alias::new("id"))
+                .text()
+                .not_null()
+                .primary_key(),
+        )
+        .col(
+            ColumnDef::new(Alias::new("created"))
+                .timestamp_with_time_zone()
+                .not_null()
+                .default(Expr::cust("now()")),
+        )
+        .col(
+            ColumnDef::new(Alias::new("updated"))
+                .timestamp_with_time_zone()
+                .not_null()
+                .default(Expr::cust("now()")),
+        );
+
+    if c.ty.is_auth() {
+        t.col(ColumnDef::new(Alias::new("email")).text())
+            .col(ColumnDef::new(Alias::new("password_hash")).text())
+            .col(
+                ColumnDef::new(Alias::new("verified"))
+                    .boolean()
+                    .not_null()
+                    .default(false),
+            )
+            .col(ColumnDef::new(Alias::new("token_key")).text())
+            .col(
+                ColumnDef::new(Alias::new("emailVisibility"))
+                    .boolean()
+                    .not_null()
+                    .default(false),
+            );
     }
-    let target = quote_ident(table);
-    let column_quoted = quote_ident(column);
-    Ok(format!(
-        "alter table {target} alter column {column_quoted} type {column_type} \
-         using {column_quoted}::{column_type}"
-    ))
+    for f in &c.fields {
+        t.col(column(f)?);
+    }
+
+    let mut out = vec![t.to_string(PostgresQueryBuilder)];
+    for f in c.fields.iter().filter(|f| f.is_unique) {
+        out.push(create_unique_index(&c.name, &f.name));
+    }
+    if c.ty.is_auth() {
+        out.push(create_auth_email_index(&c.name));
+    }
+    out.push(create_change_trigger(&c.name));
+    Ok(out)
 }
 
-/// `alter table ... rename column ... to ...`.
-pub fn rename_column_statement(table: &str, from: &str, to: &str) -> Result<String> {
-    validate_identifier("collection name", table)?;
-    validate_identifier("field name", from)?;
-    validate_identifier("field name", to)?;
-    Ok(format!(
-        "alter table {} rename column {} to {}",
-        quote_ident(table),
-        quote_ident(from),
-        quote_ident(to)
-    ))
-}
-
-/// `create unique index` for a column.
-pub fn create_unique_index_statement(table: &str, column: &str) -> String {
+/// The trigger that appends to `_rt_log` and notifies `lazypock_rt`.
+pub fn create_change_trigger(table: &Ident) -> String {
     format!(
-        "create unique index {} on {} ({})",
-        quote_ident(&index_name(table, column)),
-        quote_ident(table),
-        quote_ident(column)
+        "create trigger lazypock_change_event after insert or update or delete on {} for each row execute function lazypock_change_event()",
+        table.quoted()
     )
 }
 
-/// `create index` for a column: the DDL behind a field's `indexed` flag.
-pub fn create_index_statement(table: &str, column: &str) -> String {
+pub fn create_unique_index(table: &Ident, column: &Ident) -> String {
     format!(
-        "create index {} on {} ({})",
-        quote_ident(&index_name(table, column)),
-        quote_ident(table),
-        quote_ident(column)
+        "create unique index \"{}\" on {} ({})",
+        index_name(table.as_str(), column.as_str()),
+        table.quoted(),
+        column.quoted()
     )
 }
 
-/// The case-insensitive unique email index every auth collection needs.
-///
-/// Login looks an account up by `lower(email)`, so a duplicate would make that
-/// lookup ambiguous — and would let two accounts share one address. The index is
-/// partial so several accounts may have no email at all, which is what an
-/// OAuth-only account looks like.
-pub fn create_auth_email_index_statement(table: &str) -> String {
+/// Login looks an account up by `lower(email)`; partial, so accounts without an
+/// email (OAuth-only) do not collide.
+pub fn create_auth_email_index(table: &Ident) -> String {
     format!(
-        "create unique index {} on {} (lower(\"email\")) where \"email\" is not null",
-        quote_ident(&index_name(table, "email")),
-        quote_ident(table)
+        "create unique index \"{}\" on {} (lower(\"email\")) where \"email\" is not null",
+        index_name(table.as_str(), "email"),
+        table.quoted()
     )
 }
 
-/// The name of the trigger that turns a collection's changes into realtime events.
-pub const REALTIME_TRIGGER: &str = "lazypock_change";
-
-/// The statements that make a collection publish change events, or stop it.
-///
-/// Idempotent in both directions. Postgres has no `create trigger if not exists`
-/// on the versions lazypock supports, so the trigger is dropped first and the
-/// pair is then safe to re-run.
-///
-/// Disabling **drops** the trigger rather than `disable trigger name`, because a
-/// disabled trigger still costs a lookup on every write. This switch exists to
-/// remove that cost, so dropping is the only form that delivers it.
-pub fn realtime_trigger_statements(table: &str, enabled: bool) -> Result<Vec<String>> {
-    validate_identifier("collection name", table)?;
-    let table = quote_ident(table);
-    let drop = format!("drop trigger if exists {REALTIME_TRIGGER} on {table}");
-    if !enabled {
-        return Ok(vec![drop]);
-    }
-    Ok(vec![
-        drop,
-        format!(
-            "create trigger {REALTIME_TRIGGER} after insert or update or delete on {table} \
-             for each row execute function lazypock_change_event()"
-        ),
-    ])
-}
-
-/// `drop index if exists`.
-pub fn drop_index_statement(table: &str, column: &str) -> String {
+/// A plain, non-unique index for `options.indexed`.
+pub fn create_field_index(table: &Ident, column: &Ident) -> String {
     format!(
-        "drop index if exists {}",
-        quote_ident(&index_name(table, column))
+        "create index if not exists \"{}\" on {} ({})",
+        index_name(table.as_str(), &format!("{}_idx", column.as_str())),
+        table.quoted(),
+        column.quoted()
     )
 }
 
-/// `create view` for a view collection.
-///
-/// `security_invoker = true` (Postgres 15+) is not optional: without it a view runs
-/// with the *owner's* privileges and silently bypasses the row-level security on the
-/// tables it reads, which would publish exactly what a rule was meant to hide.
-pub fn create_view_statement(name: &str, query: &str) -> Result<String> {
-    validate_identifier("collection name", name)?;
-    Ok(format!(
-        "create view {} with (security_invoker = true) as {}",
-        quote_ident(name),
-        view_query(name, query)?
-    ))
-}
-
-/// `create or replace view` — a view whose query changed.
-///
-/// Postgres only replaces a view when the column list is compatible (same names and
-/// types in the same order, or new columns appended). A change that renames or drops a
-/// column fails, and the caller reports the database's message: dropping and
-/// re-creating would silently discard whatever depends on it.
-pub fn replace_view_statement(name: &str, query: &str) -> Result<String> {
-    validate_identifier("collection name", name)?;
-    Ok(format!(
-        "create or replace view {} with (security_invoker = true) as {}",
-        quote_ident(name),
-        view_query(name, query)?
-    ))
-}
-
-/// `drop view if exists ... cascade`.
-pub fn drop_view_statement(name: &str) -> Result<String> {
-    validate_identifier("collection name", name)?;
-    Ok(format!("drop view if exists {} cascade", quote_ident(name)))
-}
-
-/// Validate a view's SQL.
-///
-/// The query is interpolated into a `CREATE VIEW`, so it must be **one statement**: a
-/// `;` would end the `CREATE VIEW` and let the rest run as separate SQL — the query is
-/// editable from the Studio as a superuser, but "a view definition is a SELECT" is the
-/// contract, and a definition that is not is refused rather than executed. A single
-/// `SELECT` never needs a trailing semicolon, so nothing legitimate is lost.
-fn view_query<'a>(name: &str, query: &'a str) -> Result<&'a str> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Err(Error::invalid(format!("the view {name:?} needs a query")));
-    }
-    if query.contains(';') {
-        return Err(Error::invalid(format!(
-            "the view {name:?} must be a single SELECT statement: remove the `;`"
-        )));
-    }
-    Ok(query)
-}
-
-/// `drop table if exists ... cascade`.
-///
-/// `cascade` is what lets a collection another collection's relation points at be
-/// deleted: Postgres drops the referencing foreign key, not the referencing table.
-/// Without it the drop fails on the dependant, which `main` did not do — it dropped
-/// with `cascade` — and the Studio's delete has no way to resolve (it sends no
-/// `cascade`/`force` parameter).
-pub fn drop_table_statement(table: &str) -> Result<String> {
-    validate_identifier("collection name", table)?;
-    Ok(format!(
-        "drop table if exists {} cascade",
-        quote_ident(table)
-    ))
-}
-
-/// Column types this module is allowed to emit.
-fn is_known_column_type(column_type: &str) -> bool {
-    matches!(
-        column_type,
-        "text" | "bigint" | "double precision" | "boolean" | "timestamptz" | "text[]" | "jsonb"
+pub fn drop_field_index(table: &Ident, column: &Ident) -> String {
+    format!(
+        "drop index if exists \"{}\"",
+        index_name(table.as_str(), &format!("{}_idx", column.as_str()))
     )
+}
+
+/// `required` is a column constraint, so changing it on a live field is DDL.
+pub fn set_not_null(table: &Ident, column: &Ident, required: bool) -> String {
+    let action = if required { "set" } else { "drop" };
+    format!(
+        "alter table {} alter column {} {action} not null",
+        table.quoted(),
+        column.quoted()
+    )
+}
+
+pub fn drop_unique_index(table: &Ident, column: &Ident) -> String {
+    format!(
+        "drop index if exists \"{}\"",
+        index_name(table.as_str(), column.as_str())
+    )
+}
+
+pub fn rename_index(table: &Ident, from: &Ident, to: &Ident) -> String {
+    format!(
+        "alter index if exists \"{}\" rename to \"{}\"",
+        index_name(table.as_str(), from.as_str()),
+        index_name(table.as_str(), to.as_str())
+    )
+}
+
+pub fn drop_table(name: &Ident) -> String {
+    Table::drop()
+        .table(name.alias())
+        .to_string(PostgresQueryBuilder)
+}
+
+pub fn rename_table(from: &Ident, to: &Ident) -> String {
+    Table::rename()
+        .table(from.alias(), to.alias())
+        .to_string(PostgresQueryBuilder)
+}
+
+/// Adding a required column to a table that may have rows: add it with a zero
+/// value, then drop the default, so existing rows stay valid.
+pub fn add_column(table: &Ident, f: &Field) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    let mut col = typed_column(f.name.alias(), f.ty, &f.options)?;
+    if f.required {
+        let zero = match f.ty {
+            FieldType::Number => "0",
+            FieldType::Bool => "false",
+            FieldType::Date => "now()",
+            FieldType::Json => "'{}'::jsonb",
+            FieldType::Select | FieldType::Relation | FieldType::File
+                if crate::types::is_multiple(&f.options) =>
+            {
+                "'{}'::text[]"
+            }
+            _ => "''",
+        };
+        col.not_null().default(Expr::cust(zero));
+        out.push(
+            Table::alter()
+                .table(table.alias())
+                .add_column(col)
+                .to_string(PostgresQueryBuilder),
+        );
+        out.push(format!(
+            "alter table {} alter column {} drop default",
+            table.quoted(),
+            f.name.quoted()
+        ));
+    } else {
+        out.push(
+            Table::alter()
+                .table(table.alias())
+                .add_column(col)
+                .to_string(PostgresQueryBuilder),
+        );
+    }
+    if f.is_unique {
+        out.push(create_unique_index(table, &f.name));
+    }
+    if option_bool(&f.options, "indexed") {
+        out.push(create_field_index(table, &f.name));
+    }
+    Ok(out)
+}
+
+pub fn drop_column(table: &Ident, col: &Ident) -> String {
+    Table::alter()
+        .table(table.alias())
+        .drop_column(col.alias())
+        .to_string(PostgresQueryBuilder)
+}
+
+pub fn rename_column(table: &Ident, from: &Ident, to: &Ident) -> String {
+    Table::alter()
+        .table(table.alias())
+        .rename_column(from.alias(), to.alias())
+        .to_string(PostgresQueryBuilder)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collections::{CreateCollection, CreateField};
     use crate::types::CollectionType;
     use serde_json::json;
 
-    fn field(name: &str, field_type: &str, options: serde_json::Value) -> Field {
-        Field {
-            id: "f1".into(),
-            collection_id: "c1".into(),
-            name: name.into(),
-            field_type: types::FieldType::parse(field_type).unwrap(),
-            required: false,
-            is_unique: false,
-            options,
-            position: 0,
-        }
-    }
-
-    fn coll(name: &str, collection_type: CollectionType, fields: Vec<Field>) -> Collection {
-        Collection {
-            id: "c1".into(),
-            name: name.into(),
-            collection_type,
-            options: json!({}),
-            rules: json!({}),
-            fields,
-            created: std::time::SystemTime::now(),
-            updated: std::time::SystemTime::now(),
-        }
+    fn id(s: &str) -> Ident {
+        Ident::new(s).unwrap()
     }
 
     #[test]
-    fn quotes_and_escapes_identifiers() {
-        assert_eq!(quote_ident("posts"), "\"posts\"");
-        assert_eq!(quote_ident("we\"ird"), "\"we\"\"ird\"");
-    }
-
-    #[test]
-    fn index_names_stay_within_the_postgres_limit() {
-        assert_eq!(index_name("posts", "title"), "idx_posts_title");
-
-        let long_table = "a".repeat(60);
-        let long_column = "b".repeat(60);
-        let name = index_name(&long_table, &long_column);
-        assert!(name.len() <= MAX_IDENTIFIER_LEN, "{name} is too long");
-        // Deterministic and distinct for different inputs.
-        assert_eq!(name, index_name(&long_table, &long_column));
-        assert_ne!(name, index_name(&long_column, &long_table));
-    }
-
-    #[test]
-    fn create_table_includes_system_columns_and_fields() {
-        let mut title = field("title", "text", json!({}));
+    fn create_base_table() {
+        let mut c = Collection::new("posts", CollectionType::Base).unwrap();
+        let mut title = Field::new("title", FieldType::Text).unwrap();
         title.required = true;
-        let collection = coll("posts", CollectionType::Base, vec![title]);
-
-        let sql = create_table_statement(&collection, &|_| None).unwrap();
-        assert!(sql.starts_with("create table \"posts\" ("), "{sql}");
-        assert!(sql.contains("\"id\" text primary key"), "{sql}");
-        assert!(
-            sql.contains("\"created\" timestamptz not null default now()"),
-            "{sql}"
+        let mut slug = Field::new("slug", FieldType::Text).unwrap();
+        slug.is_unique = true;
+        let mut views = Field::new("views", FieldType::Number).unwrap();
+        views.options = json!({"onlyInt": true});
+        c.fields = vec![
+            title,
+            slug,
+            views,
+            Field::new("meta", FieldType::Json).unwrap(),
+        ];
+        let sql = create_table(&c).unwrap();
+        assert!(sql[0].starts_with("CREATE TABLE \"posts\""), "{}", sql[0]);
+        assert!(sql[0].contains("\"id\" text NOT NULL PRIMARY KEY"));
+        assert!(sql[0].contains("\"created\" timestamp with time zone NOT NULL DEFAULT now()"));
+        assert!(sql[0].contains("\"title\" text NOT NULL"));
+        assert!(sql[0].contains("\"views\" bigint"));
+        assert!(sql[0].contains("\"meta\" jsonb"));
+        assert_eq!(
+            sql[1],
+            "create unique index \"idx_posts_slug\" on \"posts\" (\"slug\")"
         );
         assert!(
-            sql.contains("\"updated\" timestamptz not null default now()"),
-            "{sql}"
+            sql[2].contains("create trigger lazypock_change_event"),
+            "{}",
+            sql[2]
         );
-        assert!(sql.contains("\"title\" text not null"), "{sql}");
+        assert_eq!(sql.len(), 3);
     }
 
     #[test]
-    fn auth_collections_get_the_auth_system_columns() {
-        let collection = coll("users", CollectionType::Auth, vec![]);
-        let sql = create_table_statement(&collection, &|_| None).unwrap();
-        for column in AUTH_SYSTEM_COLUMNS {
-            assert!(
-                sql.contains(&format!("\"{column}\"")),
-                "missing {column}: {sql}"
-            );
+    fn auth_table_has_system_columns_and_email_index() {
+        let c = Collection::new("users", CollectionType::Auth).unwrap();
+        let sql = create_table(&c).unwrap();
+        for col in [
+            "\"email\" text",
+            "\"password_hash\" text",
+            "\"verified\" bool NOT NULL DEFAULT FALSE",
+            "\"token_key\" text",
+            "\"emailVisibility\" bool NOT NULL DEFAULT FALSE",
+        ] {
+            assert!(sql[0].contains(col), "{col} in {}", sql[0]);
         }
         assert!(
-            sql.contains("\"verified\" boolean not null default false"),
-            "{sql}"
+            sql.iter()
+                .any(|s| s.contains("(lower(\"email\")) where \"email\" is not null"))
+        );
+        assert!(
+            sql.last()
+                .unwrap()
+                .contains("create trigger lazypock_change_event")
         );
     }
 
     #[test]
-    fn single_relations_get_a_foreign_key() {
-        let mut author = field("author", "relation", json!({"collectionId": "users"}));
-        author.required = false;
-        let collection = coll("posts", CollectionType::Base, vec![author]);
-
-        let resolve = |id: &str| (id == "users").then(|| "users".to_string());
-        let sql = create_table_statement(&collection, &resolve).unwrap();
-        assert!(
-            sql.contains("\"author\" text references \"users\" (\"id\") on delete set null"),
-            "{sql}"
-        );
-
-        // cascadeDelete switches the FK action.
-        let mut cascade = field(
-            "author",
-            "relation",
-            json!({"collectionId": "users", "cascadeDelete": true}),
-        );
-        cascade.required = false;
-        let collection = coll("posts", CollectionType::Base, vec![cascade]);
-        let sql = create_table_statement(&collection, &resolve).unwrap();
-        assert!(sql.contains("on delete cascade"), "{sql}");
+    fn unsupported_types_cannot_be_created() {
+        let mut c = Collection::new("posts", CollectionType::Base).unwrap();
+        c.fields = vec![Field::new("r", FieldType::Autodate).unwrap()];
+        assert!(create_table(&c).is_err());
     }
 
     #[test]
-    fn unresolvable_relation_targets_fail_loud() {
-        let relation = field("author", "relation", json!({"collectionId": "missing"}));
-        let collection = coll("posts", CollectionType::Base, vec![relation]);
-        let err = create_table_statement(&collection, &|_| None).unwrap_err();
-        assert!(err.message().contains("unknown collection"), "{err}");
-    }
-
-    #[test]
-    fn required_columns_are_added_with_a_placeholder_default_that_is_then_dropped() {
-        let mut required = field("title", "text", json!({}));
-        required.required = true;
-        let statements = add_column_statements("posts", &required).unwrap();
-        assert_eq!(statements.len(), 2);
-        assert!(
-            statements[0].contains("add column \"title\" text not null default ''"),
-            "{}",
-            statements[0]
-        );
-        assert!(
-            statements[1].contains("alter column \"title\" drop default"),
-            "{}",
-            statements[1]
-        );
-
-        let optional = field("subtitle", "text", json!({}));
-        let statements = add_column_statements("posts", &optional).unwrap();
+    fn alter_sql() {
+        let mut f = Field::new("n", FieldType::Number).unwrap();
         assert_eq!(
-            statements,
-            vec!["alter table \"posts\" add column \"subtitle\" text"]
+            add_column(&id("t"), &f).unwrap(),
+            ["ALTER TABLE \"t\" ADD COLUMN \"n\" double precision"]
         );
-    }
-
-    #[test]
-    fn required_relations_cannot_be_added_to_an_existing_collection() {
-        let mut relation = field("author", "relation", json!({"collectionId": "users"}));
-        relation.required = true;
-        let err = add_column_statements("posts", &relation).unwrap_err();
-        assert!(err.message().contains("no safe placeholder"), "{err}");
-    }
-
-    #[test]
-    fn built_in_columns_cannot_be_dropped() {
-        for column in SYSTEM_COLUMNS {
-            assert!(drop_column_statement("posts", column).is_err(), "{column}");
-        }
-        assert!(drop_column_statement("posts", "title").is_ok());
-        assert!(drop_column_statement("Posts", "title").is_err());
-    }
-
-    #[test]
-    fn column_type_changes_only_allow_known_types() {
-        assert!(alter_column_type_statement("posts", "views", "bigint").is_ok());
-        let err =
-            alter_column_type_statement("posts", "views", "text; drop table posts").unwrap_err();
-        assert!(err.message().contains("unknown type"), "{err}");
-    }
-
-    #[test]
-    fn drop_table_is_quoted_and_guarded() {
-        // `cascade` so a relation pointing at the deleted collection does not block it.
+        f.required = true;
+        let sql = add_column(&id("t"), &f).unwrap();
+        assert!(
+            sql[0].contains("NOT NULL DEFAULT 0") && sql[1].ends_with("drop default"),
+            "{sql:?}"
+        );
         assert_eq!(
-            drop_table_statement("posts").unwrap(),
-            "drop table if exists \"posts\" cascade"
+            drop_column(&id("t"), &id("n")),
+            "ALTER TABLE \"t\" DROP COLUMN \"n\""
         );
-        assert!(drop_table_statement("Posts").is_err());
+        assert_eq!(
+            rename_column(&id("t"), &id("a"), &id("b")),
+            "ALTER TABLE \"t\" RENAME COLUMN \"a\" TO \"b\""
+        );
+        assert_eq!(
+            rename_table(&id("a"), &id("b")),
+            "ALTER TABLE \"a\" RENAME TO \"b\""
+        );
+        assert_eq!(drop_table(&id("a")), "DROP TABLE \"a\"");
     }
 
     #[test]
-    fn auth_collections_get_a_case_insensitive_unique_email_index() {
-        let statement = create_auth_email_index_statement("users");
-        assert!(
-            statement.starts_with("create unique index \"idx_users_email\" on \"users\""),
-            "{statement}"
-        );
-        assert!(statement.contains("(lower(\"email\"))"), "{statement}");
-        assert!(
-            statement.contains("where \"email\" is not null"),
-            "{statement}"
-        );
-    }
-
-    #[test]
-    fn collection_validation_rejects_bad_input() {
-        let mut create = CreateCollection {
-            name: "posts".into(),
-            collection_type: CollectionType::Base,
-            fields: vec![CreateField {
-                name: "title".into(),
-                field_type: types::FieldType::Text,
-                required: false,
-                unique: false,
-                options: json!({}),
-            }],
-            rules: json!({}),
-            options: json!({}),
-            adopt_existing_table: false,
-        };
-        // Duplicate field names.
-        create.fields.push(CreateField {
-            name: "title".into(),
-            field_type: types::FieldType::Text,
-            required: false,
-            unique: false,
-            options: json!({}),
-        });
-        let collection = Collection {
-            id: "c1".into(),
-            name: create.name.clone(),
-            collection_type: create.collection_type,
-            options: json!({}),
-            rules: json!({}),
-            fields: create
-                .fields
-                .iter()
-                .enumerate()
-                .map(|(position, field)| Field {
-                    id: format!("f{position}"),
-                    collection_id: "c1".into(),
-                    name: field.name.clone(),
-                    field_type: field.field_type,
-                    required: field.required,
-                    is_unique: field.unique,
-                    options: field.options.clone(),
-                    position: position as i32,
-                })
-                .collect(),
-            created: std::time::SystemTime::now(),
-            updated: std::time::SystemTime::now(),
-        };
-        let err = collection.validate().unwrap_err();
-        assert!(err.message().contains("duplicate field"), "{err}");
-    }
-
-    #[test]
-    fn password_fields_are_rejected_as_explicit_fields() {
-        let field = field("password", "password", json!({}));
-        let err = field.validate(CollectionType::Auth).unwrap_err();
-        assert!(err.message().contains("built-in auth column"), "{err}");
+    fn long_index_names_are_hashed_and_bounded() {
+        let long = "x".repeat(60);
+        let name = index_name(&long, "column");
+        assert!(name.len() <= MAX_IDENTIFIER_LEN, "{name}");
+        assert_eq!(name, index_name(&long, "column"));
+        assert_ne!(name, index_name(&long, "other"));
     }
 }

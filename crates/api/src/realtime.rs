@@ -1,281 +1,146 @@
-//! The realtime SSE endpoint (`PLAN.md` section 8.1).
+//! Realtime change fan-out.
 //!
-//! A client subscribes here and receives one SSE event per change it is allowed
-//! to see, filtered by the same row-level security as an ordinary read.
+//! The database trigger writes `_rt_log` and publishes a small JSON payload on
+//! `lazypock_rt`. One dedicated connection per node listens; every SSE
+//! subscriber gets a local broadcast receiver. The payload names the connection
+//! that caused the change, so a device can ignore its own writes while its other
+//! devices receive them.
 
-use std::convert::Infallible;
-use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use axum::extract::{Extension, Query, State};
-use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
-use futures_util::{stream, StreamExt};
-use lazypock_core::error::Error;
-use lazypock_db::rls::context::{Action, RequestContext};
-use lazypock_realtime::{Delivered, Hub, Subscription};
 use serde::Deserialize;
-use serde_json::json;
+use tokio::sync::broadcast;
 
-use crate::auth::Principal;
-use crate::error::ApiError;
-use crate::state::AppState;
+use lazypock_db::Db;
 
-/// Heartbeat interval. Long enough to be cheap, short enough that a dead proxy
-/// connection is noticed.
-const HEARTBEAT: Duration = Duration::from_secs(25);
+/// Events a slow subscriber may fall behind before it is disconnected.
+const CAPACITY: usize = 256;
 
-/// Query parameters for `GET /api/realtime`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RealtimeParams {
-    /// What to subscribe to, comma separated: `posts`, `posts/p1`, or `*`.
-    ///
-    /// A single value rather than a repeated parameter because that is what the
-    /// query-string parser supports; the SDK builds it.
-    pub subscribe: Option<String>,
-    /// Resume after this `_rt_log` id, which is the `id` of the last event the
-    /// client saw.
-    pub last_event_id: Option<i64>,
+/// The trigger payload; short keys keep `pg_notify` under its 8 kB limit.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Change {
+    #[serde(rename = "i")]
+    pub id: i64,
+    #[serde(rename = "c")]
+    pub collection: String,
+    #[serde(rename = "op")]
+    pub op: String,
+    #[serde(rename = "id")]
+    pub record_id: String,
+    #[serde(rename = "o", default)]
+    pub origin: Option<String>,
+    /// The row after the change (before it, for a delete). Omitted when it
+    /// would push the notification past Postgres's payload limit.
+    #[serde(rename = "r", default)]
+    pub record: Option<serde_json::Value>,
 }
 
-/// `GET /api/realtime`
-pub async fn realtime(
-    State(state): State<AppState>,
-    Query(params): Query<RealtimeParams>,
-    Extension(principal): Extension<Principal>,
-) -> Result<Response, ApiError> {
-    // The base context; each subscription overrides its action (list for a
-    // collection, view for a record) before it is stored.
-    let context = principal.request_context(Action::List);
-    let connection_id = context.connection_id.clone();
+#[derive(Clone, Debug)]
+pub struct Realtime {
+    tx: broadcast::Sender<Change>,
+    enabled: Arc<AtomicBool>,
+}
 
-    let requested = match params.subscribe.as_deref().map(str::trim) {
-        None | Some("") => {
-            return Err(ApiError::new(Error::invalid(
-                "`subscribe` is required, for example `subscribe=posts` or `subscribe=*`",
-            )))
-        }
-        Some(value) => value,
-    };
+impl Default for Realtime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
-    let mut subscriptions: Vec<(Subscription, RequestContext)> = Vec::new();
-    for spec in requested.split(',') {
-        let spec = spec.trim();
-        if spec.is_empty() {
-            continue;
-        }
-        if spec == lazypock_realtime::REGISTRY_TOPIC && !principal.is_superuser() {
-            return Err(ApiError::new(Error::forbidden(
-                "the collection registry is only available to superusers",
-            )));
-        }
-        for (collection, record_id) in expand(&state, spec)? {
-            // A collection-wide subscription is a list; a record-specific one is
-            // a view. They must not share an action, or a public `viewRule`
-            // would widen a subscription to the whole collection.
-            let action = if record_id.is_some() {
-                Action::View
-            } else {
-                Action::List
-            };
-            let context = context.clone().with_action(action);
-            let subscription = state.hub.subscribe(
-                collection,
-                record_id,
-                context.clone(),
-                connection_id.clone(),
-            );
-            subscriptions.push((subscription, context));
+impl Realtime {
+    pub fn new() -> Self {
+        let (tx, _) = broadcast::channel(CAPACITY);
+        Realtime {
+            tx,
+            enabled: Arc::new(AtomicBool::new(true)),
         }
     }
 
-    if subscriptions.is_empty() {
-        return Err(ApiError::new(Error::invalid(
-            "`subscribe` did not name any collection",
-        )));
+    pub fn subscribe(&self) -> broadcast::Receiver<Change> {
+        self.tx.subscribe()
     }
 
-    // Replay first, so a resuming client is caught up before live events arrive.
-    let mut replay: Vec<Event> = Vec::new();
-    if let Some(since) = params.last_event_id {
-        for (subscription, context) in &subscriptions {
-            for delivery in state
-                .hub
-                .replay(subscription.collection(), since, context)
-                .await
-            {
-                replay.push(to_sse(&delivery));
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// The local node's view of the Studio setting; new connections read the
+    /// database so a change takes effect on every node.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn publish(&self, change: Change) {
+        // No subscribers is normal, not an error.
+        let _ = self.tx.send(change);
+    }
+
+    /// Listen until the process exits, reconnecting if Postgres drops the
+    /// dedicated session.
+    pub async fn listen(self, db: Db) {
+        loop {
+            let result = db
+                .listen(|payload| match serde_json::from_str::<Change>(payload) {
+                    Ok(change) => self.publish(change),
+                    Err(error) => {
+                        tracing::debug!(%error, "ignoring an unknown realtime payload")
+                    }
+                })
+                .await;
+            match result {
+                Ok(()) => tracing::warn!("realtime listen stream ended; reconnecting"),
+                Err(error) => tracing::warn!(%error, "could not listen for realtime changes"),
             }
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
-
-    // Boxed so they can be merged: `select_all` needs the streams to be `Unpin`,
-    // and these are built from async blocks.
-    let streams: Vec<EventStream> = subscriptions
-        .into_iter()
-        .map(|(subscription, _context)| -> EventStream {
-            Box::pin(subscription_stream(state.hub.clone(), subscription))
-        })
-        .collect();
-
-    let live = stream::select_all(streams);
-    let body = stream::iter(replay.into_iter().map(Ok::<_, Infallible>)).chain(live);
-
-    Ok(Sse::new(body)
-        .keep_alive(KeepAlive::new().interval(HEARTBEAT))
-        .into_response())
 }
 
-/// Turn one subscription specifier into concrete subscriptions.
-fn expand(state: &AppState, spec: &str) -> Result<Vec<(String, Option<String>)>, ApiError> {
-    // The collection **registry** is a topic, not a table: it reports changes to the
-    // collection definitions themselves, and is what the Studio subscribes to so its
-    // sidebar and record table refresh. It is gated to superusers where it is
-    // expanded, because the payload is a collection's definition (its rules).
-    if spec == lazypock_realtime::REGISTRY_TOPIC {
-        return Ok(vec![(lazypock_realtime::REGISTRY_TOPIC.to_string(), None)]);
+/// Whether one subscriber wants this change.
+///
+/// The writer's own connection is excluded; a change with no origin (Studio,
+/// SQL, an old client) goes to everyone. `collections` is the optional
+/// subscription filter.
+pub fn interested(
+    change: &Change,
+    connection_id: &str,
+    collections: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    if !connection_id.is_empty() && change.origin.as_deref() == Some(connection_id) {
+        return false;
     }
-
-    if spec == "*" {
-        let schema = state.schema.snapshot();
-        return Ok(schema
-            .collections()
-            .iter()
-            .map(|collection| (collection.name.clone(), None))
-            .collect());
-    }
-
-    let (collection, record_id) = match spec.split_once('/') {
-        Some((collection, record_id)) => (collection, Some(record_id.to_string())),
-        None => (spec, None),
-    };
-    if collection.is_empty() {
-        return Err(ApiError::new(Error::invalid(format!(
-            "`{spec}` does not name a collection"
-        ))));
-    }
-
-    // Anything else is refused, so a typo is not silently a subscription that
-    // never fires.
-    let schema = state.schema.snapshot();
-    let Some(resolved) = schema.get(collection) else {
-        return Err(ApiError::new(Error::not_found(format!(
-            "no collection named {collection:?}"
-        ))));
-    };
-    // A view fires no change events (there is no trigger on it), so a subscription
-    // would be an open stream that never delivers. Refusing says so.
-    if resolved.collection_type == lazypock_db::types::CollectionType::View {
-        return Err(ApiError::new(Error::invalid(format!(
-            "the collection {collection:?} is a view: views deliver no realtime events",
-        ))));
-    }
-
-    Ok(vec![(collection.to_string(), record_id)])
-}
-
-/// A boxed SSE stream, so several subscriptions can be merged into one response.
-type EventStream = Pin<Box<dyn stream::Stream<Item = Result<Event, Infallible>> + Send>>;
-
-/// One subscription as a stream, unsubscribing when it is dropped.
-fn subscription_stream(
-    hub: std::sync::Arc<Hub>,
-    subscription: Subscription,
-) -> impl stream::Stream<Item = Result<Event, Infallible>> + Send {
-    struct State {
-        subscription: Subscription,
-        /// Present so the subscription is removed when the stream ends, however
-        /// it ends — including a client that simply disconnects.
-        _guard: Unsubscriber,
-    }
-
-    struct Unsubscriber {
-        hub: std::sync::Arc<Hub>,
-        collection: String,
-        id: u64,
-    }
-
-    impl Drop for Unsubscriber {
-        fn drop(&mut self) {
-            self.hub.unsubscribe(&self.collection, self.id);
-        }
-    }
-
-    let guard = Unsubscriber {
-        collection: subscription.collection().to_string(),
-        id: subscription.id(),
-        hub,
-    };
-
-    stream::unfold(
-        State {
-            subscription,
-            _guard: guard,
-        },
-        |mut state| async move {
-            let delivery = state.subscription.recv().await?;
-            Some((Ok(to_sse(&delivery)), state))
-        },
-    )
-}
-
-/// Render one delivery as an SSE event.
-fn to_sse(delivery: &Delivered) -> Event {
-    let data = json!({
-        "collection": delivery.event.collection,
-        "action": delivery.event.op.as_str(),
-        "id": delivery.event.record_id,
-        "record": delivery.record,
-    });
-
-    Event::default()
-        // The `_rt_log` id, which is what a client sends back as `lastEventId`.
-        .id(delivery.event.log_id.to_string())
-        .event("record")
-        .data(data.to_string())
+    collections.is_none_or(|names| names.contains(&change.collection))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lazypock_realtime::{ChangeEvent, ChangeOp};
-    use serde_json::Value;
 
-    fn delivery(record: Option<Value>) -> Delivered {
-        Delivered {
-            event: ChangeEvent {
-                log_id: 42,
-                collection: "posts".into(),
-                op: ChangeOp::Create,
-                record_id: "p1".into(),
-                origin: None,
-            },
-            record,
+    fn change(origin: Option<&str>, collection: &str) -> Change {
+        Change {
+            id: 7,
+            collection: collection.to_string(),
+            op: "create".into(),
+            record_id: "r1".into(),
+            origin: origin.map(str::to_string),
+            record: None,
         }
     }
 
     #[test]
-    fn an_event_carries_the_resume_id() {
-        let event = to_sse(&delivery(None));
-        // axum does not expose the fields, so the rendered form is checked here.
-        assert!(format!("{event:?}").contains("42"), "{event:?}");
+    fn the_writing_connection_is_skipped_but_its_other_devices_are_not() {
+        let own = change(Some("device-a"), "posts");
+        assert!(!interested(&own, "device-a", None));
+        assert!(interested(&own, "device-b", None));
+        assert!(interested(&change(None, "posts"), "device-a", None));
     }
 
     #[test]
-    fn the_data_names_the_collection_action_and_record() {
-        let event = to_sse(&delivery(Some(json!({"id": "p1"}))));
-        let rendered = format!("{event:?}");
-        assert!(rendered.contains("posts"), "{rendered}");
-        assert!(rendered.contains("create"), "{rendered}");
-        assert!(rendered.contains("p1"), "{rendered}");
-    }
-
-    #[test]
-    fn a_delete_has_no_record() {
-        let mut delivered = delivery(None);
-        delivered.event.op = ChangeOp::Delete;
-        let event = to_sse(&delivered);
-        assert!(format!("{event:?}").contains("delete"), "{event:?}");
+    fn a_subscription_filter_limits_collections() {
+        let names = ["posts".to_string()].into_iter().collect();
+        assert!(interested(&change(None, "posts"), "x", Some(&names)));
+        assert!(!interested(&change(None, "notes"), "x", Some(&names)));
     }
 }

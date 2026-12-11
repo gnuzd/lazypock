@@ -1,0 +1,32 @@
+[package]
+name = "studio"
+version = "0.30.0"
+description = "lazypock studio"
+authors = ["you"]
+edition = "2024"
+
+[lib]
+name = "studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+protoc-bin-vendored = "3.3"
+tonic-prost-build = "0.14.9"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ed25519-dalek = "2"
+getrandom = "0.3"
+hex = "0.4"
+base64 = "0.22"
+prost = "0.14"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+tokio-stream = "0.1"
+tonic = { version = "0.14.9", features = ["tls-ring", "tls-webpki-roots"] }
+tonic-prost = "0.14.9"
+zip = { workspace = true }

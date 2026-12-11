@@ -1,7 +1,5 @@
-//! Tracing / logging setup.
-
-use crate::config::{LogFormat, LogLevel};
 use crate::error::{Error, Result};
+use crate::log::{LogFormat, LogLevel};
 
 /// Install the global tracing subscriber.
 ///
@@ -24,5 +22,5 @@ pub fn init(level: LogLevel, format: LogFormat) -> Result<()> {
             .try_init(),
     };
 
-    installed.map_err(|err| Error::config(format!("failed to initialise telemetry: {err}")))
+    installed.map_err(|err| Error::Config(format!("failed to initialise telemetry: {err}")))
 }

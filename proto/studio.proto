@@ -1,0 +1,594 @@
+syntax = "proto3";
+
+package lazypock.studio.v1;
+
+// What the studio (the Tauri app) calls. Health and the auth handshake need no
+// session; everything else carries `authorization: Bearer <token>` metadata.
+service Studio {
+  rpc Health(HealthRequest) returns (HealthReply);
+  // Host metrics for the Studio's Overview screen.
+  rpc Overview(OverviewRequest) returns (OverviewReply);
+  rpc Enroll(EnrollRequest) returns (EnrollReply);
+  rpc Nonce(NonceRequest) returns (NonceReply);
+  rpc Session(SessionRequest) returns (SessionReply);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsReply);
+  rpc CreateCollection(CreateCollectionRequest) returns (Collection);
+  rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
+  rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
+  rpc GetRecord(GetRecordRequest) returns (RecordReply);
+  rpc CreateRecord(CreateRecordRequest) returns (RecordReply);
+  rpc UpdateRecord(UpdateRecordRequest) returns (RecordReply);
+  rpc DeleteRecord(DeleteRecordRequest) returns (DeleteRecordReply);
+  rpc ListFiles(ListFilesRequest) returns (FilesPage);
+  rpc UploadFile(UploadFileRequest) returns (FileItem);
+  rpc ReadFile(ReadFileRequest) returns (ReadFileReply);
+  rpc DeleteFile(DeleteFileRequest) returns (DeleteFileReply);
+  rpc GetFileRules(GetFileRulesRequest) returns (FileRules);
+  rpc SetFileRules(SetFileRulesRequest) returns (FileRules);
+  rpc GetMailSettings(GetMailSettingsRequest) returns (MailSettings);
+  rpc SetMailSettings(SetMailSettingsRequest) returns (MailSettings);
+  rpc ListLogs(ListLogsRequest) returns (LogsPage);
+  rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
+  rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
+  rpc SetLogRetention(SetLogRetentionRequest) returns (LogRetention);
+  // New log rows as the API records them.
+  rpc WatchLogs(WatchLogsRequest) returns (stream RequestLog);
+  rpc GetRealtime(GetRealtimeRequest) returns (RealtimeSetting);
+  rpc SetRealtime(SetRealtimeRequest) returns (RealtimeSetting);
+  rpc GetCors(GetCorsRequest) returns (CorsSetting);
+  rpc SetCors(SetCorsRequest) returns (CorsSetting);
+  rpc GetStorage(GetStorageRequest) returns (StorageSetting);
+  rpc SetStorage(SetStorageRequest) returns (StorageSetting);
+  rpc TestStorage(TestStorageRequest) returns (TestStorageReply);
+  rpc GetHooks(GetHooksRequest) returns (HooksSetting);
+  rpc SetHooks(SetHooksRequest) returns (HooksSetting);
+  rpc TestHook(TestHookRequest) returns (TestHookReply);
+  rpc ListApiKeys(ListApiKeysRequest) returns (ListApiKeysReply);
+  rpc CreateApiKey(CreateApiKeyRequest) returns (CreatedApiKey);
+  rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyReply);
+  // The whole database as one zip, streamed in chunks.
+  rpc ListCrons(ListCronsRequest) returns (ListCronsReply);
+  rpc GetCron(GetCronRequest) returns (CronJob);
+  rpc CreateCron(CreateCronRequest) returns (CronJob);
+  rpc UpdateCron(UpdateCronRequest) returns (CronJob);
+  rpc DeleteCron(DeleteCronRequest) returns (DeleteCronReply);
+  rpc RunCron(RunCronRequest) returns (CronJob);
+  rpc PreviewCron(PreviewCronRequest) returns (PreviewCronReply);
+
+  rpc ExportBackup(ExportBackupRequest) returns (stream BackupChunk);
+  // The inverse: chunks in, one report out.
+  rpc ImportBackup(stream ImportChunk) returns (ImportResult);
+}
+
+message HealthRequest {}
+
+message OverviewRequest {}
+
+// What the machine running the server is using right now. Percentages are 0..100,
+// byte counts are exact. `disk` covers the filesystem the files directory lives on.
+message OverviewReply {
+  float cpu = 1;
+  uint64 memory_used = 2;
+  uint64 memory_total = 3;
+  uint64 disk_used = 4;
+  uint64 disk_total = 5;
+  // Seconds since the host booted.
+  uint64 uptime_secs = 6;
+}
+
+// A stored file. `width`/`height` are 0 when the file is not an image.
+message FileItem {
+  string id = 1;
+  string name = 2;
+  string mime_type = 3;
+  uint64 size = 4;
+  uint32 width = 5;
+  uint32 height = 6;
+  // Where the file lives: `/api/files/{name}`, the same path a record stores.
+  string url = 7;
+}
+
+message FilesPage {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  uint64 total_items = 3;
+  repeated FileItem items = 4;
+}
+
+message ListFilesRequest {
+  uint32 page = 1;
+  uint32 per_page = 2;
+}
+
+message UploadFileRequest {
+  string filename = 1;
+  string mime_type = 2;
+  bytes data = 3;
+}
+
+message ReadFileRequest {
+  // The file name, or the whole `/api/files/{name}` path.
+  string name = 1;
+  // `WxH` for a fitted WebP copy; empty serves the original.
+  string size = 2;
+}
+
+message DeleteFileRequest {
+  // The name from the library list.
+  string name = 1;
+}
+
+message DeleteFileReply {
+  bool deleted = 1;
+}
+
+message ReadFileReply {
+  string mime_type = 1;
+  bytes data = 2;
+}
+
+// Who may touch library uploads. `read` covers listing and serving them, `write`
+// covers uploading and deleting. An unset rule is nobody but the studio, an empty
+// one is everyone, anything else is a filter over the file row.
+message FileRules {
+  optional string read = 1;
+  optional string write = 2;
+}
+
+message GetFileRulesRequest {}
+
+message SetFileRulesRequest {
+  FileRules rules = 1;
+}
+
+message HealthReply {
+  string version = 1;
+  bool configured = 2;
+  // The port the REST API answers on; gRPC and records live on different ones.
+  uint32 api_port = 3;
+}
+
+message EnrollRequest {
+  string setup_token = 1;
+  // Ed25519 public key, lowercase hex (32 bytes).
+  string public_key = 2;
+  string device_name = 3;
+}
+
+message EnrollReply {
+  string device_id = 1;
+  string device_name = 2;
+}
+
+message NonceRequest {
+  string device_id = 1;
+}
+
+message NonceReply {
+  string nonce = 1;
+  uint64 expires_at = 2;
+}
+
+message SessionRequest {
+  string device_id = 1;
+  string nonce = 2;
+  // The endpoint the device is calling; covered by the signature.
+  string url = 3;
+  uint64 timestamp = 4;
+  // Ed25519 signature over `nonce\nurl\ntimestamp`, lowercase hex (64 bytes).
+  string signature = 5;
+}
+
+message SessionReply {
+  string token = 1;
+  uint64 expires_at = 2;
+}
+
+// Rules are filter expressions. Unset means locked; empty string means public.
+message Rules {
+  optional string list_rule = 1;
+  optional string view_rule = 2;
+  optional string create_rule = 3;
+  optional string update_rule = 4;
+  optional string delete_rule = 5;
+}
+
+message Field {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  bool required = 4;
+  bool unique = 5;
+  // `id`, `created`, `updated` and an auth collection's own columns.
+  bool system = 6;
+  bool hidden = 7;
+  // JSON object; per-type options such as `max`, `values` or `hidden`.
+  string options_json = 8;
+  int32 position = 9;
+}
+
+message Collection {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  string options_json = 4;
+  Rules rules = 5;
+  repeated Field fields = 6;
+}
+
+message ListCollectionsRequest {}
+
+message ListCollectionsReply {
+  repeated Collection items = 1;
+}
+
+message CreateCollectionRequest {
+  Collection collection = 1;
+}
+
+message UpdateCollectionRequest {
+  string name = 1;
+  optional string new_name = 2;
+  optional Rules rules = 3;
+  // The complete list of user fields. Matched by `id`: a missing id adds the
+  // field, an id that is not listed drops it, and a new `name` renames it.
+  // Type and flags of an existing field are ignored (a column type cannot
+  // change in place); set them on the field when it is added.
+  optional FieldList fields = 4;
+  // The collection's whole `options` object, replacing what is stored. Omitted
+  // keeps it, which is what an editor that only touched fields wants.
+  optional string options_json = 5;
+}
+
+message FieldList {
+  repeated Field items = 1;
+}
+
+message ListRecordsRequest {
+  string collection = 1;
+  // Filter expression; empty lists everything the caller may see.
+  string filter = 2;
+  // Sort spec, e.g. `-created`; empty keeps the table's natural order.
+  string sort = 3;
+  // 1-based. `per_page` 0 uses the default of 30 (max 200).
+  uint32 page = 4;
+  uint32 per_page = 5;
+}
+
+message RecordsPage {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  uint64 total_items = 3;
+  // One JSON object per record, keyed by column name.
+  repeated string items = 4;
+}
+
+message GetRecordRequest {
+  string collection = 1;
+  string id = 2;
+}
+
+message CreateRecordRequest {
+  string collection = 1;
+  // The fields to set, as one JSON object. Missing required fields are refused.
+  string body_json = 2;
+}
+
+message UpdateRecordRequest {
+  string collection = 1;
+  string id = 2;
+  // The fields to change, as one JSON object; other fields keep their value.
+  string body_json = 3;
+}
+
+message DeleteRecordRequest {
+  string collection = 1;
+  string id = 2;
+}
+
+message RecordReply {
+  // The stored record, as one JSON object keyed by column name.
+  string json = 1;
+}
+
+message DeleteRecordReply {
+  bool deleted = 1;
+}
+
+message ListLogsRequest {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  // Empty means every method.
+  string method = 3;
+  // 0 means every status; 2..=5 keep that status class only.
+  uint32 status_class = 4;
+  // Empty means every collection.
+  string collection = 5;
+}
+
+// One recorded `/api/*` request. Empty strings mean the field was absent.
+message RequestLog {
+  uint64 id = 1;
+  string method = 2;
+  string path = 3;
+  uint32 status = 4;
+  double duration_ms = 5;
+  string ip = 6;
+  string user_agent = 7;
+  string referer = 8;
+  string collection = 9;
+  // RFC 3339, UTC.
+  string created = 10;
+  string updated = 11;
+}
+
+message LogsPage {
+  uint32 page = 1;
+  uint32 per_page = 2;
+  uint64 total_items = 3;
+  repeated RequestLog items = 4;
+}
+
+message ClearLogsRequest {}
+
+message ClearLogsReply {
+  uint64 deleted = 1;
+}
+
+message WatchLogsRequest {}
+
+message GetLogRetentionRequest {}
+
+message SetLogRetentionRequest {
+  // 0 turns auto-clean off.
+  int32 days = 1;
+}
+
+message LogRetention {
+  // 0 means auto-clean is off.
+  int32 days = 1;
+}
+
+message GetRealtimeRequest {}
+
+message SetRealtimeRequest {
+  bool enabled = 1;
+}
+
+message RealtimeSetting {
+  bool enabled = 1;
+}
+
+/// Browser origins allowed to call the API; `*` alone allows any.
+message CorsSetting {
+  repeated string origins = 1;
+}
+
+message GetCorsRequest {}
+
+message SetCorsRequest {
+  repeated string origins = 1;
+}
+
+/// The record-event hooks the server runs, as one program: `source` is what the
+/// Studio edits and shows back, `compiled` is what the server actually executes.
+message HooksSetting {
+  string source = 1;
+  string compiled = 2;
+  bool enabled = 3;
+}
+
+message GetHooksRequest {}
+
+message SetHooksRequest {
+  string source = 1;
+  string compiled = 2;
+  bool enabled = 3;
+}
+
+/// Runs a program once against a record and writes nothing: the Studio's test
+/// panel, before anyone deploys.
+message TestHookRequest {
+  /// The program to run, as the caller would deploy it.
+  string program = 1;
+  /// `record.create`, `record.update` or `record.delete`.
+  string event = 2;
+  string collection = 3;
+  /// The record to hand the hook, as JSON; `{"id": "…"}` for a delete.
+  string record_json = 4;
+}
+
+message TestHookReply {
+  /// Whether the named function exists and ran.
+  bool handled = 1;
+  /// The record the hook returned, as JSON; empty when it returned nothing.
+  string record_json = 2;
+  /// Every `console` line the run printed, oldest first.
+  repeated string logs = 3;
+}
+
+/// Where file bytes live. `backend` is `local` or `s3`. The secret is only ever
+/// sent in: a reply carries `has_secret` instead.
+message StorageSetting {
+  string backend = 1;
+  string dir = 2;
+  string endpoint = 3;
+  string region = 4;
+  string bucket = 5;
+  string access_key_id = 6;
+  string secret_access_key = 7;
+  string prefix = 8;
+  string public_base_url = 9;
+  bool force_path_style = 10;
+  uint64 presign_ttl = 11;
+  bool has_secret = 12;
+}
+
+message GetStorageRequest {}
+
+message SetStorageRequest {
+  StorageSetting storage = 1;
+}
+
+message TestStorageRequest {
+  StorageSetting storage = 1;
+}
+
+message TestStorageReply {
+  bool ok = 1;
+  string error = 2;
+}
+
+message ListApiKeysRequest {}
+
+/// One stored key. The raw value is never part of this.
+message ApiKey {
+  string id = 1;
+  /// RFC 3339, UTC.
+  string created = 2;
+  /// RFC 3339, UTC; empty when the key does not expire.
+  string expires_at = 3;
+  bool revoked = 4;
+}
+
+message ListApiKeysReply {
+  repeated ApiKey items = 1;
+}
+
+message CreateApiKeyRequest {
+  /// 0 = no expiry.
+  int32 expires_in_days = 1;
+}
+
+message CreatedApiKey {
+  /// The raw key. Returned here and never again.
+  string key = 1;
+  ApiKey item = 2;
+}
+
+message RevokeApiKeyRequest {
+  string id = 1;
+}
+
+message RevokeApiKeyReply {
+  bool revoked = 1;
+}
+
+/// Outgoing auth mail. The password is written but never read back: only
+/// `has_password` says whether one is stored.
+message MailSettings {
+  string sender_name = 1;
+  string sender_address = 2;
+  /// Off logs the token instead of sending it (development).
+  bool smtp_enabled = 3;
+  string host = 4;
+  int32 port = 5;
+  string username = 6;
+  bool has_password = 7;
+}
+
+message GetMailSettingsRequest {}
+
+message SetMailSettingsRequest {
+  MailSettings settings = 1;
+  /// Empty keeps the stored password.
+  string password = 2;
+}
+
+
+message ExportBackupRequest {}
+
+/// A slice of the archive. The stream ends when the zip is complete.
+message BackupChunk {
+  bytes data = 1;
+}
+
+/// A slice of an upload; `delete_missing` is read from the first chunk only.
+message ImportChunk {
+  bytes data = 1;
+  /// Drop collections and fields the archive leaves out. Off unless asked.
+  bool delete_missing = 2;
+}
+
+message ImportResult {
+  uint64 collections_created = 1;
+  uint64 collections_updated = 2;
+  uint64 records_created = 3;
+  uint64 records_updated = 4;
+  uint64 files = 5;
+  /// What was left alone, one line each.
+  repeated string notes = 6;
+}
+
+/// One stored job. Timestamps are RFC 3339, UTC; empty when never run.
+message CronJob {
+  string id = 1;
+  string name = 2;
+  string expression = 3;
+  string timezone = 4;
+  bool enabled = 5;
+  /// `http` or `sql`.
+  string action = 6;
+  /// Settings for the action: `url`/`method`/`body`, or `statement`.
+  string config = 7;
+  /// `ok`, `error`, or empty before the first run.
+  string last_status = 8;
+  string last_error = 9;
+  int32 last_duration_ms = 10;
+  string last_run_at = 11;
+  string next_run_at = 12;
+  string created = 13;
+  string updated = 14;
+}
+
+message ListCronsRequest {}
+
+message ListCronsReply {
+  repeated CronJob items = 1;
+}
+
+message GetCronRequest {
+  string id = 1;
+}
+
+/// The form's values; every field is sent, so a save replaces the job whole.
+message CronInput {
+  string name = 1;
+  string expression = 2;
+  string timezone = 3;
+  bool enabled = 4;
+  string action = 5;
+  /// JSON object, the settings the action reads.
+  string config = 6;
+}
+
+message CreateCronRequest {
+  CronInput job = 1;
+}
+
+message UpdateCronRequest {
+  string id = 1;
+  CronInput job = 2;
+}
+
+message DeleteCronRequest {
+  string id = 1;
+}
+
+message DeleteCronReply {
+  bool deleted = 1;
+}
+
+message RunCronRequest {
+  string id = 1;
+}
+
+message PreviewCronRequest {
+  string expression = 1;
+  string timezone = 2;
+}
+
+message PreviewCronReply {
+  /// RFC 3339, UTC; the next five occurrences.
+  repeated string runs = 1;
+}

@@ -1,0 +1,128 @@
+---
+title: Sessions and passwords
+description: Token lifecycle, cookies, claims, rate limits and what an auth collection stores.
+---
+
+An `auth` collection is a normal collection whose records can sign in. Its columns
+include `email`, `verified` and the credentials — `password_hash` and `token_key` —
+which are never returned by any read.
+
+Two switches in the collection's options control the doors: `allowSignup` and
+`allowPasswordReset`. Both are on unless set to `false`; the Studio shows one switch
+each under Fields.
+
+## Sign-up
+
+Sign-up is a plain create:
+
+```http
+POST /api/collections/users/records
+Content-Type: application/json
+
+{
+  "email": "ada@example.com",
+  "password": "…",
+  "name": "Ada"
+}
+```
+
+The `password` key is hashed into `password_hash` before the row is written and never
+stored in clear. A collection with `allowSignup: false` answers `403`; a duplicate
+email is `400`.
+
+The API does not check that the password came from the user — a privileged caller
+(Studio, a rule that allows `create`) can set one. `verified` starts `false`; the
+address stays unverified until the confirmation route is used.
+
+## Tokens
+
+A session token is `lzu_` followed by 32 random bytes in hex. It is only ever
+returned to the client; the database stores SHA-256 of it, so a dump does not hand
+out sessions.
+
+- Default lifetime: `LAZYPOCK_SESSION_TTL_DAYS` (30 days).
+- Every authenticated request pushes the expiry back, so a session in use does not
+  expire; an idle one does.
+- `auth-refresh` exchanges a live token for a new one and revokes the old, in the
+  same *family*. A token that was already rotated is dead — a stolen copy stops
+  working the moment the real client refreshes.
+- The prefix makes a token recognisable in a log and unambiguous against a Studio
+  device token (bare hex, held in memory).
+
+A browser keeps the token in the `lazypock_session` cookie: `HttpOnly`,
+`SameSite=Lax`, `Path=/`, `Secure` when the request arrived with
+`X-Forwarded-Proto: https`. Cookie-authenticated **writes** additionally require an
+`Origin` in the CORS allowlist. That is the whole CSRF defence: a page cannot forge
+`Origin`, and the browser sends it on every cross-site write. Reads do not check
+`Origin`.
+
+A request with a stale token is `401`, not anonymous. Only a request with no token at
+all is anonymous. That distinction matters to `@request.auth.id != ''`: a logged-out
+client is anonymous, an expired one gets an error and must sign in again.
+
+## Claims
+
+A signed-in request exposes the record it belongs to through the session:
+
+| Macro | Value |
+| --- | --- |
+| `@request.auth.id` | the record's id, `''` when anonymous |
+| `@request.auth.email` | its email, masked (see [Rules](/rules/#masked-email)) |
+| `@request.auth.collectionId` | the auth collection's id |
+| `@request.auth.collectionName` | e.g. `users` |
+| `@request.auth.<column>` | any other visible column, e.g. `@request.auth.role` |
+
+The record is loaded as owner when the session is resolved, so a rule can read a
+role column the client itself could not see.
+
+A session belongs to one auth collection. Presenting a `users` token to `members`
+routes is `401 sign in to this collection first` — but the same token authenticates
+reads and writes on **every other collection**, where the rules decide what it can
+reach. That is intentional: rules are the only gate.
+
+## Passwords
+
+- `argon2id`, PHC string, verified on the blocking pool.
+- Minimum 8 characters, maximum 1024. Enforced on sign-up and reset, not on every
+  profile update.
+- An unknown email and a wrong password cost the same work (a dummy hash is verified)
+  and return the same `401 invalid email or password`, so timing does not reveal
+  which addresses exist.
+
+## Rate limits
+
+| Key | Limit |
+| --- | --- |
+| one email | 10 attempts per 15 minutes |
+| one IP | 30 attempts per 15 minutes |
+
+The over-limit answer is `429` with `Retry-After`. A successful sign-in forgets that
+email's failures. The counters live in the process, so a restart clears them and two
+nodes keep separate counts — move them into Postgres before running more than one
+API process.
+
+## One-time tokens
+
+Verification and password reset both mail a token that is stored as SHA-256 and
+spends itself on use.
+
+| Token | TTL | Spent by |
+| --- | --- | --- |
+| verification | 24 hours | `auth-confirm-verification` |
+| password reset | 24 hours | `auth-confirm-password-reset` |
+
+A reset sets the new password and revokes **every** session of that account.
+
+With SMTP off (the default), the token is written to the server log instead of being
+mailed — convenient in development, obviously not for production. Mail settings live
+in the Studio under Settings → Server → Mail.
+
+## API keys
+
+Keys are for machines that only need to read the schema — the SDK's type generator.
+They are prefixed `lazypock_`, stored as SHA-256, shown exactly once, and can be
+revoked in the Studio.
+
+A key is **not** a superuser: it carries no record id, so `@request.auth.*` is empty
+and the only route that accepts it is `GET /api/collections`. It cannot read records,
+files or logs.
