@@ -191,8 +191,9 @@ Serving a record's file re-checks that record's view rule and that the field sti
 holds that name; the short `/api/files/{name}` path serves library files only.
 Deleting refuses while any record still names the file.
 
-A `{size}` suffix is `WxH` (1–4000 each) and returns a fitted WebP generated on first
-request. Variants are cached; the original keeps its own MIME type.
+A `{size}` suffix is `WxH` (1–4000 each) and returns a WebP cropped to exactly that
+size, generated on first request. Variants are cached; the original keeps its own
+MIME type.
 
 ## Realtime
 
