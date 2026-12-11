@@ -114,6 +114,8 @@ POST /api/collections/{c}/auth-request-verification
 POST /api/collections/{c}/auth-confirm-verification
 POST /api/collections/{c}/auth-request-password-reset
 POST /api/collections/{c}/auth-confirm-password-reset
+GET  /api/collections/{c}/auth-oauth2/{provider}
+GET  /api/oauth2/{provider}/callback
 ```
 
 ### Sign in

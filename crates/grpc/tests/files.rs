@@ -282,5 +282,81 @@ async fn a_file_round_trips_over_grpc() {
         .unwrap_err();
     assert_eq!(again.code(), tonic::Code::NotFound);
 
+    // Sign-in providers: the secret goes in and comes back as a flag.
+    let saved = client
+        .set_oauth2(authed(
+            pb::SetOauth2Request {
+                providers: vec![pb::Oauth2Provider {
+                    name: "google".into(),
+                    client_id: "client-abc".into(),
+                    client_secret: "shh".into(),
+                    has_client_secret: false,
+                }],
+            },
+            &bearer,
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(saved.providers.len(), 1);
+    assert!(saved.providers[0].has_client_secret);
+    assert_eq!(saved.providers[0].client_secret, "");
+    let kept = client
+        .get_oauth2(authed(pb::GetOauth2Request {}, &bearer))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(kept.providers[0].client_id, "client-abc");
+    // An empty secret keeps the stored one; an empty id turns the provider off.
+    let off = client
+        .set_oauth2(authed(
+            pb::SetOauth2Request {
+                providers: vec![pb::Oauth2Provider {
+                    name: "google".into(),
+                    client_id: String::new(),
+                    client_secret: String::new(),
+                    has_client_secret: false,
+                }],
+            },
+            &bearer,
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(off.providers[0].client_id, "");
+    assert!(off.providers[0].has_client_secret);
+    let unknown = client
+        .set_oauth2(authed(
+            pb::SetOauth2Request {
+                providers: vec![pb::Oauth2Provider {
+                    name: "gitlab".into(),
+                    client_id: "x".into(),
+                    client_secret: String::new(),
+                    has_client_secret: false,
+                }],
+            },
+            &bearer,
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.code(), tonic::Code::InvalidArgument);
+
+    // The system tables: names, columns and a count that moves with the writes.
+    let tables = client
+        .list_system_tables(authed(pb::ListSystemTablesRequest {}, &bearer))
+        .await
+        .unwrap()
+        .into_inner();
+    let names: Vec<&str> = tables.tables.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"_settings"), "{names:?}");
+    assert!(names.contains(&"_migrations"), "{names:?}");
+    let settings = tables
+        .tables
+        .iter()
+        .find(|t| t.name == "_settings")
+        .unwrap();
+    assert!(settings.rows >= 1);
+    assert!(settings.columns.iter().any(|c| c.name == "key"));
+
     let _ = std::fs::remove_dir_all(&dir);
 }
