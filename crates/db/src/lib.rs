@@ -9,6 +9,7 @@ pub mod files;
 pub mod filter;
 pub mod ident;
 pub mod logs;
+pub mod mfa;
 pub mod migrate;
 pub mod params;
 pub mod pool;

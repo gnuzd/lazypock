@@ -21,7 +21,11 @@ studio (Tauri, Rust)  ──gRPC + Ed25519 signed nonce──▶  lazypock :7700
 The release page carries the built installers: `.dmg` for macOS, the `.msi`/`.exe`
 setup for Windows, `.AppImage` and `.deb` for Linux. Each release builds them from
 the same tag as the server, so the two versions match. The macOS builds are
-unsigned — the first launch needs the usual Gatekeeper override.
+unsigned, so Gatekeeper refuses the first launch: clear the quarantine flag.
+
+```sh
+sudo xattr -cr /Applications/studio.app
+```
 
 ## Run it from source
 

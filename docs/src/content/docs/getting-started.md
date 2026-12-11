@@ -47,7 +47,8 @@ the local default; change it before exposing the node.
 The release page carries the desktop app: `.dmg` for macOS, `.msi`/`.exe` setup for
 Windows, `.AppImage` and `.deb` for Linux. Install it and point it at your server
 (see [Connect](#connect)); the Studio is only an administration client, so it is
-optional.
+optional. The macOS build is unsigned, so clear the quarantine flag before the
+first launch (`sudo xattr -cr /Applications/studio.app`).
 
 ## Run from source
 

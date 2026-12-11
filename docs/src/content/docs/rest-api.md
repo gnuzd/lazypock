@@ -103,6 +103,10 @@ All routes are scoped to one `auth` collection.
 POST /api/collections/{c}/auth-with-password
 POST /api/collections/{c}/auth-request-otp
 POST /api/collections/{c}/auth-with-otp
+POST /api/collections/{c}/auth-mfa-enroll
+POST /api/collections/{c}/auth-mfa-confirm
+POST /api/collections/{c}/auth-mfa-disable
+POST /api/collections/{c}/auth-with-mfa
 POST /api/collections/{c}/auth-refresh
 POST /api/collections/{c}/auth-sign-out
 GET  /api/collections/{c}/auth-session
@@ -122,7 +126,8 @@ Content-Type: application/json
 ```
 
 `identity` (or `email`) and `password`. `data` is `{ "token": "lzu_…", "record": {…} }`
-and a `Set-Cookie` carries the same token.
+and a `Set-Cookie` carries the same token. An account with a confirmed second factor
+gets `{ "mfaToken": "lzu_…", "mfaRequired": true }` instead: see below.
 
 Failure is `401 invalid email or password` whether the address is unknown or the
 password is wrong — and both paths run a password hash, so they take the same time.
@@ -154,7 +159,57 @@ Spends the code and answers exactly what `auth-with-password` answers: `data` is
 `{ "token": "lzu_…", "record": {…} }` plus the cookie. Case, spaces and dashes in
 the code are ignored. A wrong, spent or expired code is `401 invalid or expired
 sign-in code`. Attempts are counted per IP (`30` per 15 minutes), since the code
-alone names the account.
+alone names the account. An account with a confirmed second factor gets the
+`mfaToken` challenge here too, exactly as it does for a password.
+
+### Second factor
+
+A TOTP app (`otpauth://` URI) plus ten single-use recovery codes, per account. The
+secret is shared with the app and stored as it is; the codes are stored as SHA-256.
+Nothing here is reachable without the account's own session, except the last step.
+
+```http
+POST /api/collections/users/auth-mfa-enroll
+Authorization: Bearer lzu_…
+```
+
+`data` is `{ "secret": "MFRGG…", "uri": "otpauth://totp/lazypock:ada@example.com?secret=…" }`.
+Calling it again before confirmation starts over; once confirmed it is `400 a second
+factor is already set up`.
+
+```http
+POST /api/collections/users/auth-mfa-confirm
+Authorization: Bearer lzu_…
+
+{ "code": "123456" }
+```
+
+Proves the app holds the secret and arms the factor. `data` is `{ "recoveryCodes":
+["A1B2-C3D4", …] }` — ten codes, shown this once. A wrong code is `401 invalid
+second-factor code`. Attempts are counted per account (`10` per 15 minutes).
+
+```http
+POST /api/collections/users/auth-with-mfa
+Content-Type: application/json
+
+{ "mfaToken": "lzu_…", "code": "123456" }
+```
+
+Spends a challenge from `auth-with-password` or `auth-with-otp` and answers a
+session. `code` is the six digits, or a recovery code — case, spaces and dashes are
+ignored either way. The challenge lives 5 minutes, works once (a wrong code spends
+it), and a recovery code works once. Wrong codes and spent challenges are `401`.
+
+```http
+POST /api/collections/users/auth-mfa-disable
+Authorization: Bearer lzu_…
+
+{ "password": "…" }
+```
+
+Needs the password as well as a live session — a stolen session must not be able to
+shed the factor that would have contained it. `204`, after which the password alone
+signs in again.
 
 ### Refresh
 

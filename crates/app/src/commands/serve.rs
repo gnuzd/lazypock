@@ -68,15 +68,10 @@ pub async fn run(config: Config) -> Result<()> {
     tracing::info!(%addr, %grpc_addr, "listening");
 
     if let Some(token) = setup_token {
-        tracing::warn!(
-            "no device is enrolled yet
-
-  Enroll the studio with this one-time setup token:
-
-    {token}
-
-  It is spent on first use and never printed again. It is kept in {state_file}.
-"
+        // Plain stderr, not `tracing`: in JSON logs the banner is one escaped line
+        // and the token is hard to copy out of it.
+        eprintln!(
+            "\n  no device is enrolled yet\n\n  Enroll the studio with this one-time setup token:\n\n    {token}\n\n  It is spent on first use and never printed again. It is kept in {state_file}.\n"
         );
     }
 

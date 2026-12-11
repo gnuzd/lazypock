@@ -21,6 +21,7 @@ pub mod limit;
 pub mod mail;
 pub mod password;
 pub mod session;
+pub mod totp;
 
 use std::sync::Arc;
 
@@ -35,6 +36,7 @@ use serde_json::{Value, json};
 use lazypock_core::{AuthConfig, Error};
 use lazypock_db::Collection;
 use lazypock_db::auth as db_auth;
+use lazypock_db::mfa as db_mfa;
 use lazypock_db::records;
 
 use crate::error::{ApiResult, ok, too_many_requests};
@@ -45,6 +47,10 @@ use crate::state::AppState;
 const OTP_TTL_HOURS: i64 = 24;
 /// How long a sign-in code stays good for: short, because it is typed off a screen.
 const CODE_TTL_SECS: i64 = 15 * 60;
+/// How long a checked password may wait for its second factor.
+const MFA_TTL_SECS: i64 = 5 * 60;
+/// What this server calls itself in an authenticator app.
+const ISSUER: &str = "lazypock";
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
     r.route(
@@ -58,6 +64,22 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
     .route(
         "/api/collections/{collection}/auth-with-otp",
         post(with_otp),
+    )
+    .route(
+        "/api/collections/{collection}/auth-mfa-enroll",
+        post(mfa_enroll),
+    )
+    .route(
+        "/api/collections/{collection}/auth-mfa-confirm",
+        post(mfa_confirm),
+    )
+    .route(
+        "/api/collections/{collection}/auth-mfa-disable",
+        post(mfa_disable),
+    )
+    .route(
+        "/api/collections/{collection}/auth-with-mfa",
+        post(with_mfa),
     )
     .route("/api/collections/{collection}/auth-refresh", post(refresh))
     .route(
@@ -189,7 +211,7 @@ async fn with_password(
     };
     state.limits.forgive(&identity);
 
-    sign_in(&state, &c, &id, ip.as_deref(), &headers).await
+    after_first_factor(&state, &c, &id, ip.as_deref(), &headers).await
 }
 
 /// Mint a session and answer with the token, the record, and the cookie.
@@ -316,7 +338,7 @@ async fn request_otp(
     };
     if let Some((id, _)) = found {
         let code = session::code();
-        // `issue_otp` takes hours, for its sweep; the row is spent by `CODE_TTL_SECS`.
+        // `issue_otp` takes seconds, for its sweep; the row is spent by `CODE_TTL_SECS`.
         db_auth::issue_otp(
             &state.db,
             &c.id,
@@ -365,14 +387,15 @@ async fn with_otp(
     }
 
     // Typed off a screen: ignore case, spaces and dashes.
-    let code: String = body
-        .code
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    let taken =
-        db_auth::take_sign_in_code(&state.db, &c, &session::hash(&code), CODE_TTL_SECS).await?;
+    let code = totp::normalise(&body.code);
+    let taken = db_auth::take_code(
+        &state.db,
+        &c,
+        db_auth::AUTH_OTP,
+        &session::hash(&code),
+        CODE_TTL_SECS,
+    )
+    .await?;
     let Some(id) = taken else {
         return Err(Error::Unauthorized("invalid or expired sign-in code".into()).into());
     };
@@ -380,7 +403,194 @@ async fn with_otp(
     if !body.email.trim().is_empty() {
         state.limits.forgive(body.email.trim());
     }
+    after_first_factor(&state, &c, &id, ip.as_deref(), &headers).await
+}
+
+/// Seconds since the epoch, for TOTP. A clock set before 1970 is not worth a branch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The first factor passed (a password or a mailed code): answer a session, or a
+/// challenge when the account has a confirmed second factor. Both ways in go through
+/// here, so neither can skip the second factor.
+async fn after_first_factor(
+    state: &AppState,
+    c: &Collection,
+    id: &str,
+    ip: Option<&str>,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
+    match db_mfa::get(&state.db, &c.id, id).await? {
+        Some(factor) if factor.confirmed => {
+            // A one-shot token that only `auth-with-mfa` can spend; it names the
+            // account, so the body does not have to name it again.
+            let token = session::token();
+            db_auth::issue_otp(
+                &state.db,
+                &c.id,
+                id,
+                db_auth::MFA,
+                &session::hash(&token),
+                "",
+                MFA_TTL_SECS,
+            )
+            .await?;
+            Ok(ok(json!({ "mfaToken": token, "mfaRequired": true })).into_response())
+        }
+        _ => sign_in(state, c, id, ip, headers).await,
+    }
+}
+
+#[derive(Deserialize)]
+struct MfaSignIn {
+    #[serde(rename = "mfaToken")]
+    mfa_token: String,
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    code: String,
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    password: String,
+}
+
+/// Spend the second-factor token and the code (or a recovery code) for a session.
+async fn with_mfa(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<MfaSignIn>,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    let ip = session::client_ip(&headers);
+    let key = ip.clone().unwrap_or_default();
+    if let Err(retry) = state.limits.check(&key, ip.as_deref()) {
+        return Ok(too_many_requests(
+            retry,
+            "too many sign-in attempts; try again later",
+        ));
+    }
+
+    let hash = session::hash(body.mfa_token.trim());
+    let Some(id) = db_auth::take_code(&state.db, &c, db_auth::MFA, &hash, MFA_TTL_SECS).await?
+    else {
+        return Err(Error::Unauthorized(
+            "sign in again: the second-factor token has expired".into(),
+        )
+        .into());
+    };
+    let Some(factor) = db_mfa::get(&state.db, &c.id, &id).await? else {
+        return Err(Error::Unauthorized("this account has no second factor".into()).into());
+    };
+    if !factor.confirmed {
+        return Err(Error::Unauthorized("the second factor is not set up yet".into()).into());
+    }
+
+    let code = totp::normalise(&body.code);
+    let passed = totp::verify(&factor.secret, &code, now())
+        || db_mfa::spend_recovery(&state.db, &c.id, &id, &session::hash(&code)).await?;
+    if !passed {
+        return Err(Error::Unauthorized("invalid second-factor code".into()).into());
+    }
+    state.limits.forgive(&key);
+
     sign_in(&state, &c, &id, ip.as_deref(), &headers).await
+}
+
+/// Start an enrolment: a fresh secret, not yet confirmed, plus the URI a QR code
+/// holds. Repeatable until confirmed, so a lost app is not a lost account.
+async fn mfa_enroll(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+) -> ApiResult<axum::Json<Value>> {
+    let c = collection(&state, &name)?;
+    let user = own_account(&caller, &c)?;
+    if db_mfa::get(&state.db, &c.id, &user.id)
+        .await?
+        .map(|f| f.confirmed)
+        .unwrap_or(false)
+    {
+        return Err(Error::BadRequest("a second factor is already set up".into()).into());
+    }
+    let secret = totp::secret();
+    db_mfa::enrol(&state.db, &c.id, &user.id, &secret).await?;
+    Ok(ok(json!({
+        "secret": secret,
+        "uri": totp::uri(ISSUER, &user.email, &secret),
+    })))
+}
+
+/// Prove the app was set up with a code; the answer carries the recovery codes, shown
+/// once. This is what arms the second factor.
+async fn mfa_confirm(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<CodeBody>,
+) -> ApiResult<Response> {
+    let c = collection(&state, &name)?;
+    let user = own_account(&caller, &c)?;
+    if let Err(retry) = state
+        .limits
+        .check(&user.id, session::client_ip(&headers).as_deref())
+    {
+        return Ok(too_many_requests(
+            retry,
+            "too many wrong codes; try again later",
+        ));
+    }
+
+    let Some(factor) = db_mfa::get(&state.db, &c.id, &user.id).await? else {
+        return Err(Error::BadRequest("start an enrolment first".into()).into());
+    };
+    if factor.confirmed {
+        return Err(Error::BadRequest("a second factor is already set up".into()).into());
+    }
+    if !totp::verify(&factor.secret, &body.code, now()) {
+        return Err(Error::Unauthorized("invalid second-factor code".into()).into());
+    }
+
+    let codes = totp::recovery_codes();
+    // Hashes of normalised codes, the form a user types back.
+    let hashes: Vec<String> = codes
+        .iter()
+        .map(|code| session::hash(&totp::normalise(code)))
+        .collect();
+    if !db_mfa::confirm(&state.db, &c.id, &user.id, &hashes).await? {
+        return Err(Error::BadRequest("start an enrolment first".into()).into());
+    }
+    state.limits.forgive(&user.id);
+    Ok(ok(json!({ "recoveryCodes": codes })).into_response())
+}
+
+/// Turn the second factor off. Needs the password: a stolen session must not be able
+/// to shed the factor that would have contained it.
+async fn mfa_disable(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    caller: Caller,
+    axum::Json(body): axum::Json<PasswordBody>,
+) -> ApiResult<StatusCode> {
+    let c = collection(&state, &name)?;
+    let user = own_account(&caller, &c)?;
+    let Some(stored) = db_auth::password_hash(&state.db, &c, &user.id).await? else {
+        return Err(Error::BadRequest("this account has no password".into()).into());
+    };
+    if !password::verify(body.password, stored).await {
+        return Err(Error::Unauthorized("invalid password".into()).into());
+    }
+    db_mfa::disable(&state.db, &c.id, &user.id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -425,7 +635,7 @@ async fn request_verification(
         db_auth::VERIFICATION,
         &session::hash(&token),
         &user.email,
-        OTP_TTL_HOURS,
+        OTP_TTL_HOURS * 3600,
     )
     .await?;
     mail::send(
@@ -490,7 +700,7 @@ async fn request_password_reset(
             db_auth::PASSWORD_RESET,
             &session::hash(&token),
             &email,
-            OTP_TTL_HOURS,
+            OTP_TTL_HOURS * 3600,
         )
         .await?;
         if let Err(e) = mail::send(

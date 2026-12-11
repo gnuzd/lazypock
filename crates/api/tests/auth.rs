@@ -393,7 +393,7 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
         db_auth::PASSWORD_RESET,
         &lazypock_api::auth::session::hash(reset),
         "ada@example.test",
-        24,
+        24 * 3600,
     )
     .await
     .unwrap();
@@ -448,7 +448,7 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
         db_auth::VERIFICATION,
         &lazypock_api::auth::session::hash(wrong_flow),
         "ada@example.test",
-        24,
+        24 * 3600,
     )
     .await
     .unwrap();
@@ -698,7 +698,7 @@ async fn a_mailed_code_signs_a_user_in_without_a_password() {
         db_auth::AUTH_OTP,
         &lazypock_api::auth::session::hash(code),
         "ada@example.test",
-        1,
+        60 * 60,
     )
     .await
     .unwrap();
@@ -745,6 +745,284 @@ async fn a_mailed_code_signs_a_user_in_without_a_password() {
     assert_eq!(session.body["data"]["record"]["id"], json!(ada));
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn a_second_factor_stands_between_the_password_and_the_session() {
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+
+    let schemas = SchemaStore::new(db.clone());
+    let users = Collection::new("users", CollectionType::Auth).unwrap();
+    let created = schemas.create(&users).await.unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({ "createRule": "" })),
+        )
+        .await
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!("lazypock-api-mfa-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({ "email": "ada@example.test", "password": "correct horse" })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_up.status, StatusCode::OK);
+    let token = sign_in(&app, "ada@example.test", "correct horse")
+        .await
+        .body["data"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Enrol: a secret and a URI, not yet armed.
+    let enrolled = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-mfa-enroll",
+        None,
+        Some(&token),
+    )
+    .await;
+    assert_eq!(enrolled.status, StatusCode::OK);
+    let secret = enrolled.body["data"]["secret"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        enrolled.body["data"]["uri"]
+            .as_str()
+            .unwrap()
+            .contains(&secret)
+    );
+
+    // A wrong code does not arm it.
+    let wrong = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-mfa-confirm",
+        Some(json!({ "code": "000000" })),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+
+    let confirmed = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-mfa-confirm",
+        Some(json!({ "code": code(&secret, 0) })),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(confirmed.status, StatusCode::OK);
+    let recovery: Vec<String> =
+        serde_json::from_value(confirmed.body["data"]["recoveryCodes"].clone()).unwrap();
+    assert_eq!(recovery.len(), 10);
+
+    // The password alone now buys a challenge, not a session.
+    let challenged = sign_in(&app, "ada@example.test", "correct horse").await;
+    assert_eq!(challenged.status, StatusCode::OK);
+    assert!(challenged.body["data"]["token"].is_null());
+    let mfa = |body: &Value| body["data"]["mfaToken"].as_str().unwrap().to_string();
+
+    // A wrong code spends the challenge: sign in again for another try.
+    let mut mfa_token = mfa(&challenged.body);
+    let bad = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-mfa",
+        Some(json!({ "mfaToken": mfa_token, "code": "000000" })),
+        None,
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+    let replay = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-mfa",
+        Some(json!({ "mfaToken": mfa_token, "code": code(&secret, 0) })),
+        None,
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::UNAUTHORIZED);
+
+    // The right code, typed with a dash and in lower case, buys the session.
+    mfa_token = mfa(&sign_in(&app, "ada@example.test", "correct horse")
+        .await
+        .body);
+    let good = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-mfa",
+        Some(json!({ "mfaToken": mfa_token, "code": code(&secret, 0).to_lowercase() })),
+        None,
+    )
+    .await;
+    assert_eq!(good.status, StatusCode::OK);
+    let session = good.body["data"]["token"].as_str().unwrap().to_string();
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&session)
+        )
+        .await
+        .body["data"]["record"]["email"],
+        json!("ada@example.test")
+    );
+
+    // A mailed sign-in code cannot skip the factor either.
+    db_auth::issue_otp(
+        &db,
+        &created.id,
+        signed_up.body["data"]["id"].as_str().unwrap(),
+        db_auth::AUTH_OTP,
+        &lazypock_api::auth::session::hash("ABCDEF123456"),
+        "ada@example.test",
+        60 * 60,
+    )
+    .await
+    .unwrap();
+    let by_code = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-otp",
+        Some(json!({ "code": "ABCDEF123456" })),
+        None,
+    )
+    .await;
+    assert_eq!(by_code.status, StatusCode::OK);
+    assert!(by_code.body["data"]["token"].is_null());
+    assert!(by_code.body["data"]["mfaToken"].is_string());
+
+    // A recovery code works once.
+    let first = mfa(&sign_in(&app, "ada@example.test", "correct horse")
+        .await
+        .body);
+    let recovered = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-mfa",
+        Some(json!({ "mfaToken": first, "code": recovery[0].to_lowercase() })),
+        None,
+    )
+    .await;
+    assert_eq!(recovered.status, StatusCode::OK);
+    let second = mfa(&sign_in(&app, "ada@example.test", "correct horse")
+        .await
+        .body);
+    let spent = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-mfa",
+        Some(json!({ "mfaToken": second, "code": recovery[0] })),
+        None,
+    )
+    .await;
+    assert_eq!(spent.status, StatusCode::UNAUTHORIZED);
+
+    // Turning it off needs the password, and then the password alone signs in.
+    let no_password = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-mfa-disable",
+        Some(json!({ "password": "wrong horse" })),
+        Some(&session),
+    )
+    .await;
+    assert_eq!(no_password.status, StatusCode::UNAUTHORIZED);
+    let disabled = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-mfa-disable",
+        Some(json!({ "password": "correct horse" })),
+        Some(&session),
+    )
+    .await;
+    assert_eq!(disabled.status, StatusCode::NO_CONTENT);
+    let plain = sign_in(&app, "ada@example.test", "correct horse").await;
+    assert!(plain.body["data"]["token"].is_string());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// TOTP, written out again here: RFC 6238 with SHA-1, six digits. Deliberately not
+/// calling `auth::totp`, so the test is not the implementation agreeing with itself.
+fn code(secret: &str, offset_steps: i64) -> String {
+    use hmac::{Hmac, Mac};
+
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut key = Vec::new();
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for c in secret.chars() {
+        let value = alphabet
+            .iter()
+            .position(|b| *b as char == c.to_ascii_uppercase())
+            .unwrap() as u32;
+        buffer = (buffer << 5) | value;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            key.push((buffer >> bits) as u8);
+        }
+    }
+
+    let step = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 30;
+    let counter = (step as i64 + offset_steps) as u64;
+    let mut mac = <Hmac<sha1::Sha1> as Mac>::new_from_slice(&key).unwrap();
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[19] & 0x0f) as usize;
+    let binary = u32::from_be_bytes([
+        digest[offset],
+        digest[offset + 1],
+        digest[offset + 2],
+        digest[offset + 3],
+    ]) & 0x7fff_ffff;
+    format!("{:06}", binary % 1_000_000)
 }
 
 async fn sign_in(app: &Router, email: &str, password: &str) -> Answer {

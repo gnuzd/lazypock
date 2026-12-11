@@ -111,6 +111,7 @@ spends itself on use.
 | verification | 24 hours | `auth-confirm-verification` |
 | password reset | 24 hours | `auth-confirm-password-reset` |
 | sign-in code | 15 minutes | `auth-with-otp` |
+| second-factor challenge | 5 minutes | `auth-with-mfa` |
 
 A reset sets the new password and revokes **every** session of that account.
 
@@ -122,6 +123,20 @@ an unknown address too.
 With SMTP off (the default), the token is written to the server log instead of being
 mailed — convenient in development, obviously not for production. Mail settings live
 in the Studio under Settings → Server → Mail.
+
+## Second factor
+
+A confirmed second factor changes what the first one buys: the password or mailed
+code answers `{ "mfaToken": … }` instead of a session, and `auth-with-mfa` spends
+that challenge together with a TOTP code (SHA-1, six digits, 30 seconds, one step of
+drift) or one of ten recovery codes. Recovery codes are stored as SHA-256 and die on
+use; with none left, an account without its app needs the password reset, which stays
+open on purpose.
+
+Enrolment lives behind the account's own session (`auth-mfa-enroll` →
+`auth-mfa-confirm`, ten recovery codes shown once). Turning it off needs the password
+again, so a stolen session cannot remove the factor. The secret sits in `_mfa` in
+plaintext, readable by the schema owner and by no request role.
 
 ## API keys
 

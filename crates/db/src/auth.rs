@@ -29,6 +29,8 @@ pub const VERIFICATION: &str = "verification";
 pub const PASSWORD_RESET: &str = "password_reset";
 /// A short sign-in code, mailed instead of a long token.
 pub const AUTH_OTP: &str = "auth_otp";
+/// A password already checked, waiting for the second factor.
+pub const MFA: &str = "mfa";
 
 /// Store a new session. `token_hash` is SHA-256 of the opaque token, hex.
 /// The arguments are all columns of one row; a builder struct would only rename them.
@@ -215,7 +217,7 @@ pub async fn issue_otp(
     purpose: &str,
     token_hash: &str,
     sent_to: &str,
-    ttl_hours: i64,
+    ttl_secs: i64,
 ) -> Result<()> {
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
@@ -249,8 +251,8 @@ pub async fn issue_otp(
     .pg()?;
     // Anything older than the TTL is dead weight; a mint is rare enough to sweep.
     tx.query_typed(
-        "delete from _otps where created < now() - $1::bigint * interval '1 hour'",
-        &[typed!(ttl_hours, INT8)],
+        "delete from _otps where created < now() - $1::bigint * interval '1 second'",
+        &[typed!(ttl_secs, INT8)],
     )
     .await
     .pg()?;
@@ -320,17 +322,37 @@ pub async fn reset_password(
     Ok(Some(record_id))
 }
 
-/// Spend a sign-in code, deleting it: one sign-in per code. `None` when it is
-/// unknown, expired, or another flow's.
-pub async fn take_sign_in_code(
+/// Spend a single-use token of any flow, deleting it: one use per token. `None` when
+/// it is unknown, expired, or another flow's.
+pub async fn take_code(
     db: &Db,
     c: &Collection,
+    purpose: &str,
     code_hash: &str,
     ttl_secs: i64,
 ) -> Result<Option<String>> {
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
-    take(client, c, AUTH_OTP, code_hash, ttl_secs).await
+    take(client, c, purpose, code_hash, ttl_secs).await
+}
+
+/// The stored password hash of one record, for an action that must re-check the
+/// password it was not given as a body (turning the second factor off). `None` for a
+/// record without a password.
+pub async fn password_hash(db: &Db, c: &Collection, record_id: &str) -> Result<Option<String>> {
+    let conn = db.conn().await?;
+    let sql = format!(
+        "select coalesce(\"password_hash\"::text, '') from {} where \"id\" = $1::text",
+        c.name.quoted()
+    );
+    let rows = conn
+        .query_typed(&sql, &[typed!(record_id, TEXT)])
+        .await
+        .pg()?;
+    Ok(rows
+        .first()
+        .map(|r| r.get::<_, String>(0))
+        .filter(|h| !h.is_empty()))
 }
 
 /// `_otps` rows have no `expires_at`; a token's age is `now() - created`.

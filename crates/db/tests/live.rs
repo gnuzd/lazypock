@@ -61,8 +61,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     drop(conn);
 
     let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
-    assert_eq!(first.applied, (1..=23).collect::<Vec<i64>>());
-    assert_eq!(first.current, Some(23));
+    assert_eq!(first.applied, (1..=24).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(24));
 
     // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
     let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();
