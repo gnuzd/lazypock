@@ -26,17 +26,21 @@ The archive holds one file: the server. Nothing else is installed. It writes
 
 ### Run the container
 
+The repo's [`compose.yml`](https://github.com/gnuzd/lazypock/blob/main/compose.yml)
+runs the image with a `postgres:16` beside it:
+
 ```sh
-docker run --rm -p 8000:8000 -p 7700:7700 \
-  -e LAZYPOCK_DATABASE_URL=postgresql://postgres:postgres@db:5432/lazypock \
-  -v lazypock-data:/data \
-  ghcr.io/gnuzd/lazypock:latest
+curl -LO https://raw.githubusercontent.com/gnuzd/lazypock/main/compose.yml
+docker compose up -d
 ```
 
-The image runs as an unprivileged user with `/data` as its working directory, so
-the state file and uploads land on the volume. `latest` and the release version
+That publishes the API on `:8000` and the Studio's gRPC on `:7700`, and the
+server applies the migrations itself on first start. The image runs as an
+unprivileged user with `/data` as its working directory, so the state file and
+uploads land on the `lazypock-data` volume. `latest` and the release version
 (`ghcr.io/gnuzd/lazypock:0.30.0`) are the two tags published. Its healthcheck is
-the `lazypock healthcheck` subcommand.
+the `lazypock healthcheck` subcommand. The Postgres password in `compose.yml` is
+the local default; change it before exposing the node.
 
 ### Install the Studio
 
@@ -54,7 +58,7 @@ needs Bun 1.x and the
 ```sh
 git clone https://github.com/gnuzd/lazypock && cd lazypock
 
-echo 'LAZYPOCK_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/lazypock' > .env
+cp .env.example .env
 createdb lazypock
 cargo run
 ```
