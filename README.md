@@ -19,9 +19,10 @@ SvelteKit) talks to the same server over gRPC for administration.
   tokens mailed to the address. A mailed one-time code can stand in for the password
   (`auth-request-otp` / `auth-with-otp`), and an account can add a second factor — a
   TOTP app with ten single-use recovery codes (`auth-mfa-*`) — before which the first
-  factor buys a five-minute challenge, not a session. Google and GitHub can sign users
-  in instead (`auth-oauth2/{provider}`), with the session handed back in the URL
-  fragment. Sessions are opaque tokens, stored as SHA-256, sent as a bearer token or an
+  factor buys a five-minute challenge, not a session. Google, GitHub, or any OpenID
+  provider can sign users in instead (`auth-oauth2/{provider}` — Apple, Microsoft and
+  Keycloak included, discovered from the issuer), with the session handed back in the
+  URL fragment. Sessions are opaque tokens, stored as SHA-256, sent as a bearer token or an
   `HttpOnly` cookie. Per collection, `allowSignup` and `allowPasswordReset` in its
   options close those two doors (both on unless set to `false`); Studio has a switch
   for each under Fields.

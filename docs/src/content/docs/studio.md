@@ -123,7 +123,7 @@ A project has one settings page with these tabs:
 | --- | --- |
 | General | Project name and admin URL (labels only), server version, setup state, REST API port, file access rules, realtime switch, CORS allowlist; the device's public key |
 | Mail | SMTP host, port, username, password, sender name and address; with SMTP off the token is logged instead of mailed |
-| Auth | Client id and secret for Google and GitHub sign-in, with the callback URL to register at the provider; an empty client id turns a provider off. Mailed codes are configured under Mail, the second factor is per user |
+| Auth | Sign-in providers: Google and GitHub, plus any OpenID issuer you add (Apple, Microsoft, Keycloak…) with its name, issuer and scope — the callback URL to register at the provider is shown under each; an empty client id turns a provider off, Remove takes an issuer-based one out. Mailed codes are configured under Mail, the second factor is per user |
 | Storage | Local directory or S3-compatible bucket, with a Test button that writes, reads and removes one object |
 | API keys | Create and revoke keys for the SDK's schema read; the value is shown once |
 | Import / Export | Download a backup zip; import one, optionally deleting what the archive does not mention |

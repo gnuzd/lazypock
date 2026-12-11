@@ -291,6 +291,8 @@ async fn a_file_round_trips_over_grpc() {
                     client_id: "client-abc".into(),
                     client_secret: "shh".into(),
                     has_client_secret: false,
+                    issuer: String::new(),
+                    scope: String::new(),
                 }],
             },
             &bearer,
@@ -316,6 +318,8 @@ async fn a_file_round_trips_over_grpc() {
                     client_id: String::new(),
                     client_secret: String::new(),
                     has_client_secret: false,
+                    issuer: String::new(),
+                    scope: String::new(),
                 }],
             },
             &bearer,
@@ -333,6 +337,8 @@ async fn a_file_round_trips_over_grpc() {
                     client_id: "x".into(),
                     client_secret: String::new(),
                     has_client_secret: false,
+                    issuer: String::new(),
+                    scope: String::new(),
                 }],
             },
             &bearer,
@@ -340,6 +346,51 @@ async fn a_file_round_trips_over_grpc() {
         .await
         .unwrap_err();
     assert_eq!(unknown.code(), tonic::Code::InvalidArgument);
+
+    // Any name works once it names an issuer; the list sent replaces the stored one.
+    let apple = client
+        .set_oauth2(authed(
+            pb::SetOauth2Request {
+                providers: vec![
+                    pb::Oauth2Provider {
+                        name: "google".into(),
+                        client_id: "client-abc".into(),
+                        client_secret: String::new(),
+                        has_client_secret: false,
+                        issuer: String::new(),
+                        scope: String::new(),
+                    },
+                    pb::Oauth2Provider {
+                        name: "apple".into(),
+                        client_id: "com.example.app".into(),
+                        client_secret: "jwt".into(),
+                        has_client_secret: false,
+                        issuer: "https://appleid.apple.com".into(),
+                        scope: "name email".into(),
+                    },
+                ],
+            },
+            &bearer,
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(apple.providers.len(), 2);
+    let apple = apple.providers.iter().find(|p| p.name == "apple").unwrap();
+    assert_eq!(apple.issuer, "https://appleid.apple.com");
+    assert_eq!(apple.scope, "name email");
+    assert!(apple.has_client_secret);
+    // The google row was re-sent with a blank secret, so the stored one survives.
+    let google = client
+        .get_oauth2(authed(pb::GetOauth2Request {}, &bearer))
+        .await
+        .unwrap()
+        .into_inner()
+        .providers
+        .into_iter()
+        .find(|p| p.name == "google")
+        .unwrap();
+    assert!(google.has_client_secret);
 
     // The system tables: names, columns and a count that moves with the writes.
     let tables = client

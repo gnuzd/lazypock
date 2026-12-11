@@ -126,19 +126,36 @@ in the Studio under Settings → Server → Mail.
 
 ## OAuth2
 
-`auth-oauth2/{provider}` hands the browser to Google or GitHub and the callback hands
-it back to the app with the session in the URL fragment. That makes an external
-identity a first factor like a password: the second factor still applies.
+`auth-oauth2/{provider}` hands the browser to the provider and the callback hands it
+back to the app with the session in the URL fragment. That makes an external identity
+a first factor like a password: the second factor still applies.
+
+`google` and `github` have their endpoints built into the server. Any other provider is
+named by its OpenID issuer — `https://appleid.apple.com`, `https://login.microsoftonline.com/{tenant}/v2.0`,
+a Keycloak realm — and the server reads `{issuer}/.well-known/openid-configuration`
+once per sign-in for the authorize, token and userinfo endpoints. The store behind it
+is `_settings`, so no restart is needed after a change; the one request per sign-in is
+the price of not caching endpoints that can move.
+
+Apple arrives with three quirks that the generic path covers: it posts the
+authorization response instead of redirecting with a query (the callback accepts
+both), it publishes no userinfo endpoint (the identity is read from the `id_token`,
+whose `aud` and `iss` are checked; the signature is not, because the token was fetched
+by us from the token endpoint over TLS), and its client secret is a JWT signed with a
+`.p8` key. Paste that JWT in the Studio — it expires within six months, so it is a
+field to revisit, not a set-once secret.
 
 Accounts are matched by the `_external_auths` link first and by verified email second,
 so a provider account that shares no email is refused. A first sign-in creates the
 record without a password.
 
-The client id and secret per provider are set in the Studio (Server → Auth) and stored
-in the `oauth2` row of `_settings`; the secret is never sent back to a client. The app registration at the provider needs
-`{public server address}/api/oauth2/{provider}/callback` as its redirect URI: the
-server builds it from `Host` and `X-Forwarded-Proto`, so behind a proxy it must see
-the public host name.
+The client id, secret, issuer and scope per provider are set in the Studio (Server →
+Auth) and stored in the `oauth2` row of `_settings`; the secret is never sent back to a
+client, and the list the Studio saves is the whole configuration — a provider left out
+of it is removed. Scope defaults to `openid email profile`; Apple wants `name email`.
+The app registration at the provider needs `{public server address}/api/oauth2/{provider}/callback`
+as its redirect URI: the server builds it from `Host` and `X-Forwarded-Proto`, so
+behind a proxy it must see the public host name.
 
 ## Second factor
 

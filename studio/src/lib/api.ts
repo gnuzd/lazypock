@@ -106,12 +106,16 @@ export type MailSettings = {
 
 /** A sign-in provider. The endpoints are the server's; only id and secret are set. */
 export type Oauth2Provider = {
-  /** `google` or `github`. */
+  /** `google`, `github`, or a name for an issuer-based provider. */
   name: string;
   clientId: string;
   /** Only ever sent in; the server replies with `hasClientSecret`. */
   clientSecret: string;
   hasClientSecret: boolean;
+  /** e.g. `https://appleid.apple.com`; empty for google and github. */
+  issuer: string;
+  /** Space separated; empty takes the provider's default. */
+  scope: string;
 };
 
 export type Oauth2Settings = {

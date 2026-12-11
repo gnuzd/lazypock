@@ -110,6 +110,8 @@ fn oauth2_settings(settings: settings::Oauth2Settings) -> pb::Oauth2Settings {
                 client_id: provider.client_id,
                 client_secret: String::new(),
                 has_client_secret: !provider.client_secret.is_empty(),
+                issuer: provider.issuer,
+                scope: provider.scope,
             })
             .collect(),
     }
@@ -859,21 +861,43 @@ impl Studio for StudioSvc {
     ) -> Result<Response<pb::Oauth2Settings>, Status> {
         async {
             self.authorize(&request)?;
-            let mut settings = settings::oauth2(&self.state.db).await.map_err(map_err)?;
+            let stored = settings::oauth2(&self.state.db).await.map_err(map_err)?;
+            // The list is the whole answer: a provider left out of it is removed, which
+            // is what the studio's remove row does. A secret left blank is kept.
+            let mut providers = std::collections::BTreeMap::new();
             for provider in request.into_inner().providers {
-                if !settings::OAUTH2_PROVIDERS.contains(&provider.name.as_str()) {
+                let name = provider.name.trim().to_lowercase();
+                if name.is_empty() {
+                    return Err(Status::invalid_argument("a provider needs a name"));
+                }
+                let issuer = provider.issuer.trim().to_string();
+                // Apple and friends are reached by discovery at their issuer; the two
+                // built-in providers need no issuer and cannot be spelled differently.
+                if issuer.is_empty() && !settings::OAUTH2_PROVIDERS.contains(&name.as_str()) {
                     return Err(Status::invalid_argument(format!(
-                        "unknown OAuth2 provider {:?}",
-                        provider.name
+                        "{name:?} needs an issuer: only google and github have built-in endpoints"
                     )));
                 }
-                let stored = settings.providers.entry(provider.name).or_default();
-                stored.client_id = provider.client_id.trim().to_string();
-                // Empty keeps the stored secret, the same way the mail password does.
-                if !provider.client_secret.is_empty() {
-                    stored.client_secret = provider.client_secret;
-                }
+                let secret = if provider.client_secret.is_empty() {
+                    stored
+                        .providers
+                        .get(&name)
+                        .map(|config| config.client_secret.clone())
+                        .unwrap_or_default()
+                } else {
+                    provider.client_secret
+                };
+                providers.insert(
+                    name,
+                    settings::ProviderSettings {
+                        client_id: provider.client_id.trim().to_string(),
+                        client_secret: secret,
+                        issuer,
+                        scope: provider.scope.trim().to_string(),
+                    },
+                );
             }
+            let settings = settings::Oauth2Settings { providers };
             settings::set_oauth2(&self.state.db, &settings)
                 .await
                 .map_err(map_err)?;

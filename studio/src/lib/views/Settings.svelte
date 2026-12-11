@@ -4,6 +4,7 @@
     Check,
     Copy,
     KeyRound,
+    Plus,
     RefreshCw,
     Server,
     Trash2,
@@ -95,7 +96,7 @@
   // a number, and an empty password means "keep the stored one".
   let mailPort = $state("");
   let mailPassword = $state("");
-  // Sign-in providers: the two the server knows, in that order, whatever is stored.
+  // Sign-in providers: the two built-in ones first, then whatever else is stored.
   let oauth2 = $state<Oauth2Provider[] | null>(null);
   let systemTables = $state<SystemTable[] | null>(null);
   let saving = $state(false);
@@ -103,25 +104,41 @@
   async function loadOauth2() {
     if (!app.project) return;
     try {
-      oauth2 = withKnownProviders(await api.oauth2(app.project.url));
+      oauth2 = providerRows(await api.oauth2(app.project.url));
     } catch (cause) {
       toast.error(String(cause));
     }
   }
 
-  /** The server only stores what it has been given; the form shows both rows. */
-  function withKnownProviders(settings: {
-    providers: Oauth2Provider[];
-  }): Oauth2Provider[] {
-    return ["google", "github"].map(
-      (name) =>
-        settings.providers.find((p) => p.name === name) ?? {
-          name,
-          clientId: "",
-          clientSecret: "",
-          hasClientSecret: false,
-        },
+  /** The two built-in rows always show; issuer-based ones follow in name order. */
+  function providerRows(settings: { providers: Oauth2Provider[] }): Oauth2Provider[] {
+    const blank = (name: string): Oauth2Provider => ({
+      name,
+      clientId: "",
+      clientSecret: "",
+      hasClientSecret: false,
+      issuer: "",
+      scope: "",
+    });
+    const builtin = ["google", "github"].map(
+      (name) => settings.providers.find((p) => p.name === name) ?? blank(name),
     );
+    const extra = settings.providers
+      .filter((p) => !["google", "github"].includes(p.name))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return [...builtin, ...extra];
+  }
+
+  function addProvider() {
+    if (!oauth2) return;
+    oauth2.push({
+      name: "",
+      clientId: "",
+      clientSecret: "",
+      hasClientSecret: false,
+      issuer: "",
+      scope: "",
+    });
   }
 
   async function saveOauth2() {
@@ -132,7 +149,7 @@
         app.project.url,
         oauth2.map((p) => ({ ...p, clientId: p.clientId.trim() })),
       );
-      oauth2 = withKnownProviders(saved);
+      oauth2 = providerRows(saved);
       toast.success("Sign-in providers saved.");
     } catch (cause) {
       toast.error(String(cause));
@@ -548,9 +565,16 @@
         {:else if serverTab === "auth"}
           <SettingsCard
             title="Auth"
-            description="Let users sign in with Google or GitHub. A registration at the provider needs the callback URL shown under it."
+            description="Let users sign in through a provider: Google, GitHub, or any OpenID issuer (Apple, Microsoft, Keycloak…). Each needs a registration at the provider with the callback URL shown under it."
           >
             {#snippet footer()}
+              <Button
+                variant="outline"
+                disabled={!oauth2}
+                onclick={addProvider}
+              >
+                <Plus size={13} /> Add provider
+              </Button>
               <Button
                 disabled={saving || !oauth2}
                 onclick={() => void saveOauth2()}
@@ -560,17 +584,35 @@
             {/snippet}
             {#if oauth2}
               <div class="divide-y">
-                {#each oauth2 as provider (provider.name)}
+                {#each oauth2 as provider, index (index)}
+                  {@const builtin = ["google", "github"].includes(provider.name)}
                   <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
                     <label class="min-w-0">
-                      <span class="mb-1 block text-[11px] capitalize text-muted-2"
-                        >{provider.name} client ID</span
+                      <span class="mb-1 block text-[11px] text-muted-2">Name</span>
+                      <Input
+                        bind:value={provider.name}
+                        disabled={builtin}
+                        placeholder="apple"
+                        autocapitalize="none"
+                        spellcheck="false"
+                      />
+                      <span class="mt-1 block text-[11px] text-muted-2">
+                        {builtin
+                          ? "Built in: the endpoints are in the server."
+                          : "Any name; the app calls auth-oauth2/{name}."}
+                      </span>
+                    </label>
+                    <label class="min-w-0">
+                      <span class="mb-1 block text-[11px] text-muted-2"
+                        >Client ID</span
                       >
                       <Input
                         bind:value={provider.clientId}
                         placeholder={provider.name === "google"
                           ? "…apps.googleusercontent.com"
-                          : "Iv1.…"}
+                          : provider.name === "github"
+                            ? "Iv1.…"
+                            : "the service's client id"}
                       />
                       <span class="mt-1 block text-[11px] text-muted-2">
                         Empty turns the provider off.
@@ -589,15 +631,64 @@
                           : ""}
                       />
                       <span class="mt-1 block break-all font-mono text-[11px] text-muted-2">
-                        {app.project?.url}/api/oauth2/{provider.name}/callback
+                        {app.apiBase}/api/oauth2/{provider.name}/callback
                       </span>
                     </label>
+                    <div class="flex flex-col gap-1">
+                      <label class="min-w-0">
+                        <span class="mb-1 block text-[11px] text-muted-2"
+                          >Issuer</span
+                        >
+                        <Input
+                          mono
+                          bind:value={provider.issuer}
+                          disabled={builtin}
+                          spellcheck="false"
+                          placeholder={builtin
+                            ? "not used"
+                            : "https://appleid.apple.com"}
+                        />
+                      </label>
+                      {#if !builtin}
+                        <label class="min-w-0">
+                          <span class="mb-1 block text-[11px] text-muted-2"
+                            >Scope</span
+                          >
+                          <Input
+                            mono
+                            bind:value={provider.scope}
+                            spellcheck="false"
+                            placeholder="name email"
+                          />
+                        </label>
+                      {/if}
+                    </div>
                   </div>
+                  {#if !builtin}
+                    <div class="flex justify-end px-5 pb-3">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onclick={() => {
+                          if (!oauth2) return;
+                          oauth2.splice(index, 1);
+                        }}
+                      >
+                        Remove {provider.name || "provider"}
+                      </Button>
+                    </div>
+                  {/if}
                 {/each}
               </div>
               <p class="border-t px-5 py-3.5 text-[12px] leading-5 text-muted-2">
-                A second factor (authenticator app) is set up per user, not here.
-                Mailed one-time codes use the Mail settings.
+                Register the callback URL exactly as shown: the server builds it
+                from the host the browser used, so behind a proxy it is the public
+                one. An issuer is read once per sign-in from its
+                /.well-known/openid-configuration. Apple has no profile endpoint, so
+                the email comes from the identity token; its client secret is a JWT
+                you sign with a .p8 key, and a pasted one expires (six months at
+                most). A second factor (authenticator app) is set up per user, not
+                here; mailed one-time codes use the Mail settings.
               </p>
             {:else}
               <div class="px-5 py-5 text-[12px] text-muted-2">

@@ -1,4 +1,6 @@
-//! Sign in with Google or GitHub.
+//! Sign in through a provider: Google and GitHub, or any OpenID provider named by
+//! its issuer (Apple, Microsoft, Keycloak, …), whose endpoints are discovered from
+//! `{issuer}/.well-known/openid-configuration`.
 //!
 //! Two requests: the app sends the browser to `auth-oauth2/{provider}`, the provider
 //! sends it back to `/api/oauth2/{provider}/callback`, and this server answers with a
@@ -15,7 +17,7 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -29,31 +31,71 @@ use super::{challenge, collection, mint_session};
 use crate::error::ApiResult;
 use crate::state::AppState;
 
-/// The four addresses of a provider. An app registration supplies only the id and
-/// the secret, so these are part of the code the same way the TOTP parameters are.
+/// Where a provider lives. Google and GitHub are fixed; everything else is read
+/// from the discovery document of the issuer it was configured with.
 struct Endpoints {
-    authorize: &'static str,
-    token: &'static str,
-    profile: &'static str,
-    scope: &'static str,
+    authorize: String,
+    token: String,
+    /// `None` for providers without a userinfo endpoint: the identity is then in
+    /// the `id_token` the token response carries (Apple).
+    profile: Option<String>,
+    scope: String,
+    /// Apple posts the authorization response only in this mode.
+    form_post: bool,
 }
 
-fn endpoints(provider: &str) -> Option<Endpoints> {
-    match provider {
-        "google" => Some(Endpoints {
-            authorize: "https://accounts.google.com/o/oauth2/v2/auth",
-            token: "https://oauth2.googleapis.com/token",
-            profile: "https://openidconnect.googleapis.com/v1/userinfo",
-            scope: "openid email",
-        }),
-        "github" => Some(Endpoints {
-            authorize: "https://github.com/login/oauth/authorize",
-            token: "https://github.com/login/oauth/access_token",
-            profile: "https://api.github.com/user",
-            scope: "read:user user:email",
-        }),
-        _ => None,
+async fn endpoints(provider: &str, config: &settings::ProviderSettings) -> ApiResult<Endpoints> {
+    let issuer = config.issuer.trim().trim_end_matches('/');
+    if issuer.is_empty() {
+        return match provider {
+            "google" => Ok(Endpoints {
+                authorize: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+                token: "https://oauth2.googleapis.com/token".into(),
+                profile: Some("https://openidconnect.googleapis.com/v1/userinfo".into()),
+                scope: "openid email".into(),
+                form_post: false,
+            }),
+            "github" => Ok(Endpoints {
+                authorize: "https://github.com/login/oauth/authorize".into(),
+                token: "https://github.com/login/oauth/access_token".into(),
+                profile: Some("https://api.github.com/user".into()),
+                scope: "read:user user:email".into(),
+                form_post: false,
+            }),
+            _ => Err(Error::BadRequest(format!("unknown OAuth2 provider {provider:?}")).into()),
+        };
     }
+
+    let http = http_client()?;
+    let body = get_json(
+        &http,
+        &format!("{issuer}/.well-known/openid-configuration"),
+        "",
+    )
+    .await
+    .map_err(|e| {
+        Error::BadRequest(format!(
+            "the {issuer} OpenID configuration could not be read: {}",
+            e
+        ))
+    })?;
+    let required = |key: &str| -> ApiResult<String> {
+        body[key]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| Error::BadRequest(format!("{issuer} does not name a {key}")).into())
+    };
+    Ok(Endpoints {
+        authorize: required("authorization_endpoint")?,
+        token: required("token_endpoint")?,
+        profile: body["userinfo_endpoint"].as_str().map(str::to_string),
+        scope: match config.scope.trim() {
+            "" => "openid email profile".to_string(),
+            scope => scope.to_string(),
+        },
+        form_post: true,
+    })
 }
 
 pub fn config(r: Router<AppState>) -> Router<AppState> {
@@ -61,7 +103,10 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
         "/api/collections/{collection}/auth-oauth2/{provider}",
         get(start),
     )
-    .route("/api/oauth2/{provider}/callback", get(callback))
+    .route(
+        "/api/oauth2/{provider}/callback",
+        get(callback).post(callback_post),
+    )
 }
 
 #[derive(Deserialize)]
@@ -78,12 +123,11 @@ async fn start(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let c = collection(&state, &name)?;
-    let endpoints = endpoints(&provider)
-        .ok_or_else(|| Error::BadRequest(format!("unknown OAuth2 provider {provider:?}")))?;
     let configured = settings::oauth2(&state.db).await?;
     let config = configured
         .provider(&provider)
         .ok_or_else(|| Error::BadRequest(format!("the {provider} sign-in is not configured")))?;
+    let endpoints = endpoints(&provider, config).await?;
     let origin = query.redirect.trim();
     if !state.cors.allows(origin) {
         return Err(Error::BadRequest("the app origin is not allowed".into()).into());
@@ -102,25 +146,29 @@ async fn start(
     .await?;
 
     let redirect_uri = format!("{}/api/oauth2/{provider}/callback", base_url(&headers));
+    let mut params = vec![
+        ("client_id", config.client_id.clone()),
+        ("redirect_uri", redirect_uri.clone()),
+        ("response_type", "code".to_string()),
+        ("scope", endpoints.scope.clone()),
+        ("state", state_token.clone()),
+        (
+            "code_challenge",
+            super::totp::encode_component(&pkce_challenge(&verifier)),
+        ),
+        ("code_challenge_method", "S256".to_string()),
+    ];
+    if endpoints.form_post {
+        params.push(("response_mode", "form_post".to_string()));
+    }
     let url = format!(
         "{}?{}",
         endpoints.authorize,
-        [
-            ("client_id", config.client_id.as_str()),
-            ("redirect_uri", redirect_uri.as_str()),
-            ("response_type", "code"),
-            ("scope", endpoints.scope),
-            ("state", state_token.as_str()),
-            (
-                "code_challenge",
-                super::totp::encode_component(&pkce_challenge(&verifier)).as_str(),
-            ),
-            ("code_challenge_method", "S256"),
-        ]
-        .iter()
-        .map(|(key, value)| format!("{key}={}", super::totp::encode_component(value)))
-        .collect::<Vec<_>>()
-        .join("&")
+        params
+            .iter()
+            .map(|(key, value)| format!("{key}={}", super::totp::encode_component(value)))
+            .collect::<Vec<_>>()
+            .join("&")
     );
     Ok((StatusCode::FOUND, [(header::LOCATION, url)]).into_response())
 }
@@ -133,12 +181,31 @@ struct CallbackQuery {
     error_description: Option<String>,
 }
 
-/// The provider's answer. Whatever happens, the browser is sent back to the app
-/// origin that started the flow; the outcome rides in the fragment.
+/// The provider's answer, as a redirect query or (Apple) as a posted form.
+/// Whatever happens, the browser is sent back to the app origin that started the
+/// flow; the outcome rides in the fragment.
 async fn callback(
     State(state): State<AppState>,
     Path(provider): Path<String>,
     Query(query): Query<CallbackQuery>,
+    headers: HeaderMap,
+) -> Response {
+    settle(state, provider, query, headers).await
+}
+
+async fn callback_post(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    Form(query): Form<CallbackQuery>,
+) -> Response {
+    settle(state, provider, query, headers).await
+}
+
+async fn settle(
+    state: AppState,
+    provider: String,
+    query: CallbackQuery,
     headers: HeaderMap,
 ) -> Response {
     let Some(state_token) = query.state.as_deref() else {
@@ -212,21 +279,17 @@ async fn finish(
         .schemas
         .get_by_id(collection_ref)
         .ok_or_else(|| Error::BadRequest("the collection of this sign-in is gone".into()))?;
-    let endpoints = endpoints(provider)
-        .ok_or_else(|| Error::BadRequest(format!("unknown OAuth2 provider {provider:?}")))?;
     let config = settings::oauth2(&state.db)
         .await?
         .provider(provider)
         .ok_or_else(|| Error::BadRequest(format!("the {provider} sign-in is not configured")))?
         .clone();
+    let endpoints = endpoints(provider, &config).await?;
 
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| Error::Internal(e.to_string()))?;
+    let http = http_client()?;
     let redirect_uri = format!("{}/api/oauth2/{provider}/callback", base_url(headers));
     let token = exchange(&http, &endpoints, &config, code, verifier, &redirect_uri).await?;
-    let identity = profile(&http, provider, &token).await?;
+    let identity = profile(&http, provider, &endpoints, &config, &token).await?;
 
     let Some(user_id) = identify(state, &c, provider, &identity).await? else {
         return Err(Error::BadRequest("the provider did not share an email address".into()).into());
@@ -314,7 +377,7 @@ async fn exchange(
     code: &str,
     verifier: &str,
     redirect_uri: &str,
-) -> lazypock_core::Result<String> {
+) -> lazypock_core::Result<Value> {
     let form = [
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -324,68 +387,126 @@ async fn exchange(
         ("code_verifier", verifier),
     ];
     let reply = http
-        .post(endpoints.token)
+        .post(&endpoints.token)
         .header(header::ACCEPT, "application/json")
         .form(&form)
         .send()
         .await
         .map_err(|e| Error::BadRequest(format!("could not reach the provider: {e}")))?;
     let body: Value = parse(reply).await?;
-    body["access_token"]
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| {
-            let reason = body["error_description"]
-                .as_str()
-                .or(body["error"].as_str())
-                .unwrap_or("no access token");
-            Error::BadRequest(format!("the provider refused the sign-in: {reason}"))
-        })
+    if body["access_token"].as_str().is_none() && body["id_token"].as_str().is_none() {
+        let reason = body["error_description"]
+            .as_str()
+            .or(body["error"].as_str())
+            .unwrap_or("no access token");
+        return Err(Error::BadRequest(format!(
+            "the provider refused the sign-in: {reason}"
+        )));
+    }
+    Ok(body)
 }
 
 async fn profile(
     http: &reqwest::Client,
     provider: &str,
-    token: &str,
+    endpoints: &Endpoints,
+    config: &settings::ProviderSettings,
+    token: &Value,
 ) -> lazypock_core::Result<Identity> {
-    let endpoints = endpoints(provider)
-        .ok_or_else(|| Error::BadRequest(format!("unknown OAuth2 provider {provider:?}")))?;
-    let body = get_json(http, endpoints.profile, token).await?;
-    match provider {
-        "google" => Ok(Identity {
-            id: text(&body["sub"]),
-            email: non_empty(&body["email"]),
-        }),
+    let access = token["access_token"].as_str().unwrap_or_default();
+    if provider == "github" {
         // GitHub hides the address unless it is public, and only the emails endpoint
         // tells which one is verified. An account without one cannot be matched, so
         // it is turned away rather than created without an email.
-        _ => {
-            let mut email = non_empty(&body["email"]);
-            if email.is_none() {
-                let emails = get_json(http, "https://api.github.com/user/emails", token).await?;
-                email = emails.as_array().and_then(|rows| {
-                    let pick = rows.iter().find(|row| {
-                        row["primary"].as_bool() == Some(true)
-                            && row["verified"].as_bool() == Some(true)
-                    })?;
-                    non_empty(&pick["email"])
-                });
-            }
-            Ok(Identity {
-                id: text(&body["id"]),
-                email,
-            })
+        let body = get_json(http, &endpoints.profile.clone().unwrap_or_default(), access).await?;
+        let mut email = non_empty(&body["email"]);
+        if email.is_none() {
+            let emails = get_json(http, "https://api.github.com/user/emails", access).await?;
+            email = emails.as_array().and_then(|rows| {
+                let pick = rows.iter().find(|row| {
+                    row["primary"].as_bool() == Some(true)
+                        && row["verified"].as_bool() == Some(true)
+                })?;
+                non_empty(&pick["email"])
+            });
         }
+        return Ok(Identity {
+            id: text(&body["id"]),
+            email,
+        });
+    }
+    if let Some(url) = endpoints.profile.as_deref() {
+        let body = get_json(http, url, access).await?;
+        return Ok(Identity {
+            id: text(&body["sub"]),
+            email: verified_email(&body),
+        });
+    }
+    // Apple has no userinfo endpoint: the identity is in the id_token the token
+    // response carried.
+    let claims = id_token(token, &config.client_id, &config.issuer)?;
+    Ok(Identity {
+        id: text(&claims["sub"]),
+        email: verified_email(&claims),
+    })
+}
+
+/// The claims of the `id_token`, which came straight from the token endpoint over
+/// TLS in exchange for our own client secret — the channel the signature would
+/// guard. What it cannot protect against on its own is being handed another app's
+/// token, so `aud` and `iss` are still checked.
+fn id_token(token: &Value, client_id: &str, issuer: &str) -> lazypock_core::Result<Value> {
+    let token = token["id_token"]
+        .as_str()
+        .ok_or_else(|| Error::BadRequest("the provider sent no identity token".into()))?;
+    let payload = token
+        .split('.')
+        .nth(1)
+        .and_then(base64url)
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .ok_or_else(|| Error::BadRequest("the identity token is malformed".into()))?;
+    let audience_ok = match &payload["aud"] {
+        Value::String(aud) => aud == client_id,
+        Value::Array(list) => list.iter().any(|aud| aud.as_str() == Some(client_id)),
+        _ => false,
+    };
+    let issuer_matches = payload["iss"].as_str().map(|iss| iss.trim_end_matches('/'))
+        == Some(issuer.trim().trim_end_matches('/'));
+    if !audience_ok || !issuer_matches {
+        return Err(Error::BadRequest(
+            "the identity token was issued for another app".into(),
+        ));
+    }
+    Ok(payload)
+}
+
+/// `email`, but only when the provider says it verified it. Apple sends the flag
+/// as a bool or as the string `"true"`.
+fn verified_email(body: &Value) -> Option<String> {
+    match &body["email_verified"] {
+        Value::Bool(false) => None,
+        Value::String(value) if value != "true" => None,
+        _ => non_empty(&body["email"]),
     }
 }
 
+fn http_client() -> lazypock_core::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| Error::Internal(e.to_string()))
+}
+
 async fn get_json(http: &reqwest::Client, url: &str, token: &str) -> lazypock_core::Result<Value> {
-    let reply = http
+    let mut request = http
         .get(url)
         .header(header::ACCEPT, "application/json")
         // GitHub refuses a request without one.
-        .header(header::USER_AGENT, "lazypock")
-        .bearer_auth(token)
+        .header(header::USER_AGENT, "lazypock");
+    if !token.is_empty() {
+        request = request.bearer_auth(token);
+    }
+    let reply = request
         .send()
         .await
         .map_err(|e| Error::BadRequest(format!("could not reach the provider: {e}")))?;
@@ -452,6 +573,31 @@ fn nonce() -> String {
 }
 
 /// `base64url(sha256(verifier))`, the `code_challenge` for PKCE S256.
+/// `base64url` without padding, the encoding JWTs use.
+fn base64url(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut buffer = 0u32;
+    let mut bits = 0;
+    for byte in text.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            b'=' => continue,
+            _ => return None,
+        } as u32;
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 fn pkce_challenge(verifier: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(verifier.as_bytes());
@@ -503,5 +649,76 @@ mod tests {
     fn an_error_is_encoded_for_the_fragment() {
         let location = location(&back("https://app.example.com", ("error", "no code given")));
         assert!(location.ends_with("#error=no%20code%20given"), "{location}");
+    }
+}
+
+#[cfg(test)]
+mod oidc_tests {
+    use super::*;
+
+    fn base64url_encode(bytes: &[u8]) -> String {
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let mut buffer = [0u8; 3];
+            buffer[..chunk.len()].copy_from_slice(chunk);
+            let value = u32::from_be_bytes([0, buffer[0], buffer[1], buffer[2]]);
+            for i in 0..4 {
+                if i <= chunk.len() {
+                    out.push(alphabet[((value >> (18 - 6 * i)) & 0x3f) as usize] as char);
+                }
+            }
+        }
+        out
+    }
+
+    fn token_for(claims: Value) -> Value {
+        let payload = base64url_encode(&serde_json::to_vec(&claims).unwrap());
+        json!({ "access_token": "a", "id_token": format!("header.{payload}.signature") })
+    }
+
+    #[test]
+    fn base64url_decodes_a_jwt_payload() {
+        let bytes = base64url("eyJzdWIiOiIxMjM0IiwiYXVkIjoiYXBwIn0").unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["sub"], "1234");
+        assert_eq!(base64url("not base64!"), None);
+        assert_eq!(
+            base64url("eyJzdWIiOiIxMjM0In0=").unwrap(),
+            br#"{"sub":"1234"}"#
+        );
+    }
+
+    #[test]
+    fn id_token_is_checked_against_the_app() {
+        let claims = json!({
+            "sub": "u1",
+            "aud": "app-1",
+            "iss": "https://appleid.apple.com",
+            "email": "a@b.c",
+            "email_verified": "true",
+        });
+        let token = token_for(claims);
+        let good = id_token(&token, "app-1", "https://appleid.apple.com/").unwrap();
+        assert_eq!(verified_email(&good).as_deref(), Some("a@b.c"));
+        assert!(id_token(&token, "other-app", "https://appleid.apple.com").is_err());
+        assert!(id_token(&token, "app-1", "https://example.com").is_err());
+    }
+
+    #[test]
+    fn an_unverified_address_does_not_match_an_account() {
+        let body = json!({ "email": "a@b.c", "email_verified": false });
+        assert_eq!(verified_email(&body), None);
+        let body = json!({ "email": "a@b.c", "email_verified": false, "sub": "u1" });
+        assert_eq!(verified_email(&body), None);
+        let body = json!({ "email": "a@b.c" });
+        assert_eq!(verified_email(&body).as_deref(), Some("a@b.c"));
+    }
+
+    #[test]
+    fn a_multi_audience_token_is_accepted() {
+        let token =
+            token_for(json!({ "sub": "u1", "aud": ["x", "app-1"], "iss": "https://issuer" }));
+        assert!(id_token(&token, "app-1", "https://issuer").is_ok());
     }
 }

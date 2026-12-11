@@ -501,15 +501,19 @@ message SetMailSettingsRequest {
 }
 
 
-/// One provider an app can sign in with. The endpoints are fixed in the server;
-/// a registration supplies the id and the secret.
+/// One provider an app can sign in with. Google and GitHub have their endpoints in
+/// the server; anything else names the OpenID issuer to discover them from.
 message Oauth2Provider {
-  /// `google` or `github`.
+  /// `google`, `github`, or any lowercase name for an issuer-based provider.
   string name = 1;
   string client_id = 2;
   /// Written but never read back; `has_client_secret` says whether one is stored.
   string client_secret = 3;
   bool has_client_secret = 4;
+  /// e.g. `https://appleid.apple.com`; empty for google and github.
+  string issuer = 5;
+  /// Space separated; empty takes the provider's default.
+  string scope = 6;
 }
 
 message Oauth2Settings {

@@ -1014,6 +1014,7 @@ async fn an_oauth2_sign_in_starts_with_a_state_and_a_pkce_challenge() {
         settings::ProviderSettings {
             client_id: "client-abc".into(),
             client_secret: "shh".into(),
+            ..Default::default()
         },
     );
     settings::set_oauth2(&db, &settings::Oauth2Settings { providers })

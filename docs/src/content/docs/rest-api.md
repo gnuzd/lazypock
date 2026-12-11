@@ -116,6 +116,7 @@ POST /api/collections/{c}/auth-request-password-reset
 POST /api/collections/{c}/auth-confirm-password-reset
 GET  /api/collections/{c}/auth-oauth2/{provider}
 GET  /api/oauth2/{provider}/callback
+POST /api/oauth2/{provider}/callback
 ```
 
 ### Sign in
@@ -172,9 +173,11 @@ GET /api/collections/users/auth-oauth2/google?redirect=https://app.example.com
 
 Sends the browser to the provider's consent screen. `redirect` must be an origin the
 CORS setting allows — it is where the session is going to be handed out, so the same
-list decides both. `google` and `github` are the known providers; each needs a client
-id and secret in the Studio first, and the provider's app registration must list
-`{server}/api/oauth2/{provider}/callback` as its redirect URI.
+list decides both. `google` and `github` are built in; any other `{provider}` needs a
+client id, secret and OpenID issuer in the Studio first, and the provider's app
+registration must list `{server}/api/oauth2/{provider}/callback` as its redirect URI.
+Issuer-based providers are asked for `response_mode=form_post`, which is why the
+callback takes a form `POST` as well as the usual query — Apple answers that way.
 
 The provider sends the browser back to that callback, and the server sends it on to
 `redirect` with the outcome in the **fragment** — never in the query, never in the

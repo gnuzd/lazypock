@@ -1341,13 +1341,17 @@ pub async fn set_mail_settings(
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Oauth2Provider {
-    /// `google` or `github`.
+    /// `google`, `github`, or a name for an issuer-based provider.
     pub name: String,
     pub client_id: String,
     /// Empty when one is stored: leaving it empty keeps the stored secret.
     pub client_secret: String,
     /// Whether a secret is stored; the value never leaves the server.
     pub has_client_secret: bool,
+    /// e.g. `https://appleid.apple.com`; empty for google and github.
+    pub issuer: String,
+    /// Space separated; empty takes the provider's default.
+    pub scope: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1366,6 +1370,8 @@ fn oauth2_settings(settings: pb::Oauth2Settings) -> Oauth2Settings {
                 client_id: p.client_id,
                 client_secret: String::new(),
                 has_client_secret: p.has_client_secret,
+                issuer: p.issuer,
+                scope: p.scope,
             })
             .collect(),
     }
@@ -1401,6 +1407,8 @@ pub async fn set_oauth2(
                 client_id: p.client_id,
                 client_secret: p.client_secret,
                 has_client_secret: p.has_client_secret,
+                issuer: p.issuer,
+                scope: p.scope,
             })
             .collect(),
     });

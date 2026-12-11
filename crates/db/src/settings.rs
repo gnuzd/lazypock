@@ -193,8 +193,8 @@ pub async fn set_mail(db: &Db, settings: &MailSettings) -> Result<()> {
     put(db, MAIL, &settings.to_value()).await
 }
 
-/// Sign-in through a provider. The endpoints themselves are fixed per provider in
-/// the API crate; this is only what an app registration hands out.
+/// Sign-in through a provider. Google and GitHub have their endpoints in the API
+/// crate; anything else names the OpenID issuer to discover them from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Oauth2Settings {
     /// Keyed by provider name (`google`, `github`).
@@ -206,6 +206,11 @@ pub struct ProviderSettings {
     pub client_id: String,
     /// Stored, never sent back to a client.
     pub client_secret: String,
+    /// The OpenID issuer to read endpoints from, e.g. `https://appleid.apple.com`.
+    /// Empty for the two providers whose endpoints are built in.
+    pub issuer: String,
+    /// Space separated; empty takes the provider's default.
+    pub scope: String,
 }
 
 impl Oauth2Settings {
@@ -227,6 +232,8 @@ impl Oauth2Settings {
                             ProviderSettings {
                                 client_id: text("clientId"),
                                 client_secret: text("clientSecret"),
+                                issuer: text("issuer"),
+                                scope: text("scope"),
                             },
                         )
                     })
@@ -246,6 +253,8 @@ impl Oauth2Settings {
                         json!({
                             "clientId": config.client_id,
                             "clientSecret": config.client_secret,
+                            "issuer": config.issuer,
+                            "scope": config.scope,
                         }),
                     )
                 })
