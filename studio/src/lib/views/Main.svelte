@@ -2,8 +2,8 @@
   import {
     BookText,
     FileText,
+    Gauge,
     Images,
-    LayoutGrid,
     LogOut,
     Plus,
     ScrollText,
@@ -17,11 +17,12 @@
   import Gallery from "$lib/views/Gallery.svelte";
   import Hooks from "$lib/views/Hooks.svelte";
   import Logs from "$lib/views/Logs.svelte";
+  import Overview from "$lib/views/Overview.svelte";
   import Settings from "$lib/views/Settings.svelte";
   import { editCollection } from "$lib/utils/collection-editor";
 
   const SECTIONS = [
-    { section: "overview", label: "Overview", icon: LayoutGrid },
+    { section: "overview", label: "Overview", icon: Gauge },
     { section: "collections", label: "Collections", icon: BookText },
     { section: "gallery", label: "Gallery", icon: Images },
     { section: "hooks", label: "Event hooks", icon: Webhook },
@@ -225,7 +226,9 @@
     {/if}
 
     <main class="min-w-0 flex-1 bg-base-100 rounded-box overflow-hidden">
-      {#if app.section === "collections"}
+      {#if app.section === "overview"}
+        <Overview />
+      {:else if app.section === "collections"}
         <Collections />
       {:else if app.section === "gallery"}
         <Gallery />

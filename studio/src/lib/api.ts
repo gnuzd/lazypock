@@ -2,6 +2,16 @@ import { invoke, type Channel } from "@tauri-apps/api/core";
 
 export type Project = { name: string; url: string };
 export type HealthInfo = { version: string; configured: boolean; apiPort: number };
+
+/** Host metrics; byte counts are exact, `cpu` is 0..100. */
+export type OverviewInfo = {
+  cpu: number;
+  memoryUsed: number;
+  memoryTotal: number;
+  diskUsed: number;
+  diskTotal: number;
+  uptimeSecs: number;
+};
 export type SessionInfo = { deviceId: string; deviceName: string; expiresAt: number };
 export type DeviceInfo = { deviceId: string; deviceName: string; publicKey: string };
 
@@ -244,6 +254,7 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   forgetDevice: (url: string) => invoke<void>("forget_device", { url }),
 
   health: (url: string) => invoke<HealthInfo>("health", { url }),
+  overview: (url: string) => invoke<OverviewInfo>("overview", { url }),
   enroll: (url: string, setupToken: string, deviceName: string) =>
     invoke<SessionInfo>("enroll", { url, setupToken, deviceName }),
   signIn: (url: string) => invoke<SessionInfo>("sign_in", { url }),

@@ -198,11 +198,18 @@ fn cron_input(job: Option<pb::CronInput>) -> Result<crons::Input, Status> {
 /// this is the thin gRPC shell around them.
 pub struct StudioSvc {
     state: AppState,
+    /// One sampler kept across calls: CPU usage is the delta between refreshes.
+    sys: std::sync::Mutex<sysinfo::System>,
 }
 
 impl StudioSvc {
     pub fn new(state: AppState) -> Self {
-        StudioSvc { state }
+        StudioSvc {
+            state,
+            sys: std::sync::Mutex::new(
+                sysinfo::System::new().expect("the host metrics sampler is supported"),
+            ),
+        }
     }
 
     /// The collection an RPC names, or `NotFound`.
@@ -241,6 +248,40 @@ impl Studio for StudioSvc {
                 version: env!("CARGO_PKG_VERSION").into(),
                 configured: self.state.auth.device_count() > 0,
                 api_port: self.state.config.client_addr().port().into(),
+            }))
+        }
+        .await
+    }
+
+    async fn overview(
+        &self,
+        request: Request<pb::OverviewRequest>,
+    ) -> Result<Response<pb::OverviewReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let (cpu, memory_used, memory_total) = {
+                let mut sys = self
+                    .sys
+                    .lock()
+                    .map_err(|_| Status::internal("the host metrics sampler panicked"))?;
+                // CPU usage is the delta between two refreshes: the very first
+                // sample after boot reads 0, every later one is real.
+                sys.refresh_cpu_usage();
+                sys.refresh_memory();
+                (
+                    sys.global_cpu_usage(),
+                    sys.used_memory(),
+                    sys.total_memory(),
+                )
+            };
+            let (disk_used, disk_total) = disk_usage(&self.state.config.files_dir);
+            Ok(Response::new(pb::OverviewReply {
+                cpu,
+                memory_used,
+                memory_total,
+                disk_used,
+                disk_total,
+                uptime_secs: sysinfo::System::uptime().unwrap_or(0),
             }))
         }
         .await
@@ -1346,6 +1387,26 @@ fn map_err(err: Error) -> Status {
 }
 
 /// A record body as one JSON object; anything else is the caller's mistake.
+/// The filesystem `dir` lives on: bytes used and total. Zeroes when unknown.
+fn disk_usage(dir: &std::path::Path) -> (u64, u64) {
+    let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() else {
+        return (0, 0);
+    };
+    // Relative paths never match a mount point; resolve them first.
+    let dir = std::fs::canonicalize(dir)
+        .or_else(|_| std::path::absolute(dir))
+        .unwrap_or_else(|_| dir.to_path_buf());
+    let disk = disks
+        .iter()
+        .filter(|disk| dir.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().as_os_str().len());
+    disk.map(|disk| {
+        let total = disk.total_space();
+        (total.saturating_sub(disk.available_space()), total)
+    })
+    .unwrap_or((0, 0))
+}
+
 fn record_body(json: &str) -> Result<Value, Status> {
     let value: Value = serde_json::from_str(json)
         .map_err(|e| Status::invalid_argument(format!("body_json is not valid JSON: {e}")))?;

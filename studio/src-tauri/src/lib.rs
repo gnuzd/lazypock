@@ -48,6 +48,7 @@ pub fn run() {
             commands::project_device,
             commands::forget_device,
             commands::health,
+            commands::overview,
             commands::sign_out,
             commands::enroll,
             commands::sign_in,

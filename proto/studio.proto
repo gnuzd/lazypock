@@ -6,6 +6,8 @@ package lazypock.studio.v1;
 // session; everything else carries `authorization: Bearer <token>` metadata.
 service Studio {
   rpc Health(HealthRequest) returns (HealthReply);
+  // Host metrics for the Studio's Overview screen.
+  rpc Overview(OverviewRequest) returns (OverviewReply);
   rpc Enroll(EnrollRequest) returns (EnrollReply);
   rpc Nonce(NonceRequest) returns (NonceReply);
   rpc Session(SessionRequest) returns (SessionReply);
@@ -59,6 +61,20 @@ service Studio {
 }
 
 message HealthRequest {}
+
+message OverviewRequest {}
+
+// What the machine running the server is using right now. Percentages are 0..100,
+// byte counts are exact. `disk` covers the filesystem the files directory lives on.
+message OverviewReply {
+  float cpu = 1;
+  uint64 memory_used = 2;
+  uint64 memory_total = 3;
+  uint64 disk_used = 4;
+  uint64 disk_total = 5;
+  // Seconds since the host booted.
+  uint64 uptime_secs = 6;
+}
 
 // A stored file. `width`/`height` are 0 when the file is not an image.
 message FileItem {

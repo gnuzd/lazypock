@@ -24,6 +24,18 @@ pub struct HealthInfo {
     pub api_port: u16,
 }
 
+/// Host metrics for the Overview screen. Byte counts, `cpu` is 0..100.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewInfo {
+    pub cpu: f32,
+    pub memory_used: u64,
+    pub memory_total: u64,
+    pub disk_used: u64,
+    pub disk_total: u64,
+    pub uptime_secs: u64,
+}
+
 /// A `_files` row, with the path a record stores.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,6 +244,27 @@ pub async fn health(url: String) -> Result<HealthInfo, String> {
         version: reply.version,
         configured: reply.configured,
         api_port: reply.api_port as u16,
+    })
+}
+
+#[tauri::command]
+pub async fn overview(client: State<'_, Client>, url: String) -> Result<OverviewInfo, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::OverviewRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .overview(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(OverviewInfo {
+        cpu: reply.cpu,
+        memory_used: reply.memory_used,
+        memory_total: reply.memory_total,
+        disk_used: reply.disk_used,
+        disk_total: reply.disk_total,
+        uptime_secs: reply.uptime_secs,
     })
 }
 

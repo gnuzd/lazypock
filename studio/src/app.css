@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* LayerChart maps its `surface` tokens onto this app's `base` palette. */
+@import "layerchart/daisyui-5.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
