@@ -1,0 +1,33 @@
+# A single-node lazypock for trying it out: the published image plus the Postgres
+# it needs. `docker compose up -d`. The password is the local default; change it
+# (and the URL beside it) before exposing this to anything.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: lazypock
+    volumes:
+      - lazypock-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lazypock"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  lazypock:
+    image: ghcr.io/gnuzd/lazypock:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      LAZYPOCK_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/lazypock
+    ports:
+      - "8000:8000" # REST API
+      - "7700:7700" # gRPC, for the Studio
+    volumes:
+      - lazypock-data:/data
+
+volumes:
+  lazypock-db:
+  lazypock-data:
