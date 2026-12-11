@@ -1,6 +1,6 @@
 [package]
 name = "studio"
-version = "0.1.0"
+version = "0.30.0"
 description = "lazypock studio"
 authors = ["you"]
 edition = "2024"
@@ -30,10 +30,3 @@ tokio-stream = "0.1"
 tonic = { version = "0.14.9", features = ["tls-ring", "tls-webpki-roots"] }
 tonic-prost = "0.14.9"
 zip = { workspace = true }
-
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = 3
-panic = "abort"
-strip = true

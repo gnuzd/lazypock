@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-22.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lazypock_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      LAZYPOCK_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/lazypock_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # The studio shell is excluded: its Tauri/WebKit dependencies are not
+      # installed here, and it has its own job.
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --exclude studio --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude studio
+
+  studio:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+
+  docs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
+    env:
+      LAZYPOCK_SDK_DOCS: ${{ github.workspace }}/sdk/docs
+    steps:
+      - uses: actions/checkout@v4
+      # The SDK docs are copied into the site at build time; they live in lazypock-ts.
+      - uses: actions/checkout@v4
+        with:
+          repository: gnuzd/lazypock-ts
+          path: sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check

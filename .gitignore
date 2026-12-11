@@ -9,3 +9,6 @@ lazypock-state.json
 
 # Uploaded files: runtime data, not source.
 /files
+
+# The release binary copied into the docker build context by CI.
+/docker/lazypock
