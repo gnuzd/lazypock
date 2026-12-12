@@ -120,6 +120,11 @@ spends itself on use.
 
 A reset sets the new password and revokes **every** session of that account.
 
+Changing a password through `PATCH` on the record asks for the current one as
+`oldPassword` first (a missing one is `400`, a wrong one the same `401` as a failed
+sign-in), and revokes every other session of the account: the one that made the change
+keeps working. Deleting an account's record revokes its sessions too.
+
 A sign-in code is 12 hex characters, mailed by `auth-request-otp` in place of a
 password: `auth-with-otp` spends it and answers a session. It names the account, so
 the caller does not have to say which one — and the request route answers `204` for

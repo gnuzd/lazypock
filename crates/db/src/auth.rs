@@ -271,11 +271,27 @@ pub async fn revoke_record_sessions<C: tokio_postgres::GenericClient>(
     collection_id: &str,
     record_id: &str,
 ) -> Result<()> {
+    revoke_record_sessions_except(client, collection_id, record_id, "").await
+}
+
+/// The same, sparing one token: the session that just changed the password keeps
+/// working, every other one has to sign in again.
+pub async fn revoke_record_sessions_except<C: tokio_postgres::GenericClient>(
+    client: &C,
+    collection_id: &str,
+    record_id: &str,
+    keep_hash: &str,
+) -> Result<()> {
     client
         .query_typed(
             "update _sessions set revoked_at = now(), updated = now() \
-             where collection_id = $1::text and user_id = $2::text and revoked_at is null",
-            &[typed!(collection_id, TEXT), typed!(record_id, TEXT)],
+             where collection_id = $1::text and user_id = $2::text and revoked_at is null \
+               and ($3::text = '' or token_hash <> $3::text)",
+            &[
+                typed!(collection_id, TEXT),
+                typed!(record_id, TEXT),
+                typed!(keep_hash, TEXT),
+            ],
         )
         .await
         .pg()?;

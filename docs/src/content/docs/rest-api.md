@@ -85,6 +85,13 @@ and never stored in clear; sending it to a collection whose `options.allowSignup
 
 `PATCH` accepts a partial record. `DELETE` answers `{"deleted": true}`.
 
+Changing the password of an `auth` record asks for the current one: a `PATCH` that
+carries `password` from that account's own session must send `oldPassword` too, and a
+missing one is a `400` while a wrong one is the same `401` sign-in gives. The account
+that just changed its password stays signed in; every other session of it is revoked.
+A `PATCH` made by somebody else (an admin rule, the Studio) needs no old password and
+ends them all. `DELETE` of an `auth` record revokes its sessions as well.
+
 A write may carry `X-Connection-Id: <id>`; the realtime stream with that connection
 id will not echo the change.
 

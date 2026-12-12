@@ -1405,6 +1405,182 @@ async fn a_replayed_refresh_token_revokes_the_family_and_no_session_outlives_it(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The account's own password is the price of changing it, and a changed (or removed)
+/// password ends every other session the account had.
+#[tokio::test]
+async fn changing_a_password_ends_the_other_sessions() {
+    let _serial = serial().await;
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    let schemas = SchemaStore::new(db.clone());
+    schemas
+        .create(&Collection::new("users", CollectionType::Auth).unwrap())
+        .await
+        .unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({
+                "createRule": "",
+                "viewRule": "@request.auth.id != ''",
+                "updateRule": "@request.auth.id = id",
+                "deleteRule": "@request.auth.id = id",
+            })),
+        )
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("lazypock-api-change-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "ada@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "correct horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_up.status, StatusCode::OK);
+    let ada = signed_up.body["data"]["id"].as_str().unwrap().to_string();
+    let path = format!("/api/collections/users/records/{ada}");
+    let one = sign_in(&app, "ada@example.test", "correct horse").await;
+    let one = one.body["data"]["token"].as_str().unwrap().to_string();
+    let two = sign_in(&app, "ada@example.test", "correct horse").await;
+    let two = two.body["data"]["token"].as_str().unwrap().to_string();
+    let session = |token: String| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                "GET",
+                "/api/collections/users/auth-session",
+                None,
+                Some(&token),
+            )
+            .await
+            .status
+        }
+    };
+
+    // A stolen session must not be enough: the current password is the price.
+    let wrong = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({
+            "password": "a flight of dragons",
+            "passwordConfirm": "a flight of dragons",
+            "oldPassword": "wrong horse",
+        })),
+        Some(&one),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    // The same generic answer sign-in gives, so nothing leaks about the account.
+    assert_eq!(
+        wrong.body["message"],
+        json!("unauthorized: invalid email or password")
+    );
+    assert_eq!(session(two.clone()).await, StatusCode::OK);
+
+    let missing = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({
+            "password": "a flight of dragons",
+            "passwordConfirm": "a flight of dragons",
+        })),
+        Some(&one),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+
+    let changed = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({
+            "password": "a flight of dragons",
+            "passwordConfirm": "a flight of dragons",
+            "oldPassword": "correct horse",
+        })),
+        Some(&one),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    // The session that changed the password survives, the other one does not.
+    assert_eq!(session(one.clone()).await, StatusCode::OK);
+    assert_eq!(session(two.clone()).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "correct horse")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "a flight of dragons")
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    // An edit that does not touch the password leaves the sessions alone.
+    assert_eq!(
+        call(
+            &app,
+            "PATCH",
+            &path,
+            Some(json!({ "email": "ada@example.test" })),
+            Some(&one),
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    assert_eq!(session(one.clone()).await, StatusCode::OK);
+
+    // Deleting the account ends what is left of them.
+    assert_eq!(
+        call(&app, "DELETE", &path, None, Some(&one)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(session(one.clone()).await, StatusCode::UNAUTHORIZED);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 async fn sign_in(app: &Router, email: &str, password: &str) -> Answer {
     call(
         app,
