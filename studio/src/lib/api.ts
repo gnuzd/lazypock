@@ -281,15 +281,22 @@ export type LogsPage = {
   items: LogRow[];
 };
 
+export type AiDelta = {
+  /** The visible answer as it arrives. */
+  content?: string;
+  /** The model's reasoning, when the provider streams it. */
+  reasoning?: string;
+};
+
 export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
 
   aiConfig: () => invoke<AiConfig>("ai_config"),
   /** An empty key keeps the stored one. */
   saveAiConfig: (baseUrl: string, model: string, apiKey: string, headers: string) =>
     invoke<AiConfig>("set_ai_config", { baseUrl, model, apiKey, headers }),
-  /** One non-streaming completion; the provider's JSON comes back untouched. */
-  aiChat: (body: Record<string, unknown>) =>
-    invoke<Record<string, unknown>>("ai_chat", { body }),
+  /** One streamed completion; deltas arrive on `channel`, the whole message returns. */
+  aiChat: (body: Record<string, unknown>, channel: Channel<AiDelta>) =>
+    invoke<Record<string, unknown>>("ai_chat", { body, channel }),
   addProject: (name: string, url: string) =>
     invoke<Project[]>("add_project", { name, url }),
   removeProject: (url: string) => invoke<Project[]>("remove_project", { url }),
