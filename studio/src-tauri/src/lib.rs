@@ -1,3 +1,4 @@
+mod ai;
 mod commands;
 mod device;
 mod store;
@@ -99,6 +100,9 @@ pub fn run() {
             commands::preview_backup,
             commands::export_backup,
             commands::import_backup,
+            ai::ai_config,
+            ai::set_ai_config,
+            ai::ai_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

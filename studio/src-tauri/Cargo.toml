@@ -30,3 +30,4 @@ tokio-stream = "0.1"
 tonic = { version = "0.14.9", features = ["tls-ring", "tls-webpki-roots"] }
 tonic-prost = "0.14.9"
 zip = { workspace = true }
+reqwest = { workspace = true }

@@ -1,0 +1,32 @@
+# Lazypock
+
+> Lazypock is a backend-as-a-service in Rust and Postgres: collections with field-level access rules, authentication, files, realtime, hooks, cron and mail, managed from the Lazypock Studio desktop app.
+
+Rules are Postgres row-level security; the REST API is under `/api`; the Studio talks
+gRPC and owns the schema. There is no admin REST API.
+
+## Docs
+
+- [Get started](https://lazypock.gnuzd.dev/getting-started/): run the server, connect Studio
+- [Studio](https://lazypock.gnuzd.dev/studio/): screens, sessions, import/export
+- [REST API](https://lazypock.gnuzd.dev/rest-api/): records, auth, files, realtime
+- [Rules and access](https://lazypock.gnuzd.dev/rules/): the five rules and the filter grammar
+- [Sessions and passwords](https://lazypock.gnuzd.dev/auth/): sign-up, sessions, OAuth2, MFA
+- [Files and images](https://lazypock.gnuzd.dev/files/): uploads, variants, storage
+- [Hooks](https://lazypock.gnuzd.dev/hooks/): the record-event program
+- [Cron jobs](https://lazypock.gnuzd.dev/crons/): schedules, SQL and HTTP actions
+- [Backup and restore](https://lazypock.gnuzd.dev/backup/): the zip format
+- [AI and agents](https://lazypock.gnuzd.dev/ai/): the agent skill and the Studio Assistant
+
+## Agent skill
+
+Start with the skill; it links the references it needs.
+
+- [SKILL.md](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/SKILL.md)
+- [Collections](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/collections.md)
+- [Rules](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/rules.md)
+- [Auth](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/auth.md)
+- [Server settings](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/server-settings.md)
+- [REST API](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/api.md)
+- [Applying a design](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/apply.md)
+- [Recipes](https://raw.githubusercontent.com/gnuzd/lazypock/main/skills/lazypock/references/recipes.md)

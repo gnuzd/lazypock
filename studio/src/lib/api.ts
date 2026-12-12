@@ -15,6 +15,16 @@ export type OverviewInfo = {
 export type SessionInfo = { deviceId: string; deviceName: string; expiresAt: number };
 export type DeviceInfo = { deviceId: string; deviceName: string; publicKey: string };
 
+export type AiConfig = {
+  /** OpenAI-compatible root, e.g. `https://api.openai.com/v1`. */
+  baseUrl: string;
+  model: string;
+  /** Whether a key is stored; the value never leaves the app. */
+  hasKey: boolean;
+  /** Extra request headers as a JSON object. */
+  headers: string;
+};
+
 export type RuleSet = {
   listRule: string | null;
   viewRule: string | null;
@@ -272,6 +282,14 @@ export type LogsPage = {
 };
 
 export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
+
+  aiConfig: () => invoke<AiConfig>("ai_config"),
+  /** An empty key keeps the stored one. */
+  saveAiConfig: (baseUrl: string, model: string, apiKey: string, headers: string) =>
+    invoke<AiConfig>("set_ai_config", { baseUrl, model, apiKey, headers }),
+  /** One non-streaming completion; the provider's JSON comes back untouched. */
+  aiChat: (body: Record<string, unknown>) =>
+    invoke<Record<string, unknown>>("ai_chat", { body }),
   addProject: (name: string, url: string) =>
     invoke<Project[]>("add_project", { name, url }),
   removeProject: (url: string) => invoke<Project[]>("remove_project", { url }),
