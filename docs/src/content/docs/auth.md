@@ -65,6 +65,11 @@ out sessions.
   inside the window is two tabs refreshing at once and costs only the stale token.
 - The prefix makes a token recognisable in a log and unambiguous against a Studio
   device token (bare hex, held in memory).
+- Every authenticated request pushes the deadline out by the full TTL, so an active
+  user never expires; a touch less than 30 seconds after the last is skipped, which
+  makes a burst of requests one write. Once an hour a housekeeping pass deletes the
+  sessions and email tokens that died more than three days ago — kept that long so a
+  replay found late still names its family.
 
 A browser keeps the token in the `lazypock_session` cookie: `HttpOnly`,
 `SameSite=Lax`, `Path=/`, `Secure` when the request arrived with

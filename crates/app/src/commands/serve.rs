@@ -152,6 +152,13 @@ async fn purge_logs(state: AppState) {
             },
             Err(error) => tracing::warn!(%error, "could not purge the realtime change log"),
         }
+        match lazypock_db::auth::purge_expired(&state.db).await {
+            Ok(removed) if removed > 0 => {
+                tracing::info!(removed, "expired sessions and tokens purged")
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "could not purge expired sessions"),
+        }
         match lazypock_db::logs::retention(&state.db).await {
             Ok(Some(days)) => match lazypock_db::logs::purge(&state.db, Some(days)).await {
                 Ok(removed) if removed > 0 => {

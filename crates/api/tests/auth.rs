@@ -1671,6 +1671,146 @@ async fn changing_a_password_ends_the_other_sessions() {
 }
 
 #[tokio::test]
+async fn dead_sessions_are_purged_and_the_touch_is_throttled() {
+    let _serial = serial().await;
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    let schemas = SchemaStore::new(db.clone());
+    schemas
+        .create(&Collection::new("users", CollectionType::Auth).unwrap())
+        .await
+        .unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({
+                "createRule": "",
+                "listRule": "@request.auth.id != ''",
+            })),
+        )
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("lazypock-api-purge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "ada@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "correct horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_up.status, StatusCode::OK);
+    let signed_in = sign_in(&app, "ada@example.test", "correct horse").await;
+    assert_eq!(signed_in.status, StatusCode::OK);
+    let token = signed_in.body["data"]["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let conn = db.conn().await.unwrap();
+    let list = "/api/collections/users/records";
+    // A deadline near its end is slid out; a burst inside the window writes once.
+    conn.execute(
+        "update _sessions set expires_at = now() + interval '1 minute'",
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(&app, "GET", list, None, Some(&token)).await.status,
+        StatusCode::OK
+    );
+    let slid: String = conn
+        .query_one("select expires_at::text from _sessions", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        conn.query_one(
+            "select expires_at > now() + interval '20 days' from _sessions",
+            &[]
+        )
+        .await
+        .unwrap()
+        .get::<_, bool>(0),
+        "a session near its end is slid out"
+    );
+    assert_eq!(
+        call(&app, "GET", list, None, Some(&token)).await.status,
+        StatusCode::OK
+    );
+    let unchanged: String = conn
+        .query_one("select expires_at::text from _sessions", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(unchanged, slid, "a second request does not write again");
+
+    // An expired session, and a revoked one past the grace period, are swept; the
+    // live one stays.
+    conn.execute(
+        "insert into _sessions (id, collection_id, user_id, token_hash, family_id, expires_at, created) \
+         values ('old', 'c', 'u', 'old-hash', 'f', now() - interval '4 days', now() - interval '9 days'), \
+                ('revoked', 'c', 'u', 'revoked-hash', 'f', now() + interval '1 day', now() - interval '9 days')",
+        &[],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "update _sessions set revoked_at = now() - interval '4 days' where id = 'revoked'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let removed = db_auth::purge_expired(&db).await.unwrap();
+    assert!(removed >= 2, "both dead rows must go: {removed}");
+    let ids: Vec<String> = conn
+        .query("select id from _sessions", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(ids.len(), 1, "only the live session survives: {ids:?}");
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_weak_password_hash_is_replaced_on_the_next_sign_in() {
     let _serial = serial().await;
     let db = match Db::connect(&url(), &DbOptions::default()).await {

@@ -103,7 +103,9 @@ pub async fn session(db: &Db, token_hash: &str, max_days: i64) -> Result<Option<
 }
 
 /// Push a live session's deadline out by the full TTL. Every authenticated request
-/// is a heartbeat, so an active user never expires and an idle one still does.
+/// is a heartbeat, so an active user never expires and an idle one still does. The
+/// write is skipped when it would move the deadline by less than 30 seconds: a burst
+/// of requests is one write, not one per request.
 /// Extending rather than replacing keeps a lowered `session_ttl_days` from cutting a
 /// session short mid-use, and the ceiling keeps a used session from outliving the
 /// family it belongs to.
@@ -116,7 +118,12 @@ pub async fn touch_session(db: &Db, token_hash: &str, ttl_secs: i64, max_days: i
                      case when $3::bigint = 0 then 'infinity'::timestamptz \
                           else family_started + $3::bigint * interval '1 day' end), \
                  updated = now() \
-         where token_hash = $1::text and revoked_at is null and expires_at > now()",
+         where token_hash = $1::text and revoked_at is null and expires_at > now() \
+           and least( \
+                   greatest(expires_at, now() + $2::bigint * interval '1 second'), \
+                   case when $3::bigint = 0 then 'infinity'::timestamptz \
+                        else family_started + $3::bigint * interval '1 day' end) \
+               > expires_at + interval '30 seconds'",
         &[
             typed!(token_hash, TEXT),
             typed!(ttl_secs, INT8),
@@ -126,6 +133,32 @@ pub async fn touch_session(db: &Db, token_hash: &str, ttl_secs: i64, max_days: i
     .await
     .pg()?;
     Ok(())
+}
+
+/// Delete sessions nobody can use any more and tokens whose flow cannot spend them.
+///
+/// A revoked or expired session is kept a few days before it goes: a replay noticed
+/// late still names the family it belongs to, and the row is not worth a write per
+/// check. Returns how many rows went, sessions and tokens together.
+pub async fn purge_expired(db: &Db) -> Result<u64> {
+    let conn = db.conn().await?;
+    let sessions = conn
+        .execute(
+            "delete from _sessions \
+             where coalesce(revoked_at, expires_at) < now() - interval '3 days'",
+            &[],
+        )
+        .await
+        .pg()?;
+    // Long past any TTL these flows use (24 hours).
+    let tokens = conn
+        .execute(
+            "delete from _otps where created < now() - interval '3 days'",
+            &[],
+        )
+        .await
+        .pg()?;
+    Ok(sessions + tokens)
 }
 
 /// Replace a live session with a fresh token in the same family: the old hash stops
