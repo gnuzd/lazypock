@@ -23,12 +23,13 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::password::prepare;
-use crate::error::{ApiResult, ok};
+use crate::auth::password;
+use crate::error::{ApiResult, ok, too_many_requests};
 use crate::extract::Caller;
 use crate::state::AppState;
 use lazypock_core::Error;
@@ -259,7 +260,7 @@ async fn create(
     let mut body = body.0;
 
     // Sign-up: the password becomes a credential column, which only the server writes.
-    let hash = prepare(&schema, &mut body).await?;
+    let hash = password::prepare(&schema, &mut body).await?;
     // A create that carries a password is a sign-up; the collection can close that.
     if hash.is_some() && !schema.allow_signup() {
         return Err(Error::Forbidden("sign-up is disabled for this collection".into()).into());
@@ -296,20 +297,74 @@ async fn update(
     caller: Caller,
     headers: axum::http::HeaderMap,
     body: axum::Json<Value>,
-) -> ApiResult<axum::Json<Value>> {
+) -> ApiResult<axum::response::Response> {
     let schema = schema(&state, &collection)?;
     let connection_id = crate::extract::connection_id(&headers).unwrap_or_default();
     let mut body = body.0;
-    // shortcut: a password change here leaves the account's other sessions alive; the
-    // reset flow, which cannot be started by a signed-in session alone, ends them all.
-    let hash = prepare(&schema, &mut body).await?;
+    // A password change is an account takeover if the session that asks for it was
+    // stolen, so the account's own password is the price. A rule that lets somebody
+    // else edit the record (the studio, an account without the old password) pays
+    // nothing extra but ends every session the record had.
+    let own = caller
+        .user()
+        .is_some_and(|user| user.collection.id == schema.id && user.id == id);
+    let changes_password = schema.ty.is_auth()
+        && body
+            .get("password")
+            .and_then(Value::as_str)
+            .is_some_and(|password| !password.is_empty());
+    if changes_password && own {
+        let old = body
+            .get("oldPassword")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        // The same budget sign-in has, so a stolen session cannot guess its way in.
+        let ip = crate::auth::session::client_ip(&headers);
+        if let Err(retry) = state.limits.check(&format!("change:{id}"), ip.as_deref()) {
+            return Ok(too_many_requests(
+                retry,
+                "too many attempts; try again later",
+            ));
+        }
+        if old.is_empty() {
+            return Err(Error::BadRequest("the current password is required".into()).into());
+        }
+        // An account with no password of its own (it only ever used a provider) has
+        // nothing to prove.
+        let stored = db_auth::password_hash(&state.db, &schema, &id).await?;
+        if let Some(stored) = stored.filter(|hash| !hash.is_empty())
+            && !password::verify(old, stored).await
+        {
+            return Err(Error::Unauthorized("invalid email or password".into()).into());
+        }
+    }
+    if schema.ty.is_auth() {
+        // A credential, and not a column: the write below would be refused with it.
+        if let Some(map) = body.as_object_mut() {
+            map.remove("oldPassword");
+        }
+    }
+    let hash = password::prepare(&schema, &mut body).await?;
     let extra = extra(hash.as_deref());
     let ctx = caller.context_with_connection_id(&connection_id);
     state.hooks.before_update(&schema, &ctx, &mut body).await?;
-    let record = records::update_as(&state.db, &schema, &ctx, &id, &body, &extra).await?;
-    record
-        .map(ok)
-        .ok_or_else(|| Error::NotFound(format!("record {id:?} does not exist")).into())
+    let Some(record) = records::update_as(&state.db, &schema, &ctx, &id, &body, &extra).await?
+    else {
+        return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
+    };
+    if hash.is_some() && schema.ty.is_auth() {
+        let conn = state.db.conn().await?;
+        match caller.user() {
+            // The one that just changed the password stays signed in.
+            Some(user) if own => {
+                db_auth::revoke_record_sessions_except(&**conn, &schema.id, &id, &user.token_hash)
+                    .await?
+            }
+            _ => db_auth::revoke_record_sessions(&**conn, &schema.id, &id).await?,
+        }
+    }
+    Ok(ok(record).into_response())
 }
 
 async fn remove(
@@ -324,6 +379,11 @@ async fn remove(
     state.hooks.before_delete(&schema, &ctx, &id).await?;
     if !records::delete_as(&state.db, &schema, &ctx, &id).await? {
         return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
+    }
+    if schema.ty.is_auth() {
+        // The account is gone, so its sessions have nothing to name any more.
+        let conn = state.db.conn().await?;
+        db_auth::revoke_record_sessions(&**conn, &schema.id, &id).await?;
     }
     Ok(ok(json!({ "deleted": true })))
 }

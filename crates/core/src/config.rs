@@ -2,6 +2,7 @@ use std::{env, net::SocketAddr, path::PathBuf};
 
 use crate::error::{Error, Result};
 use crate::log::{LogFormat, LogLevel};
+use crate::net::Net;
 
 /// Upper bound for `pool_size`; the reference deployment keeps a pool per node
 /// small, because PgDog holds the connections to Postgres.
@@ -36,8 +37,18 @@ pub struct Config {
 /// End-user auth settings. The defaults are a working single node on localhost.
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
-    /// How long a sign-in lasts before the client has to sign in again.
+    /// How long a sign-in lasts before the client has to sign in again. Sliding: it
+    /// restarts on use.
     pub session_ttl_days: u64,
+
+    /// How long one sign-in can be kept alive by refreshing, in days. A session that
+    /// keeps being used still dies at this age. `0` removes the ceiling.
+    pub session_max_days: u64,
+
+    /// The proxies whose `X-Forwarded-For` is believed, as addresses or CIDRs. Empty
+    /// by default: a direct caller can send any header it likes, so nothing in one is
+    /// believed until the hop that sent it is on this list.
+    pub trusted_proxies: Vec<Net>,
 
     /// Browser origins allowed to call the API. Anything else is refused, and a
     /// cookie-authenticated write needs its own origin on this list (that is the
@@ -49,6 +60,8 @@ impl Default for AuthConfig {
     fn default() -> Self {
         AuthConfig {
             session_ttl_days: 30,
+            session_max_days: 90,
+            trusted_proxies: Vec::new(),
             allowed_origins: vec![
                 "http://localhost:1420".to_string(),
                 "http://localhost:5173".to_string(),
@@ -73,6 +86,36 @@ impl AuthConfig {
             Err(_) => default.session_ttl_days,
         };
 
+        // Unlike the idle timeout, zero is a meaningful value here: no ceiling.
+        let session_max_days = match env::var("LAZYPOCK_SESSION_MAX_DAYS") {
+            Ok(v) => match v.trim().parse::<u64>() {
+                Ok(days) => days,
+                _ => {
+                    return Err(Error::Config(format!(
+                        "LAZYPOCK_SESSION_MAX_DAYS must be a whole number of days, \
+                         or 0 for no limit, got {v:?}"
+                    )));
+                }
+            },
+            Err(_) => default.session_max_days,
+        };
+
+        let trusted_proxies = match env::var("LAZYPOCK_TRUSTED_PROXIES") {
+            Ok(v) => {
+                let mut nets = Vec::new();
+                for item in v.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+                    nets.push(item.parse::<Net>().map_err(|_| {
+                        Error::Config(format!(
+                            "LAZYPOCK_TRUSTED_PROXIES takes addresses or CIDRs, \
+                             comma-separated; {item:?} is neither"
+                        ))
+                    })?);
+                }
+                nets
+            }
+            Err(_) => default.trusted_proxies,
+        };
+
         let allowed_origins = match env::var("LAZYPOCK_ALLOWED_ORIGINS") {
             Ok(v) => v
                 .split(',')
@@ -85,6 +128,8 @@ impl AuthConfig {
 
         Ok(AuthConfig {
             session_ttl_days,
+            session_max_days,
+            trusted_proxies,
             allowed_origins,
         })
     }

@@ -21,7 +21,11 @@ studio (Tauri, Rust)  ──gRPC + Ed25519 signed nonce──▶  lazypock :7700
 The release page carries the built installers: `.dmg` for macOS, the `.msi`/`.exe`
 setup for Windows, `.AppImage` and `.deb` for Linux. Each release builds them from
 the same tag as the server, so the two versions match. The macOS builds are
-unsigned — the first launch needs the usual Gatekeeper override.
+unsigned, so Gatekeeper refuses the first launch: clear the quarantine flag.
+
+```sh
+sudo xattr -cr /Applications/studio.app
+```
 
 ## Run it from source
 
@@ -118,11 +122,13 @@ A project has one settings page with these tabs:
 | Tab | Contents |
 | --- | --- |
 | General | Project name and admin URL (labels only), server version, setup state, REST API port, file access rules, realtime switch, CORS allowlist; the device's public key |
-| Mail | SMTP host, port, username, password, sender name and address; with SMTP off the token is logged instead of mailed |
+| Mail | SMTP host, port, username, password, sender name and address; with SMTP off nothing is mailed and the body is withheld from the log (`LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs it on a development machine) |
+| Auth | Sign-in providers, added one at a time from a list (Google and GitHub have their endpoints in the server; Apple, Microsoft, Keycloak and any other OpenID issuer are reached through discovery, and only those need an issuer typed in). No provider is on until it is added: the row shows the callback URL to register at the provider, an empty client id turns it off, Remove takes it out. Mailed codes live under Mail, the second factor is per user |
 | Storage | Local directory or S3-compatible bucket, with a Test button that writes, reads and removes one object |
 | API keys | Create and revoke keys for the SDK's schema read; the value is shown once |
 | Import / Export | Download a backup zip; import one, optionally deleting what the archive does not mention |
 | Cron | Scheduled SQL or HTTP jobs, their last status, and the next runs |
+| System | The tables the server keeps for itself (`_settings`, `_files`, `_otps`, …), their columns and row counts — read-only, for when a number looks wrong |
 | SQL console | Not built yet |
 
 ## Notes

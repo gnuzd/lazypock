@@ -34,6 +34,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config, auth: Auth, db: Db, schemas: SchemaStore) -> Self {
         let files = Files::new(&config.files_dir);
+        crate::forward::install(config.auth.trusted_proxies.clone());
         AppState {
             config: Arc::new(config),
             auth: Arc::new(auth),

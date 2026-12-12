@@ -138,7 +138,7 @@ export function onRecordDelete(event: Event): void {}
     </div>
     <div class="ml-auto flex items-center gap-3">
       {#if pending}
-        <span class="text-[11px] text-muted-2">Unpublished changes</span>
+        <span class="text-[11px] text-muted">Unpublished changes</span>
       {/if}
       <span class="flex items-center gap-2 text-[12px] text-muted">
         Enabled
@@ -172,7 +172,7 @@ export function onRecordDelete(event: Event): void {}
       <div class="flex items-center gap-2 px-6 py-2.5">
         <Dropdown bind:value={picked} options={EVENTS} size="sm" clearable={false} class="w-44" />
         <Input bind:value={collection} placeholder="collection" class="h-7 w-40" aria-label="Collection" />
-        <span class="ml-auto text-[11px] text-muted-2">
+        <span class="ml-auto text-[11px] text-muted">
           Runs against this record and writes nothing.
         </span>
       </div>
@@ -183,12 +183,12 @@ export function onRecordDelete(event: Event): void {}
           rows="4"
           spellcheck="false"
           aria-label="Sample record"
-          class="min-h-0 resize-y rounded-field border bg-base-100 px-2.5 py-2 font-mono text-[12px] leading-5 text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none"
+          class="min-h-0 resize-y rounded-field border bg-base-100 px-2.5 py-2 font-mono text-[12px] leading-5 text-base-content transition-colors placeholder:text-muted hover:border-base-content/25 focus:border-primary focus:outline-none"
         ></textarea>
 
         <div class="min-h-[76px] overflow-auto rounded-field border bg-base-100 px-2.5 py-2">
           {#if !panel && !output}
-            <p class="text-[12px] text-muted-2">Run a hook to see what it does.</p>
+            <p class="text-[12px] text-muted">Run a hook to see what it does.</p>
           {:else}
             {#if panel?.logs.length}
               {#each panel.logs as line}
@@ -200,7 +200,7 @@ export function onRecordDelete(event: Event): void {}
                 ? 'text-error'
                 : panel?.handled
                   ? 'text-base-content'
-                  : 'text-muted-2'}">{output}</pre>
+                  : 'text-muted'}">{output}</pre>
           {/if}
         </div>
       </div>

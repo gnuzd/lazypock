@@ -68,10 +68,10 @@
       class="flex h-[22px] min-w-0 items-center gap-1.5 text-[11px] text-muted"
     >
       <span class="max-w-[180px] truncate">{app.project?.name}</span>
-      <span class="text-muted-2">/</span>
+      <span class="text-muted">/</span>
       <span class="shrink-0">{sectionLabel}</span>
       {#if app.section === "collections" && app.collection}
-        <span class="text-muted-2">/</span>
+        <span class="text-muted">/</span>
         <span class="max-w-[200px] truncate font-medium text-base-content"
           >{app.collection}</span
         >
@@ -79,7 +79,7 @@
     </div>
 
     <div class="flex h-[22px] shrink-0 items-center gap-2">
-      <span class="text-[10px] text-muted-2">gRPC · device key session</span>
+      <span class="text-[10px] text-muted">gRPC · device key session</span>
       <div
         class="group relative flex h-[22px] items-center gap-1.5 rounded-selector pl-2 pr-2.5 transition-colors hover:bg-base-300/60"
       >
@@ -194,7 +194,7 @@
               </Button>
             {/each}
             {#if listed.length === 0}
-              <p class="px-2 py-1 text-[11px] text-muted-2">
+              <p class="px-2 py-1 text-[11px] text-muted">
                 {app.collections.length === 0
                   ? "No collections yet."
                   : "Nothing matches."}

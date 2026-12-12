@@ -99,6 +99,24 @@ fn mail_settings(settings: settings::MailSettings) -> pb::MailSettings {
     }
 }
 
+/// Sign-in providers as the studio sees them: the secret only as a flag.
+fn oauth2_settings(settings: settings::Oauth2Settings) -> pb::Oauth2Settings {
+    pb::Oauth2Settings {
+        providers: settings
+            .providers
+            .into_iter()
+            .map(|(name, provider)| pb::Oauth2Provider {
+                name,
+                client_id: provider.client_id,
+                client_secret: String::new(),
+                has_client_secret: !provider.client_secret.is_empty(),
+                issuer: provider.issuer,
+                scope: provider.scope,
+            })
+            .collect(),
+    }
+}
+
 /// A `_files` row as the studio sees it.
 fn file_item(row: &lazypock_db::files::FileRow) -> pb::FileItem {
     pb::FileItem {
@@ -361,6 +379,66 @@ impl Studio for StudioSvc {
             Ok(Response::new(pb::ListCollectionsReply {
                 items: items.iter().map(collection_to_pb).collect(),
             }))
+        }
+        .await
+    }
+
+    async fn list_system_tables(
+        &self,
+        request: Request<pb::ListSystemTablesRequest>,
+    ) -> Result<Response<pb::ListSystemTablesReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let conn = self.state.db.conn().await.map_err(map_err)?;
+            // One pass for the columns, then a count per table: there are about
+            // twenty of them and the pane is opened by hand.
+            let rows = conn
+                .query_typed(
+                    "select c.table_name, c.column_name, c.data_type \
+                     from information_schema.columns c \
+                     join information_schema.tables t \
+                       on t.table_schema = c.table_schema and t.table_name = c.table_name \
+                     where c.table_schema = 'public' and t.table_type = 'BASE TABLE' \
+                       and c.table_name like '\\_%' \
+                     order by c.table_name, c.ordinal_position",
+                    &[],
+                )
+                .await
+                .map_err(|e| map_err(lazypock_db::error::pg_error(e)))?;
+
+            let mut tables: Vec<pb::SystemTable> = Vec::new();
+            for row in rows {
+                let name: String = row.get(0);
+                if tables.last().map(|t| t.name.as_str()) != Some(name.as_str()) {
+                    tables.push(pb::SystemTable {
+                        name: name.clone(),
+                        rows: 0,
+                        columns: Vec::new(),
+                    });
+                }
+                if let Some(table) = tables.last_mut() {
+                    table.columns.push(pb::SystemColumn {
+                        name: row.get(1),
+                        r#type: row.get(2),
+                    });
+                }
+            }
+
+            for table in &mut tables {
+                // `count(*)` takes the name inline; it comes from
+                // `information_schema` and is quoted anyway.
+                let sql = format!(
+                    "select count(*) from \"{}\"",
+                    table.name.replace('"', "\"\"")
+                );
+                if let Ok(rows) = conn.query_typed(&sql, &[]).await
+                    && let Some(row) = rows.first()
+                {
+                    table.rows = row.get::<_, i64>(0).max(0) as u64;
+                }
+            }
+
+            Ok(Response::new(pb::ListSystemTablesReply { tables }))
         }
         .await
     }
@@ -761,6 +839,79 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(mail_settings(settings)))
+        }
+        .await
+    }
+
+    async fn get_oauth2(
+        &self,
+        request: Request<pb::GetOauth2Request>,
+    ) -> Result<Response<pb::Oauth2Settings>, Status> {
+        async {
+            self.authorize(&request)?;
+            let settings = settings::oauth2(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(oauth2_settings(settings)))
+        }
+        .await
+    }
+
+    async fn set_oauth2(
+        &self,
+        request: Request<pb::SetOauth2Request>,
+    ) -> Result<Response<pb::Oauth2Settings>, Status> {
+        async {
+            self.authorize(&request)?;
+            let stored = settings::oauth2(&self.state.db).await.map_err(map_err)?;
+            // The list is the whole answer: a provider left out of it is removed, which
+            // is what the studio's remove row does. A secret left blank is kept.
+            let mut providers = std::collections::BTreeMap::new();
+            for provider in request.into_inner().providers {
+                let name = provider.name.trim().to_lowercase();
+                if name.is_empty() {
+                    return Err(Status::invalid_argument("a provider needs a name"));
+                }
+                // The name is a URL path segment (`auth-oauth2/{name}`), so a space or
+                // a slash would make a provider nothing can reach.
+                if !name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+                {
+                    return Err(Status::invalid_argument(format!(
+                        "{name:?} cannot name a provider: lowercase letters, digits, - and _ only"
+                    )));
+                }
+                let issuer = provider.issuer.trim().to_string();
+                // Apple and friends are reached by discovery at their issuer; the two
+                // built-in providers need no issuer and cannot be spelled differently.
+                if issuer.is_empty() && !settings::OAUTH2_PROVIDERS.contains(&name.as_str()) {
+                    return Err(Status::invalid_argument(format!(
+                        "{name:?} needs an issuer: only google and github have built-in endpoints"
+                    )));
+                }
+                let secret = if provider.client_secret.is_empty() {
+                    stored
+                        .providers
+                        .get(&name)
+                        .map(|config| config.client_secret.clone())
+                        .unwrap_or_default()
+                } else {
+                    provider.client_secret
+                };
+                providers.insert(
+                    name,
+                    settings::ProviderSettings {
+                        client_id: provider.client_id.trim().to_string(),
+                        client_secret: secret,
+                        issuer,
+                        scope: provider.scope.trim().to_string(),
+                    },
+                );
+            }
+            let settings = settings::Oauth2Settings { providers };
+            settings::set_oauth2(&self.state.db, &settings)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(oauth2_settings(settings)))
         }
         .await
     }

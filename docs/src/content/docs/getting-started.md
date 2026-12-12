@@ -47,7 +47,8 @@ the local default; change it before exposing the node.
 The release page carries the desktop app: `.dmg` for macOS, `.msi`/`.exe` setup for
 Windows, `.AppImage` and `.deb` for Linux. Install it and point it at your server
 (see [Connect](#connect)); the Studio is only an administration client, so it is
-optional.
+optional. The macOS build is unsigned, so clear the quarantine flag before the
+first launch (`sudo xattr -cr /Applications/studio.app`).
 
 ## Run from source
 
@@ -114,8 +115,11 @@ All configuration is environment variables, with `.env` loaded when present.
 | `LAZYPOCK_POOL_SIZE` | `5` | Database pool size (at most 64) |
 | `LAZYPOCK_STATE_FILE` | `lazypock-state.json` | Enrolled devices, setup token, live sessions (`0600`) |
 | `LAZYPOCK_FILES_DIR` | `files` | Upload directory when no storage backend is configured |
-| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long an end-user sign-in lasts |
+| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | Idle timeout of an end-user sign-in, restarted on every request |
+| `LAZYPOCK_SESSION_MAX_DAYS` | `90` | Hard ceiling on one sign-in, however active; `0` for none |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
+| `LAZYPOCK_TRUSTED_PROXIES` | (empty) | Comma-separated proxies whose `X-Forwarded-For`/`-Proto` are believed, as addresses or CIDRs |
+| `LAZYPOCK_DEV_LOG_AUTH_MAIL` | `false` | Log the body of auth mail (tokens included) instead of withholding it when SMTP is off |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`, `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` or `json` |
 

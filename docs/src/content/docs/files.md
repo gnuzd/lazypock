@@ -34,8 +34,9 @@ upload cannot choose its path.
 ```
 
 `{size}` is `WxH`, each side 1–4000: `400x400`, `1200x630`. The first request builds
-a fitted WebP copy and caches it; the original keeps its own MIME type. Variants
-inherit the same access check.
+a WebP copy cropped to exactly that size (a centre crop, so `400x400` and `400x800`
+differ) and caches it; the original keeps its own MIME type. Variants inherit the
+same access check.
 
 With an S3 backend that has a public base URL or presigning enabled, the route
 answers `307` to the object's own URL instead of streaming the bytes. Presigned URLs

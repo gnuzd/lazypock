@@ -61,8 +61,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     drop(conn);
 
     let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
-    assert_eq!(first.applied, (1..=23).collect::<Vec<i64>>());
-    assert_eq!(first.current, Some(23));
+    assert_eq!(first.applied, (1..=25).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(25));
 
     // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
     let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();
@@ -655,6 +655,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
         .unwrap()
         .get(0);
     assert_eq!(bare, 0, "a system table is missing created or updated");
+
+    oauth_round_trip(&db).await;
 }
 
 #[tokio::test]
@@ -699,4 +701,77 @@ async fn listen_receives_notifications() {
     }
     task.abort();
     panic!("listener did not receive a notification");
+}
+
+/// `_auth_origins` and `_external_auths` as the API uses them: a flow is found by
+/// its state hash alone and only once, and a link is replaceable. Runs inside the
+/// one test because both would otherwise drop the same schema at the same time.
+async fn oauth_round_trip(db: &Db) {
+    use lazypock_db::oauth;
+
+    let state = "hash-of-a-state";
+    oauth::start_flow(
+        db,
+        "users_id",
+        state,
+        &json!({ "provider": "google", "verifier": "v", "origin": "https://app.test" }),
+    )
+    .await
+    .unwrap();
+
+    let (collection, flow) = oauth::take_flow(db, state).await.unwrap().unwrap();
+    assert_eq!(collection, "users_id");
+    assert_eq!(flow["provider"], json!("google"));
+    // A state works once, whatever happens next.
+    assert!(oauth::take_flow(db, state).await.unwrap().is_none());
+    assert!(
+        oauth::take_flow(db, "some-other-state")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // An abandoned flow ages out.
+    oauth::start_flow(db, "users_id", "old", &json!({}))
+        .await
+        .unwrap();
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("update _auth_origins set created = now() - interval '1 hour'")
+        .await
+        .unwrap();
+    assert!(oauth::take_flow(db, "old").await.unwrap().is_none());
+
+    // One identity, one link — re-linking the same provider id replaces the pair
+    // instead of failing on the unique index.
+    assert!(
+        oauth::linked(db, "users_id", "google", "sub-1")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    oauth::link(db, "users_id", "google", "sub-1", "user_a")
+        .await
+        .unwrap();
+    assert_eq!(
+        oauth::linked(db, "users_id", "google", "sub-1")
+            .await
+            .unwrap(),
+        Some("user_a".to_string())
+    );
+    oauth::link(db, "users_id", "google", "sub-1", "user_b")
+        .await
+        .unwrap();
+    assert_eq!(
+        oauth::linked(db, "users_id", "google", "sub-1")
+            .await
+            .unwrap(),
+        Some("user_b".to_string())
+    );
+    // Another provider is another identity.
+    assert!(
+        oauth::linked(db, "users_id", "github", "sub-1")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

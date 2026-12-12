@@ -104,6 +104,31 @@ export type MailSettings = {
   hasPassword: boolean;
 };
 
+/** A sign-in provider. The endpoints are the server's; only id and secret are set. */
+export type Oauth2Provider = {
+  /** `google`, `github`, or a name for an issuer-based provider. */
+  name: string;
+  clientId: string;
+  /** Only ever sent in; the server replies with `hasClientSecret`. */
+  clientSecret: string;
+  hasClientSecret: boolean;
+  /** e.g. `https://appleid.apple.com`; empty for google and github. */
+  issuer: string;
+  /** Space separated; empty takes the provider's default. */
+  scope: string;
+};
+
+export type Oauth2Settings = {
+  providers: Oauth2Provider[];
+};
+
+/** A table the server keeps for itself, read-only. */
+export type SystemTable = {
+  name: string;
+  rows: number;
+  columns: { name: string; type: string }[];
+};
+
 export type HooksSetting = {
   /** The TypeScript the Studio edits and shows back. */
   source: string;
@@ -383,6 +408,13 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   mailSettings: (url: string) => invoke<MailSettings>("get_mail_settings", { url }),
   saveMailSettings: (url: string, settings: MailSettings, password: string) =>
     invoke<MailSettings>("set_mail_settings", { url, settings, password }),
+  /** Sign-in providers; a provider with an empty `clientId` is off. */
+  oauth2: (url: string) => invoke<Oauth2Settings>("get_oauth2", { url }),
+  saveOauth2: (url: string, providers: Oauth2Provider[]) =>
+    invoke<Oauth2Settings>("set_oauth2", { url, providers }),
+  /** The internal tables (`_settings`, `_files`, …) with their columns. */
+  systemTables: (url: string) =>
+    invoke<SystemTable[]>("list_system_tables", { url }),
 
   /** Keys the SDK generator uses to read the schema. */
   listApiKeys: (url: string) => invoke<ApiKey[]>("list_api_keys", { url }),

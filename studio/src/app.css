@@ -66,7 +66,6 @@
 
   /* Muted text is base-content at reduced strength, never a second hue. */
   --color-muted: color-mix(in oklab, var(--base-content) 62%, transparent);
-  --color-muted-2: color-mix(in oklab, var(--base-content) 42%, transparent);
 }
 
 @theme {

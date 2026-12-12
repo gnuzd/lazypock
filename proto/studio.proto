@@ -12,6 +12,9 @@ service Studio {
   rpc Nonce(NonceRequest) returns (NonceReply);
   rpc Session(SessionRequest) returns (SessionReply);
   rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsReply);
+  /// The tables the server keeps for itself (`_settings`, `_files`, …): names,
+  /// columns and row counts, for a read-only look when something is off.
+  rpc ListSystemTables(ListSystemTablesRequest) returns (ListSystemTablesReply);
   rpc CreateCollection(CreateCollectionRequest) returns (Collection);
   rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
   rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
@@ -27,6 +30,8 @@ service Studio {
   rpc SetFileRules(SetFileRulesRequest) returns (FileRules);
   rpc GetMailSettings(GetMailSettingsRequest) returns (MailSettings);
   rpc SetMailSettings(SetMailSettingsRequest) returns (MailSettings);
+  rpc GetOauth2(GetOauth2Request) returns (Oauth2Settings);
+  rpc SetOauth2(SetOauth2Request) returns (Oauth2Settings);
   rpc ListLogs(ListLogsRequest) returns (LogsPage);
   rpc ClearLogs(ClearLogsRequest) returns (ClearLogsReply);
   rpc GetLogRetention(GetLogRetentionRequest) returns (LogRetention);
@@ -495,6 +500,48 @@ message SetMailSettingsRequest {
   string password = 2;
 }
 
+
+/// One provider an app can sign in with. Google and GitHub have their endpoints in
+/// the server; anything else names the OpenID issuer to discover them from.
+message Oauth2Provider {
+  /// `google`, `github`, or any lowercase name for an issuer-based provider.
+  string name = 1;
+  string client_id = 2;
+  /// Written but never read back; `has_client_secret` says whether one is stored.
+  string client_secret = 3;
+  bool has_client_secret = 4;
+  /// e.g. `https://appleid.apple.com`; empty for google and github.
+  string issuer = 5;
+  /// Space separated; empty takes the provider's default.
+  string scope = 6;
+}
+
+message Oauth2Settings {
+  repeated Oauth2Provider providers = 1;
+}
+
+message GetOauth2Request {}
+
+message ListSystemTablesRequest {}
+
+message SystemColumn {
+  string name = 1;
+  string type = 2;
+}
+
+message SystemTable {
+  string name = 1;
+  uint64 rows = 2;
+  repeated SystemColumn columns = 3;
+}
+
+message ListSystemTablesReply {
+  repeated SystemTable tables = 1;
+}
+
+message SetOauth2Request {
+  repeated Oauth2Provider providers = 1;
+}
 
 message ExportBackupRequest {}
 

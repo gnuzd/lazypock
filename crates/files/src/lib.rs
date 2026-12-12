@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
-use image::{ImageFormat, ImageReader};
+use image::{ImageFormat, ImageReader, imageops::FilterType};
 use lazypock_core::{Error, Result};
 
 pub use config::{Backend, StorageConfig};
@@ -161,7 +161,7 @@ pub fn probe(bytes: &[u8]) -> Option<(u32, u32)> {
         .ok()
 }
 
-/// A copy fitted inside `width`×`height` (never enlarged), encoded as WebP.
+/// Exactly `width`×`height`, cropped around the centre, encoded as WebP.
 pub async fn variant(bytes: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>> {
     tokio::task::spawn_blocking(move || {
         let image = image::load_from_memory(&bytes).map_err(|e| {
@@ -169,9 +169,9 @@ pub async fn variant(bytes: Vec<u8>, width: u32, height: u32) -> Result<Vec<u8>>
                 "the file is not an image this server can resize: {e}"
             ))
         })?;
-        // `thumbnail` fits inside the box and keeps the aspect ratio, so a small
-        // source is served at its own size instead of being blown up.
-        let resized = image.thumbnail(width, height);
+        // Filling the box, not fitting inside it: for a wide source a `400x400`
+        // and a `400x800` request would otherwise be the same picture.
+        let resized = image.resize_to_fill(width, height, FilterType::Lanczos3);
         let mut out = std::io::Cursor::new(Vec::new());
         resized
             .write_to(&mut out, ImageFormat::WebP)
@@ -193,6 +193,19 @@ mod tests {
             "posts/ab_400x400.webp"
         );
         assert_eq!(variant_key("loose", "thumb"), "loose_thumb.webp");
+    }
+
+    #[tokio::test]
+    async fn a_variant_is_exactly_the_size_asked_for() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(1600, 900)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        for (w, h) in [(400u32, 400u32), (400, 800)] {
+            let out = variant(png.get_ref().clone(), w, h).await.unwrap();
+            let thumb = image::load_from_memory(&out).unwrap();
+            assert_eq!((thumb.width(), thumb.height()), (w, h));
+        }
     }
 
     #[test]

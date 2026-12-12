@@ -85,6 +85,13 @@ and never stored in clear; sending it to a collection whose `options.allowSignup
 
 `PATCH` accepts a partial record. `DELETE` answers `{"deleted": true}`.
 
+Changing the password of an `auth` record asks for the current one: a `PATCH` that
+carries `password` from that account's own session must send `oldPassword` too, and a
+missing one is a `400` while a wrong one is the same `401` sign-in gives. The account
+that just changed its password stays signed in; every other session of it is revoked.
+A `PATCH` made by somebody else (an admin rule, the Studio) needs no old password and
+ends them all. `DELETE` of an `auth` record revokes its sessions as well.
+
 A write may carry `X-Connection-Id: <id>`; the realtime stream with that connection
 id will not echo the change.
 
@@ -101,6 +108,12 @@ All routes are scoped to one `auth` collection.
 
 ```http
 POST /api/collections/{c}/auth-with-password
+POST /api/collections/{c}/auth-request-otp
+POST /api/collections/{c}/auth-with-otp
+POST /api/collections/{c}/auth-mfa-enroll
+POST /api/collections/{c}/auth-mfa-confirm
+POST /api/collections/{c}/auth-mfa-disable
+POST /api/collections/{c}/auth-with-mfa
 POST /api/collections/{c}/auth-refresh
 POST /api/collections/{c}/auth-sign-out
 GET  /api/collections/{c}/auth-session
@@ -108,6 +121,9 @@ POST /api/collections/{c}/auth-request-verification
 POST /api/collections/{c}/auth-confirm-verification
 POST /api/collections/{c}/auth-request-password-reset
 POST /api/collections/{c}/auth-confirm-password-reset
+GET  /api/collections/{c}/auth-oauth2/{provider}
+GET  /api/oauth2/{provider}/callback
+POST /api/oauth2/{provider}/callback
 ```
 
 ### Sign in
@@ -120,7 +136,8 @@ Content-Type: application/json
 ```
 
 `identity` (or `email`) and `password`. `data` is `{ "token": "lzu_…", "record": {…} }`
-and a `Set-Cookie` carries the same token.
+and a `Set-Cookie` carries the same token. An account with a confirmed second factor
+gets `{ "mfaToken": "lzu_…", "mfaRequired": true }` instead: see below.
 
 Failure is `401 invalid email or password` whether the address is unknown or the
 password is wrong — and both paths run a password hash, so they take the same time.
@@ -128,6 +145,112 @@ Sign-in is rate limited per email and per IP: `10` attempts per 15 minutes for o
 email, `30` per IP; the over-limit answer is `429` with `Retry-After`.
 
 Sign-up is a plain record `POST` with a `password` field.
+
+### Sign in with a code
+
+```http
+POST /api/collections/users/auth-request-otp
+Content-Type: application/json
+
+{ "email": "ada@example.com" }
+```
+
+Mails a 12-character code and answers `204` whether or not the address exists. The
+code lives 15 minutes, is single-use, and replaces any older one for the account.
+
+```http
+POST /api/collections/users/auth-with-otp
+Content-Type: application/json
+
+{ "code": "A1B2C3D4E5F6" }
+```
+
+Spends the code and answers exactly what `auth-with-password` answers: `data` is
+`{ "token": "lzu_…", "record": {…} }` plus the cookie. Case, spaces and dashes in
+the code are ignored. A wrong, spent or expired code is `401 invalid or expired
+sign-in code`. Attempts are counted per IP (`30` per 15 minutes), since the code
+alone names the account. An account with a confirmed second factor gets the
+`mfaToken` challenge here too, exactly as it does for a password.
+
+### OAuth2
+
+```http
+GET /api/collections/users/auth-oauth2/google?redirect=https://app.example.com
+```
+
+Sends the browser to the provider's consent screen. `redirect` must be an origin the
+CORS setting allows — it is where the session is going to be handed out, so the same
+list decides both. `google` and `github` are built in; any other `{provider}` needs a
+client id, secret and OpenID issuer in the Studio first, and the provider's app
+registration must list `{server}/api/oauth2/{provider}/callback` as its redirect URI.
+Issuer-based providers are asked for `response_mode=form_post`, which is why the
+callback takes a form `POST` as well as the usual query — Apple answers that way.
+
+The provider sends the browser back to that callback, and the server sends it on to
+`redirect` with the outcome in the **fragment** — never in the query, never in the
+`Location` that a log would keep:
+
+| Fragment | Meaning |
+| --- | --- |
+| `#auth=lzu_…` | a session token, the same one `auth-with-password` answers |
+| `#mfa=lzu_…` | the account has a second factor: spend it with `auth-with-mfa` |
+| `#error=…` | percent-encoded reason, e.g. `access_denied` |
+
+The flow is authorization-code with PKCE; the `state` and its verifier live in
+`_auth_origins` between the two requests and are spent on the way back. An account is
+found by its link in `_external_auths` first, then by email — so the address the
+provider vouches for must be verified, and a provider that shares none gets a `400`
+rather than an account without an email. A first sign-in creates the record with no
+password: the provider is the credential until one is set.
+
+### Second factor
+
+A TOTP app (`otpauth://` URI) plus ten single-use recovery codes, per account. The
+secret is shared with the app and stored as it is; the codes are stored as SHA-256.
+Nothing here is reachable without the account's own session, except the last step.
+
+```http
+POST /api/collections/users/auth-mfa-enroll
+Authorization: Bearer lzu_…
+```
+
+`data` is `{ "secret": "MFRGG…", "uri": "otpauth://totp/lazypock:ada@example.com?secret=…" }`.
+Calling it again before confirmation starts over; once confirmed it is `400 a second
+factor is already set up`.
+
+```http
+POST /api/collections/users/auth-mfa-confirm
+Authorization: Bearer lzu_…
+
+{ "code": "123456" }
+```
+
+Proves the app holds the secret and arms the factor. `data` is `{ "recoveryCodes":
+["A1B2-C3D4", …] }` — ten codes, shown this once. A wrong code is `401 invalid
+second-factor code`. Attempts are counted per account (`10` per 15 minutes).
+
+```http
+POST /api/collections/users/auth-with-mfa
+Content-Type: application/json
+
+{ "mfaToken": "lzu_…", "code": "123456" }
+```
+
+Spends a challenge from `auth-with-password` or `auth-with-otp` and answers a
+session. `code` is the six digits, or a recovery code — case, spaces and dashes are
+ignored either way. The challenge lives 5 minutes, works once (a wrong code spends
+it), and a recovery code works once. Wrong codes and spent challenges are `401`.
+
+```http
+POST /api/collections/users/auth-mfa-disable
+Authorization: Bearer lzu_…
+
+{ "password": "…" }
+```
+
+Needs the password as well as a live session — a stolen session must not be able to
+shed the factor that would have contained it. `204`, after which the password alone
+signs in again.
 
 ### Refresh
 
@@ -191,8 +314,9 @@ Serving a record's file re-checks that record's view rule and that the field sti
 holds that name; the short `/api/files/{name}` path serves library files only.
 Deleting refuses while any record still names the file.
 
-A `{size}` suffix is `WxH` (1–4000 each) and returns a fitted WebP generated on first
-request. Variants are cached; the original keeps its own MIME type.
+A `{size}` suffix is `WxH` (1–4000 each) and returns a WebP cropped to exactly that
+size, generated on first request. Variants are cached; the original keeps its own
+MIME type.
 
 ## Realtime
 

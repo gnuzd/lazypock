@@ -27,6 +27,14 @@ pub fn token() -> String {
     format!("{PREFIX}{}", hex::encode(bytes))
 }
 
+/// A sign-in code: 12 uppercase hex characters (48 bits), short enough to type from
+/// an email and long enough that guessing it online is hopeless.
+pub fn code() -> String {
+    let mut bytes = [0u8; 6];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes).to_uppercase()
+}
+
 /// What is stored at rest, and what the `_sessions`/`_otps` lookup uses.
 pub fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes())

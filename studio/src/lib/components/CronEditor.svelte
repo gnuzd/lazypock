@@ -176,11 +176,11 @@
 <div class="space-y-4 p-5">
   <div class="grid gap-3 sm:grid-cols-2">
     <label>
-      <span class="mb-1 block text-[11px] text-muted-2">Name</span>
+      <span class="mb-1 block text-[11px] text-muted">Name</span>
       <Input bind:value={name} placeholder="Nightly cleanup" />
     </label>
     <div>
-      <span class="mb-1 block text-[11px] text-muted-2">Timezone</span>
+      <span class="mb-1 block text-[11px] text-muted">Timezone</span>
       <Dropdown
         bind:value={timezone}
         options={zones().map((zone) => ({ value: zone, label: zone }))}
@@ -193,16 +193,16 @@
 
   <div>
     <label>
-      <span class="mb-1 block text-[11px] text-muted-2">Expression</span>
+      <span class="mb-1 block text-[11px] text-muted">Expression</span>
       <Input bind:value={expression} mono placeholder="0 0 * * *" />
     </label>
     <!-- A fixed height, so the modal does not jump when the preview arrives. -->
     <div
       class="mt-2 h-[124px] overflow-hidden rounded-field border bg-base-200/40 px-3 py-2"
     >
-      <p class="text-[11px] leading-4 text-muted-2">Next runs</p>
+      <p class="text-[11px] leading-4 text-muted">Next runs</p>
       {#if previewing && runs.length === 0}
-        <span class="mt-1 flex items-center gap-2 text-[11px] leading-4 text-muted-2">
+        <span class="mt-1 flex items-center gap-2 text-[11px] leading-4 text-muted">
           <Loader size={12} class="animate-spin" /> Reading the schedule…
         </span>
       {:else if previewError}
@@ -230,7 +230,7 @@
         onclick={() => (action = kind)}
         class="h-7 rounded-[6px] px-2.5 text-[12px] transition-colors {action === kind
           ? 'bg-base-300 text-base-content'
-          : 'text-muted-2 hover:text-base-content'}"
+          : 'text-muted hover:text-base-content'}"
       >
         {kind === "http" ? "HTTP request" : kind === "sql" ? "SQL" : "Hook"}
       </button>
@@ -240,7 +240,7 @@
   {#if action === "http"}
     <div class="grid gap-3 sm:grid-cols-[100px_minmax(0,1fr)]">
       <div>
-        <span class="mb-1 block text-[11px] text-muted-2">Method</span>
+        <span class="mb-1 block text-[11px] text-muted">Method</span>
         <Dropdown
           bind:value={method}
           options={METHODS.map((item) => ({ value: item, label: item }))}
@@ -249,12 +249,12 @@
         />
       </div>
       <label>
-        <span class="mb-1 block text-[11px] text-muted-2">URL</span>
+        <span class="mb-1 block text-[11px] text-muted">URL</span>
         <Input bind:value={url} mono placeholder="https://example.com/hook" />
       </label>
     </div>
     <label class="block">
-      <span class="mb-1 block text-[11px] text-muted-2">Body (optional)</span>
+      <span class="mb-1 block text-[11px] text-muted">Body (optional)</span>
       <textarea
         bind:value={body}
         rows="3"
@@ -264,7 +264,7 @@
     </label>
   {:else if action === "sql"}
     <label class="block">
-      <span class="mb-1 block text-[11px] text-muted-2">Statement</span>
+      <span class="mb-1 block text-[11px] text-muted">Statement</span>
       <textarea
         bind:value={statement}
         rows="5"
@@ -272,15 +272,15 @@
         placeholder="delete from _logs where created < now() - interval '30 days'"
       ></textarea>
     </label>
-    <p class="text-[11px] text-muted-2">
+    <p class="text-[11px] text-muted">
       Runs as the server's own database role. Only what the statement says changes.
     </p>
   {:else if action === "hook"}
     <label class="block">
-      <span class="mb-1 block text-[11px] text-muted-2">Event</span>
+      <span class="mb-1 block text-[11px] text-muted">Event</span>
       <Input bind:value={event} mono placeholder="record.create" />
     </label>
-    <p class="text-[11px] text-muted-2">
+    <p class="text-[11px] text-muted">
       Hooks have no runtime yet: the job is stored and scheduled, but a run records an error
       instead of doing anything.
     </p>

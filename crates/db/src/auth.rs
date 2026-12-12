@@ -27,6 +27,10 @@ pub struct SessionRow {
 /// The token kinds `_otps.purpose` can hold.
 pub const VERIFICATION: &str = "verification";
 pub const PASSWORD_RESET: &str = "password_reset";
+/// A short sign-in code, mailed instead of a long token.
+pub const AUTH_OTP: &str = "auth_otp";
+/// A password already checked, waiting for the second factor.
+pub const MFA: &str = "mfa";
 
 /// Store a new session. `token_hash` is SHA-256 of the opaque token, hex.
 /// The arguments are all columns of one row; a builder struct would only rename them.
@@ -64,10 +68,17 @@ pub async fn issue_session(
     Ok(())
 }
 
-const LIVE: &str = "s.revoked_at is null and s.expires_at > now()";
+/// A replayed refresh token is a double refresh (two tabs) inside this window and a
+/// theft after it: only a theft is worth killing the family over.
+pub const REPLAY_GRACE_SECS: i64 = 10;
 
-/// The session behind a token hash, if it is live.
-pub async fn session(db: &Db, token_hash: &str) -> Result<Option<SessionRow>> {
+/// `$2` is the absolute lifetime of a family in days, `0` for none.
+const LIVE: &str = "s.revoked_at is null and s.expires_at > now() \
+     and ($2::bigint = 0 or s.family_started + $2::bigint * interval '1 day' > now())";
+
+/// The session behind a token hash, if it is live. `max_days` is the absolute age a
+/// family may reach; `0` means the idle timeout is the only limit.
+pub async fn session(db: &Db, token_hash: &str, max_days: i64) -> Result<Option<SessionRow>> {
     let conn = db.conn().await?;
     let rows = conn
         .query_typed(
@@ -76,7 +87,7 @@ pub async fn session(db: &Db, token_hash: &str) -> Result<Option<SessionRow>> {
                  from _sessions s join _collections c on c.id = s.collection_id \
                  where s.token_hash = $1::text and {LIVE}"
             ),
-            &[typed!(token_hash, TEXT)],
+            &[typed!(token_hash, TEXT), typed!(max_days, INT8)],
         )
         .await
         .pg()?;
@@ -92,21 +103,62 @@ pub async fn session(db: &Db, token_hash: &str) -> Result<Option<SessionRow>> {
 }
 
 /// Push a live session's deadline out by the full TTL. Every authenticated request
-/// is a heartbeat, so an active user never expires and an idle one still does.
+/// is a heartbeat, so an active user never expires and an idle one still does. The
+/// write is skipped when it would move the deadline by less than 30 seconds: a burst
+/// of requests is one write, not one per request.
 /// Extending rather than replacing keeps a lowered `session_ttl_days` from cutting a
-/// session short mid-use.
-pub async fn touch_session(db: &Db, token_hash: &str, ttl_secs: i64) -> Result<()> {
+/// session short mid-use, and the ceiling keeps a used session from outliving the
+/// family it belongs to.
+pub async fn touch_session(db: &Db, token_hash: &str, ttl_secs: i64, max_days: i64) -> Result<()> {
     let conn = db.conn().await?;
     conn.query_typed(
         "update _sessions \
-             set expires_at = greatest(expires_at, now() + $2::bigint * interval '1 second'), \
+             set expires_at = least( \
+                     greatest(expires_at, now() + $2::bigint * interval '1 second'), \
+                     case when $3::bigint = 0 then 'infinity'::timestamptz \
+                          else family_started + $3::bigint * interval '1 day' end), \
                  updated = now() \
-         where token_hash = $1::text and revoked_at is null and expires_at > now()",
-        &[typed!(token_hash, TEXT), typed!(ttl_secs, INT8)],
+         where token_hash = $1::text and revoked_at is null and expires_at > now() \
+           and least( \
+                   greatest(expires_at, now() + $2::bigint * interval '1 second'), \
+                   case when $3::bigint = 0 then 'infinity'::timestamptz \
+                        else family_started + $3::bigint * interval '1 day' end) \
+               > expires_at + interval '30 seconds'",
+        &[
+            typed!(token_hash, TEXT),
+            typed!(ttl_secs, INT8),
+            typed!(max_days, INT8),
+        ],
     )
     .await
     .pg()?;
     Ok(())
+}
+
+/// Delete sessions nobody can use any more and tokens whose flow cannot spend them.
+///
+/// A revoked or expired session is kept a few days before it goes: a replay noticed
+/// late still names the family it belongs to, and the row is not worth a write per
+/// check. Returns how many rows went, sessions and tokens together.
+pub async fn purge_expired(db: &Db) -> Result<u64> {
+    let conn = db.conn().await?;
+    let sessions = conn
+        .execute(
+            "delete from _sessions \
+             where coalesce(revoked_at, expires_at) < now() - interval '3 days'",
+            &[],
+        )
+        .await
+        .pg()?;
+    // Long past any TTL these flows use (24 hours).
+    let tokens = conn
+        .execute(
+            "delete from _otps where created < now() - interval '3 days'",
+            &[],
+        )
+        .await
+        .pg()?;
+    Ok(sessions + tokens)
 }
 
 /// Replace a live session with a fresh token in the same family: the old hash stops
@@ -116,6 +168,7 @@ pub async fn rotate_session(
     old_hash: &str,
     new_hash: &str,
     ttl_secs: i64,
+    max_days: i64,
 ) -> Result<Option<SessionRow>> {
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
@@ -128,7 +181,7 @@ pub async fn rotate_session(
                  from _sessions s join _collections c on c.id = s.collection_id \
                  where s.token_hash = $1::text and {LIVE}"
             ),
-            &[typed!(old_hash, TEXT)],
+            &[typed!(old_hash, TEXT), typed!(max_days, INT8)],
         )
         .await
         .pg()?;
@@ -144,18 +197,29 @@ pub async fn rotate_session(
     let ip: Option<String> = row.get(4);
     let user_agent: Option<String> = row.get(5);
 
+    // `rotated_at` as well as `revoked_at`: the pair is what tells a replay from a
+    // sign-out, and only the replay revokes the family.
     tx.query_typed(
-        "update _sessions set revoked_at = now(), updated = now() where token_hash = $1::text",
+        "update _sessions \
+             set revoked_at = now(), rotated_at = now(), updated = now() \
+         where token_hash = $1::text",
         &[typed!(old_hash, TEXT)],
     )
     .await
     .pg()?;
     let id = lazypock_core::id::new_id();
+    // `family_started` and the ceiling come from the row just rotated, so the new
+    // token cannot outlive the family's absolute end either.
     tx.query_typed(
         "insert into _sessions \
-             (id, collection_id, user_id, token_hash, family_id, expires_at, ip, user_agent) \
-         values ($1::text, $2::text, $3::text, $4::text, $5::text, \
-                 now() + $6::bigint * interval '1 second', $7::text, $8::text)",
+             (id, collection_id, user_id, token_hash, family_id, family_started, \
+              expires_at, ip, user_agent) \
+         select $1::text, $2::text, $3::text, $4::text, $5::text, s.family_started, \
+                least(now() + $6::bigint * interval '1 second', \
+                      case when $7::bigint = 0 then 'infinity'::timestamptz \
+                           else s.family_started + $7::bigint * interval '1 day' end), \
+                $8::text, $9::text \
+         from _sessions s where s.token_hash = $10::text",
         &[
             typed!(id, TEXT),
             typed!(found.collection_id, TEXT),
@@ -163,8 +227,10 @@ pub async fn rotate_session(
             typed!(new_hash, TEXT),
             typed!(found.family_id, TEXT),
             typed!(ttl_secs, INT8),
+            typed!(max_days, INT8),
             typed!(ip, TEXT),
             typed!(user_agent, TEXT),
+            typed!(old_hash, TEXT),
         ],
     )
     .await
@@ -187,17 +253,78 @@ pub async fn revoke_session(db: &Db, token_hash: &str) -> Result<bool> {
     Ok(!rows.is_empty())
 }
 
+/// A token that was rotated out of its family, with who presented it: the caller
+/// revokes the family when this is a replay rather than a second tab refreshing.
+pub struct Replayed {
+    pub family_id: String,
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+/// The row behind a rotated (not merely expired) token, if the rotation is older
+/// than `grace_secs`. Inside the window two tabs refreshing at once stay harmless.
+pub async fn replayed(db: &Db, token_hash: &str, grace_secs: i64) -> Result<Option<Replayed>> {
+    let conn = db.conn().await?;
+    let rows = conn
+        .query_typed(
+            "select family_id, ip, user_agent from _sessions \
+             where token_hash = $1::text and rotated_at is not null \
+               and rotated_at <= now() - $2::bigint * interval '1 second'",
+            &[typed!(token_hash, TEXT), typed!(grace_secs, INT8)],
+        )
+        .await
+        .pg()?;
+    Ok(rows.first().map(|row| Replayed {
+        family_id: row.get(0),
+        ip: row.get(1),
+        user_agent: row.get(2),
+    }))
+}
+
+/// Revoke every live session of a family. A stolen refresh token means the whole
+/// family is suspect: the thief's copy and the honest one both go.
+pub async fn revoke_family<C: tokio_postgres::GenericClient>(
+    client: &C,
+    family_id: &str,
+) -> Result<()> {
+    client
+        .query_typed(
+            "update _sessions set revoked_at = now(), updated = now() \
+             where family_id = $1::text and revoked_at is null",
+            &[typed!(family_id, TEXT)],
+        )
+        .await
+        .pg()?;
+    Ok(())
+}
+
 /// Revoke every session of one record (password change, reset, account removal).
 pub async fn revoke_record_sessions<C: tokio_postgres::GenericClient>(
     client: &C,
     collection_id: &str,
     record_id: &str,
 ) -> Result<()> {
+    revoke_record_sessions_except(client, collection_id, record_id, "").await
+}
+
+/// The same, sparing one token: the session that just changed the password keeps
+/// working, every other one has to sign in again.
+pub async fn revoke_record_sessions_except<C: tokio_postgres::GenericClient>(
+    client: &C,
+    collection_id: &str,
+    record_id: &str,
+    keep_hash: &str,
+) -> Result<()> {
     client
         .query_typed(
             "update _sessions set revoked_at = now(), updated = now() \
-             where collection_id = $1::text and user_id = $2::text and revoked_at is null",
-            &[typed!(collection_id, TEXT), typed!(record_id, TEXT)],
+             where collection_id = $1::text and user_id = $2::text and revoked_at is null \
+               and ($3::text = '' or token_hash <> $3::text)",
+            &[
+                typed!(collection_id, TEXT),
+                typed!(record_id, TEXT),
+                typed!(keep_hash, TEXT),
+            ],
         )
         .await
         .pg()?;
@@ -213,7 +340,7 @@ pub async fn issue_otp(
     purpose: &str,
     token_hash: &str,
     sent_to: &str,
-    ttl_hours: i64,
+    ttl_secs: i64,
 ) -> Result<()> {
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
@@ -247,8 +374,8 @@ pub async fn issue_otp(
     .pg()?;
     // Anything older than the TTL is dead weight; a mint is rare enough to sweep.
     tx.query_typed(
-        "delete from _otps where created < now() - $1::bigint * interval '1 hour'",
-        &[typed!(ttl_hours, INT8)],
+        "delete from _otps where created < now() - $1::bigint * interval '1 second'",
+        &[typed!(ttl_secs, INT8)],
     )
     .await
     .pg()?;
@@ -267,7 +394,7 @@ pub async fn confirm_verification(
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
     let tx = client.transaction().await.pg()?;
-    let Some(record_id) = take(&tx, c, VERIFICATION, token_hash, ttl_hours).await? else {
+    let Some(record_id) = take(&tx, c, VERIFICATION, token_hash, ttl_hours * 3600).await? else {
         return Ok(None);
     };
     let sql = format!(
@@ -293,7 +420,7 @@ pub async fn reset_password(
     let mut conn = db.conn().await?;
     let client: &mut tokio_postgres::Client = &mut conn;
     let tx = client.transaction().await.pg()?;
-    let Some(record_id) = take(&tx, c, PASSWORD_RESET, token_hash, ttl_hours).await? else {
+    let Some(record_id) = take(&tx, c, PASSWORD_RESET, token_hash, ttl_hours * 3600).await? else {
         return Ok(None);
     };
     let sql = format!(
@@ -318,25 +445,80 @@ pub async fn reset_password(
     Ok(Some(record_id))
 }
 
+/// Replace a stored hash in place. For an upgrade after a successful sign-in — not a
+/// password change, so no session is ended.
+pub async fn store_password_hash(
+    db: &Db,
+    c: &Collection,
+    record_id: &str,
+    password_hash: &str,
+) -> Result<()> {
+    let conn = db.conn().await?;
+    let sql = format!(
+        "update {} set \"password_hash\" = $2::text, \"updated\" = now() where \"id\" = $1::text",
+        c.name.quoted()
+    );
+    conn.query_typed(
+        &sql,
+        &[typed!(record_id, TEXT), typed!(password_hash, TEXT)],
+    )
+    .await
+    .pg()?;
+    Ok(())
+}
+
+/// Spend a single-use token of any flow, deleting it: one use per token. `None` when
+/// it is unknown, expired, or another flow's.
+pub async fn take_code(
+    db: &Db,
+    c: &Collection,
+    purpose: &str,
+    code_hash: &str,
+    ttl_secs: i64,
+) -> Result<Option<String>> {
+    let mut conn = db.conn().await?;
+    let client: &mut tokio_postgres::Client = &mut conn;
+    take(client, c, purpose, code_hash, ttl_secs).await
+}
+
+/// The stored password hash of one record, for an action that must re-check the
+/// password it was not given as a body (turning the second factor off). `None` for a
+/// record without a password.
+pub async fn password_hash(db: &Db, c: &Collection, record_id: &str) -> Result<Option<String>> {
+    let conn = db.conn().await?;
+    let sql = format!(
+        "select coalesce(\"password_hash\"::text, '') from {} where \"id\" = $1::text",
+        c.name.quoted()
+    );
+    let rows = conn
+        .query_typed(&sql, &[typed!(record_id, TEXT)])
+        .await
+        .pg()?;
+    Ok(rows
+        .first()
+        .map(|r| r.get::<_, String>(0))
+        .filter(|h| !h.is_empty()))
+}
+
 /// `_otps` rows have no `expires_at`; a token's age is `now() - created`.
 async fn take<C: tokio_postgres::GenericClient>(
     client: &C,
     c: &Collection,
     purpose: &str,
     token_hash: &str,
-    ttl_hours: i64,
+    ttl_secs: i64,
 ) -> Result<Option<String>> {
     let rows = client
         .query_typed(
             "delete from _otps \
              where collection_ref = $1::text and purpose = $2::text and password_hash = $3::text \
-               and created > now() - $4::bigint * interval '1 hour' \
+               and created > now() - $4::bigint * interval '1 second' \
              returning record_ref::text",
             &[
                 typed!(c.id, TEXT),
                 typed!(purpose, TEXT),
                 typed!(token_hash, TEXT),
-                typed!(ttl_hours, INT8),
+                typed!(ttl_secs, INT8),
             ],
         )
         .await

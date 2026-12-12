@@ -1336,6 +1336,140 @@ pub async fn set_mail_settings(
     Ok(mail_settings(reply))
 }
 
+/// A sign-in provider. The endpoints are the server's; a registration supplies the
+/// id and the secret, and the secret is only ever sent in.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Oauth2Provider {
+    /// `google`, `github`, or a name for an issuer-based provider.
+    pub name: String,
+    pub client_id: String,
+    /// Empty when one is stored: leaving it empty keeps the stored secret.
+    pub client_secret: String,
+    /// Whether a secret is stored; the value never leaves the server.
+    pub has_client_secret: bool,
+    /// e.g. `https://appleid.apple.com`; empty for google and github.
+    pub issuer: String,
+    /// Space separated; empty takes the provider's default.
+    pub scope: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Oauth2Settings {
+    pub providers: Vec<Oauth2Provider>,
+}
+
+fn oauth2_settings(settings: pb::Oauth2Settings) -> Oauth2Settings {
+    Oauth2Settings {
+        providers: settings
+            .providers
+            .into_iter()
+            .map(|p| Oauth2Provider {
+                name: p.name,
+                client_id: p.client_id,
+                client_secret: String::new(),
+                has_client_secret: p.has_client_secret,
+                issuer: p.issuer,
+                scope: p.scope,
+            })
+            .collect(),
+    }
+}
+
+#[tauri::command]
+pub async fn get_oauth2(client: State<'_, Client>, url: String) -> Result<Oauth2Settings, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetOauth2Request {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_oauth2(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(oauth2_settings(reply))
+}
+
+#[tauri::command]
+pub async fn set_oauth2(
+    client: State<'_, Client>,
+    url: String,
+    providers: Vec<Oauth2Provider>,
+) -> Result<Oauth2Settings, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetOauth2Request {
+        providers: providers
+            .into_iter()
+            .map(|p| pb::Oauth2Provider {
+                name: p.name,
+                client_id: p.client_id,
+                client_secret: p.client_secret,
+                has_client_secret: p.has_client_secret,
+                issuer: p.issuer,
+                scope: p.scope,
+            })
+            .collect(),
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_oauth2(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(oauth2_settings(reply))
+}
+
+/// A table the server keeps for itself, read-only.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemTable {
+    pub name: String,
+    pub rows: u64,
+    pub columns: Vec<SystemColumn>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemColumn {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub r#type: String,
+}
+
+#[tauri::command]
+pub async fn list_system_tables(
+    client: State<'_, Client>,
+    url: String,
+) -> Result<Vec<SystemTable>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListSystemTablesRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_system_tables(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply
+        .tables
+        .into_iter()
+        .map(|t| SystemTable {
+            name: t.name,
+            rows: t.rows,
+            columns: t
+                .columns
+                .into_iter()
+                .map(|c| SystemColumn {
+                    name: c.name,
+                    r#type: c.r#type,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
 /// Who may read and write library uploads; `None` is nobody but the studio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileRules {

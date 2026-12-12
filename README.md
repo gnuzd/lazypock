@@ -16,10 +16,16 @@ SvelteKit) talks to the same server over gRPC for administration.
   it, and an anonymous request stays anonymous.
 - **End-user auth** — email + password sign-up, sign-in, refresh, sign-out and
   session (`/api/collections/{c}/auth-*`), plus verification and password-reset
-  tokens mailed to the address. Sessions are opaque tokens, stored as SHA-256, sent
-  as a bearer token or an `HttpOnly` cookie. Per collection, `allowSignup` and
-  `allowPasswordReset` in its options close those two doors (both on unless set to
-  `false`); Studio has a switch for each under Fields.
+  tokens mailed to the address. A mailed one-time code can stand in for the password
+  (`auth-request-otp` / `auth-with-otp`), and an account can add a second factor — a
+  TOTP app with ten single-use recovery codes (`auth-mfa-*`) — before which the first
+  factor buys a five-minute challenge, not a session. Google, GitHub, or any OpenID
+  provider can sign users in instead (`auth-oauth2/{provider}` — Apple, Microsoft and
+  Keycloak included, discovered from the issuer), with the session handed back in the
+  URL fragment. Sessions are opaque tokens, stored as SHA-256, sent as a bearer token or an
+  `HttpOnly` cookie. Per collection, `allowSignup` and `allowPasswordReset` in its
+  options close those two doors (both on unless set to `false`); Studio has a switch
+  for each under Fields.
 - **Realtime** — server-sent change events over `GET /api/realtime`. A write may
   carry `X-Connection-Id`; that connection's own stream skips its changes while
   another device receives them. Disable a collection with `options.realtime:
@@ -35,8 +41,7 @@ SvelteKit) talks to the same server over gRPC for administration.
   nonces and short-lived sessions.
 - **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
 
-Not implemented yet: view collections, OAuth2 sign-in, email change,
-remote file storage, a browser-based admin UI.
+Not implemented yet: view collections, email change, a browser-based admin UI.
 
 ## Architecture
 
@@ -97,13 +102,20 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_FILES_DIR` | `files` | Upload directory, unless Server > Storage sets one |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` \| `json` |
-| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
+| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | Idle timeout of a sign-in, restarted on use |
+| `LAZYPOCK_SESSION_MAX_DAYS` | `90` | Hard ceiling on one sign-in, however active; `0` for none |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
+| `LAZYPOCK_TRUSTED_PROXIES` | (empty) | Comma-separated proxies whose `X-Forwarded-For`/`-Proto` are believed, as addresses or CIDRs |
+| `LAZYPOCK_DEV_LOG_AUTH_MAIL` | `false` | Log the body of auth mail (tokens included) instead of withholding it when SMTP is off |
 
 Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under
-Server > Mail and stored in the database; with SMTP off the token is logged instead. The
-CORS allowlist lives under Server > General and file storage (this server's disk or an
-S3-compatible bucket) under Server > Storage; both apply without a restart.
+Server > Mail and stored in the database. With SMTP off nothing is sent and the token is
+kept out of the log; `LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs the body on a development
+machine. OAuth2 providers (client id, secret, issuer, scope) are under Server > Auth and
+stored in the database. The CORS allowlist lives under Server > General and file storage
+(this server's disk or an S3-compatible bucket) under Server > Storage; all apply
+without a restart. Auth flows, rate limits and the session model are described in
+[auth](/auth/).
 
 ## HTTP API
 
@@ -121,6 +133,12 @@ S3-compatible bucket) under Server > Storage; both apply without a restart.
 | `GET` | `/api/files/{name}/{size}` |
 | `GET` | `/api/files/{collection}/{record}/{field}/{name}[/{size}]` |
 | `POST` | `/api/collections/{collection}/auth-with-password` — `email` (or `identity`) + `password` |
+| `POST` | `/api/collections/{collection}/auth-request-otp` — `email`, mails a sign-in code |
+| `POST` | `/api/collections/{collection}/auth-with-otp` — `code` |
+| `POST` | `/api/collections/{collection}/auth-mfa-enroll` · `-confirm` · `-disable` |
+| `POST` | `/api/collections/{collection}/auth-with-mfa` — `mfaToken`, `code` (TOTP or recovery) |
+| `GET` | `/api/collections/{collection}/auth-oauth2/{provider}` — `redirect`, sends the browser to the provider |
+| `GET` / `POST` | `/api/oauth2/{provider}/callback` — the provider's redirect URI |
 | `POST` | `/api/collections/{collection}/auth-refresh` |
 | `POST` | `/api/collections/{collection}/auth-sign-out` |
 | `GET` | `/api/collections/{collection}/auth-session` |
@@ -131,7 +149,8 @@ S3-compatible bucket) under Server > Storage; both apply without a restart.
 
 Sign-up is a `POST` on the records endpoint with `email`, `password` and
 `passwordConfirm`: the password is hashed server-side, never stored or returned as
-sent. A sign-in answers `{ "token": …, "record": … }` and also sets an `HttpOnly`
+sent. Changing a password through `PATCH` asks for `oldPassword` and ends the account's
+other sessions. A sign-in answers `{ "token": …, "record": … }` and also sets an `HttpOnly`
 session cookie, so a browser client needs no script-visible token.
 
 Responses share one envelope: `{ "code": 200, "message": "", "data": … }`.

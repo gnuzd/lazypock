@@ -98,11 +98,11 @@
   {/if}
 
   {#if loading}
-    <div class="flex items-center gap-2 px-5 py-5 text-[12px] text-muted-2">
+    <div class="flex items-center gap-2 px-5 py-5 text-[12px] text-muted">
       <Loader size={13} class="animate-spin" /> Loading keys…
     </div>
   {:else if keys.length === 0}
-    <div class="px-5 py-6 text-[12px] text-muted-2">
+    <div class="px-5 py-6 text-[12px] text-muted">
       No keys yet. Create one to point the SDK generator at this server.
     </div>
   {:else}
@@ -115,7 +115,7 @@
         </span>
         <div class="min-w-0 flex-1">
           <p class="truncate font-mono text-[12px]">{key.id}</p>
-          <p class="mt-0.5 text-[11px] text-muted-2">
+          <p class="mt-0.5 text-[11px] text-muted">
             Created {fmt(key.created)} · {key.expiresAt
               ? `expires ${fmt(key.expiresAt)}`
               : "never expires"}
@@ -136,7 +136,7 @@
 
   <div class="flex items-end gap-2 px-5 py-3.5">
     <label class="min-w-0 flex-1">
-      <span class="mb-1 block text-[11px] text-muted-2">
+      <span class="mb-1 block text-[11px] text-muted">
         Expires after (days) — leave empty for never
       </span>
       <Input bind:value={expires} inputmode="numeric" placeholder="Never" mono />

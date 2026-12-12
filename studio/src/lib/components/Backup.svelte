@@ -91,7 +91,7 @@
   description="Schema, records and file details in one zip. File contents stay on the server."
 >
   <div class="flex items-center justify-between gap-4 px-5 py-4">
-    <p class="text-[12px] leading-5 text-muted-2">
+    <p class="text-[12px] leading-5 text-muted">
       Useful before a destructive change, or to move a project to another server.
     </p>
     <Button onclick={write} disabled={exporting}>
@@ -105,7 +105,7 @@
   {#if result}
     <div class="space-y-3 px-5 py-4">
       <p class="text-[13px] font-medium">Restored.</p>
-      <ul class="space-y-1 text-[12px] leading-5 text-muted-2">
+      <ul class="space-y-1 text-[12px] leading-5 text-muted">
         <li>{result.collectionsCreated} collections created, {result.collectionsUpdated} updated.</li>
         <li>{result.recordsCreated.toLocaleString()} records created, {result.recordsUpdated.toLocaleString()} updated.</li>
         <li>{result.files} files.</li>
@@ -113,7 +113,7 @@
       {#if result.notes.length}
         <div>
           <p class="mb-1 text-[12px] font-medium">Left alone</p>
-          <ul class="space-y-1 text-[12px] leading-5 text-muted-2">
+          <ul class="space-y-1 text-[12px] leading-5 text-muted">
             {#each result.notes as note (note)}
               <li>{note}</li>
             {/each}
@@ -126,7 +126,7 @@
     <div class="space-y-3 px-5 py-4">
       <div>
         <p class="truncate text-[13px] font-medium" title={file.path}>{file.name}</p>
-        <p class="text-[12px] leading-5 text-muted-2">
+        <p class="text-[12px] leading-5 text-muted">
           {when(preview.createdAt)} · {preview.records.toLocaleString()} records · {preview.files} files
         </p>
       </div>
@@ -134,10 +134,10 @@
         {#each preview.collections as collection (collection.name)}
           <p class="flex justify-between gap-3 text-[12px]">
             <span class="truncate">{collection.name}</span>
-            <span class="shrink-0 text-muted-2">{collection.records.toLocaleString()}</span>
+            <span class="shrink-0 text-muted">{collection.records.toLocaleString()}</span>
           </p>
         {:else}
-          <p class="text-[12px] text-muted-2">No collections in this backup.</p>
+          <p class="text-[12px] text-muted">No collections in this backup.</p>
         {/each}
       </div>
       <Switch bind:checked={deleteMissing}>
@@ -153,7 +153,7 @@
     </div>
   {:else}
     <div class="flex items-center justify-between gap-4 px-5 py-4">
-      <p class="text-[12px] leading-5 text-muted-2">
+      <p class="text-[12px] leading-5 text-muted">
         Existing records with the same id are updated; everything else is added.
       </p>
       <Button variant="outline" onclick={choose} disabled={reading}>

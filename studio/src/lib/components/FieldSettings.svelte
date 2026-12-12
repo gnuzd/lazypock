@@ -280,7 +280,7 @@
       </label>
     </div>
   {:else if field.type === "geoPoint"}
-    <p class="text-[11px] leading-4 text-muted-2">
+    <p class="text-[11px] leading-4 text-muted">
       A GeoJSON Point object with two coordinates, longitude first.
     </p>
   {/if}

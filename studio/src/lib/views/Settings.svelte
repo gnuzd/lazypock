@@ -4,17 +4,25 @@
     Check,
     Copy,
     KeyRound,
+    Plus,
     RefreshCw,
     Server,
     Trash2,
   } from "@lucide/svelte";
-  import { api, type FileRules, type MailSettings } from "$lib/api";
+  import {
+    api,
+    type FileRules,
+    type MailSettings,
+    type Oauth2Provider,
+    type SystemTable,
+  } from "$lib/api";
   import ApiKeys from "$lib/components/ApiKeys.svelte";
   import Backup from "$lib/components/Backup.svelte";
   import Cron from "$lib/components/Cron.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
+  import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import { app } from "$lib/state.svelte";
   import { toast } from "$lib/utils/toast.svelte";
   import { createForm } from "$lib/utils/form.svelte";
@@ -28,6 +36,8 @@
   type ServerTab =
     | "general"
     | "mail"
+    | "auth"
+    | "system"
     | "storage"
     | "keys"
     | "backup"
@@ -37,10 +47,12 @@
   const SERVER_TABS: readonly [ServerTab, string][] = [
     ["general", "General"],
     ["mail", "Mail"],
+    ["auth", "Auth"],
     ["storage", "Storage"],
     ["keys", "API keys"],
     ["backup", "Import / Export"],
     ["cron", "Cron"],
+    ["system", "System"],
     ["sql", "SQL console"],
   ];
 
@@ -85,7 +97,114 @@
   // a number, and an empty password means "keep the stored one".
   let mailPort = $state("");
   let mailPassword = $state("");
+  // Sign-in providers, as stored: nothing is shown until one is added.
+  let oauth2 = $state<Oauth2Provider[] | null>(null);
+  let adding = $state("google");
+  let systemTables = $state<SystemTable[] | null>(null);
   let saving = $state(false);
+
+  async function loadOauth2() {
+    if (!app.project) return;
+    try {
+      oauth2 = providerRows(await api.oauth2(app.project.url));
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
+
+  /**
+   * The providers the server knows how to reach. A name picked here is also the
+   * route: `auth-oauth2/{name}`, and for the two built-ins the endpoints.
+   */
+  const PRESETS = [
+    { name: "google", label: "Google" },
+    { name: "github", label: "GitHub" },
+    {
+      name: "apple",
+      label: "Apple",
+      issuer: "https://appleid.apple.com",
+      scope: "name email",
+    },
+    {
+      name: "microsoft",
+      label: "Microsoft",
+      issuer: "https://login.microsoftonline.com/common/v2.0",
+    },
+    {
+      name: "keycloak",
+      label: "Keycloak",
+      issuer: "",
+      scope: "openid email profile",
+    },
+    { name: "", label: "Other OpenID Connect…" },
+  ];
+
+  function providerRows(settings: {
+    providers: Oauth2Provider[];
+  }): Oauth2Provider[] {
+    return settings.providers.toSorted((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** A name that cannot be spelled differently: it is a URL path segment. */
+  const NAME = /^[a-z0-9][a-z0-9_-]*$/;
+
+  function addProvider() {
+    if (!oauth2) return;
+    const preset = PRESETS.find((p) => p.name === adding);
+    if (
+      !preset ||
+      (oauth2.some((p) => p.name === preset.name) && preset.name !== "")
+    ) {
+      return;
+    }
+    oauth2.push({
+      name: preset.name,
+      clientId: "",
+      clientSecret: "",
+      hasClientSecret: false,
+      issuer: preset.issuer ?? "",
+      scope: preset.scope ?? "",
+    });
+  }
+
+  async function saveOauth2() {
+    if (!app.project || !oauth2) return;
+    const rows = oauth2.map((p) => ({
+      ...p,
+      name: p.name.trim().toLowerCase(),
+      clientId: p.clientId.trim(),
+    }));
+    const bad = rows.find((p) => p.name !== "" && !NAME.test(p.name));
+    if (bad) {
+      toast.error(
+        `"${bad.name}" cannot name a provider: lowercase letters, digits, - and _ only.`,
+      );
+      return;
+    }
+    saving = true;
+    try {
+      // A blank row nobody filled in is not a provider; drop it instead of failing.
+      const saved = await api.saveOauth2(
+        app.project.url,
+        rows.filter((p) => p.name !== "" || p.clientId !== ""),
+      );
+      oauth2 = providerRows(saved);
+      toast.success("Sign-in providers saved.");
+    } catch (cause) {
+      toast.error(String(cause));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function loadSystemTables() {
+    if (!app.project || systemTables) return;
+    try {
+      systemTables = await api.systemTables(app.project.url);
+    } catch (cause) {
+      toast.error(String(cause));
+    }
+  }
 
   async function loadMail() {
     if (!app.project) return;
@@ -178,7 +297,13 @@
     if (app.settingsPane === "server" && app.project) {
       void loadRules();
       void loadMail();
+      void loadOauth2();
     }
+  });
+
+  // Read once, when the tab is first looked at: these change with every write.
+  $effect(() => {
+    if (serverTab === "system") void loadSystemTables();
   });
 
   async function copyKey() {
@@ -399,13 +524,13 @@
             {#if mail}
               <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
                 <label class="min-w-0">
-                  <span class="mb-1 block text-[11px] text-muted-2"
+                  <span class="mb-1 block text-[11px] text-muted"
                     >Sender name</span
                   >
                   <Input bind:value={mail.senderName} placeholder="John Doe" />
                 </label>
                 <label class="min-w-0">
-                  <span class="mb-1 block text-[11px] text-muted-2"
+                  <span class="mb-1 block text-[11px] text-muted"
                     >Sender address</span
                   >
                   <Input
@@ -417,7 +542,7 @@
               <div class="px-5 py-2">
                 <Switch bind:checked={mail.smtpEnabled}>
                   <span class="text-[13px]">
-                    Use SMTP mail server <span class="text-muted-2"
+                    Use SMTP mail server <span class="text-muted"
                       >(recommended)</span
                     >
                   </span>
@@ -426,7 +551,7 @@
               {#if mail.smtpEnabled}
                 <div class="grid gap-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >SMTP server host *</span
                     >
                     <Input
@@ -435,7 +560,7 @@
                     />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >Port *</span
                     >
                     <Input
@@ -445,13 +570,13 @@
                     />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >Username</span
                     >
                     <Input bind:value={mail.username} autocomplete="off" />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >Password</span
                     >
                     <Input
@@ -465,14 +590,224 @@
                   </label>
                 </div>
               {:else}
-                <p class="px-5 py-3.5 text-[12px] leading-5 text-muted-2">
+                <p class="px-5 py-3.5 text-[12px] leading-5 text-muted">
                   SMTP is off: the token is written to the server log instead of
                   mailed. That is a development setup only.
                 </p>
               {/if}
             {:else}
-              <div class="px-5 py-5 text-[12px] text-muted-2">
+              <div class="px-5 py-5 text-[12px] text-muted">
                 Loading mail settings…
+              </div>
+            {/if}
+          </SettingsCard>
+        {:else if serverTab === "auth"}
+          <SettingsCard
+            title="Auth"
+            description="Let users sign in through a provider. Add only the ones you have registered at the provider; each shows the callback URL to register."
+          >
+            {#snippet footer()}
+              <div class="w-48">
+                <Dropdown
+                  size="sm"
+                  clearable={false}
+                  bind:value={adding}
+                  options={PRESETS.map((preset) => ({
+                    value: preset.name,
+                    label: preset.label,
+                    disabled:
+                      preset.name !== "" &&
+                      (oauth2 ?? []).some((p) => p.name === preset.name),
+                  }))}
+                />
+              </div>
+              <Button
+                variant="outline"
+                disabled={!oauth2}
+                onclick={addProvider}
+              >
+                <Plus size={13} /> Add provider
+              </Button>
+              <Button
+                disabled={saving || !oauth2}
+                onclick={() => void saveOauth2()}
+              >
+                {saving ? "Saving…" : "Save changes"}
+              </Button>
+            {/snippet}
+            {#if oauth2}
+              {#if oauth2.length === 0}
+                <div class="px-5 py-5 text-[12px] text-muted">
+                  No provider: users sign in with a password. Pick one above to
+                  add it.
+                </div>
+              {:else}
+                <div class="divide-y">
+                  {#each oauth2 as provider, index (index)}
+                    {@const preset = PRESETS.find(
+                      (p) => p.name === provider.name,
+                    )}
+                    {@const builtin = ["google", "github"].includes(
+                      provider.name,
+                    )}
+                    <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
+                      <label class="min-w-0">
+                        <span class="mb-1 block text-[11px] text-muted"
+                          >Name</span
+                        >
+                        <Input
+                          bind:value={provider.name}
+                          disabled={!!preset}
+                          placeholder="my-sso"
+                          autocapitalize="none"
+                          spellcheck="false"
+                        />
+                        <span class="mt-1 block text-[11px] text-muted">
+                          {builtin
+                            ? "Built in: the endpoints are in the server."
+                            : preset
+                              ? "Picked above; the app calls auth-oauth2/{name}."
+                              : "Lowercase letters, digits, - and _; the app calls auth-oauth2/{name}."}
+                        </span>
+                      </label>
+                      <label class="min-w-0">
+                        <span class="mb-1 block text-[11px] text-muted"
+                          >Client ID</span
+                        >
+                        <Input
+                          bind:value={provider.clientId}
+                          placeholder={provider.name === "google"
+                            ? "…apps.googleusercontent.com"
+                            : provider.name === "github"
+                              ? "Iv1.…"
+                              : "the service's client id"}
+                        />
+                        <span class="mt-1 block text-[11px] text-muted">
+                          Empty turns the provider off.
+                        </span>
+                      </label>
+                      <label class="min-w-0">
+                        <span class="mb-1 block text-[11px] text-muted"
+                          >Client secret</span
+                        >
+                        <Input
+                          bind:value={provider.clientSecret}
+                          type="password"
+                          autocomplete="new-password"
+                          placeholder={provider.hasClientSecret
+                            ? "Stored — leave empty to keep"
+                            : ""}
+                        />
+                        <span
+                          class="mt-1 block break-all font-mono text-[11px] text-muted"
+                        >
+                          {app.apiBase}/api/oauth2/{provider.name}/callback
+                        </span>
+                      </label>
+                      <div class="flex flex-col gap-1">
+                        <label class="min-w-0">
+                          <span class="mb-1 block text-[11px] text-muted"
+                            >Issuer</span
+                          >
+                          <Input
+                            mono
+                            bind:value={provider.issuer}
+                            disabled={builtin}
+                            spellcheck="false"
+                            placeholder={builtin
+                              ? "not used"
+                              : "https://appleid.apple.com"}
+                          />
+                        </label>
+                        {#if !builtin}
+                          <label class="min-w-0">
+                            <span class="mb-1 block text-[11px] text-muted"
+                              >Scope</span
+                            >
+                            <Input
+                              mono
+                              bind:value={provider.scope}
+                              spellcheck="false"
+                              placeholder="name email"
+                            />
+                          </label>
+                        {/if}
+                      </div>
+                    </div>
+                    {#if !builtin}
+                      <div class="flex justify-end px-5 pb-3">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onclick={() => {
+                            if (!oauth2) return;
+                            oauth2.splice(index, 1);
+                          }}
+                        >
+                          Remove {provider.name || "provider"}
+                        </Button>
+                      </div>
+                    {/if}
+                  {/each}
+                </div>
+              {/if}
+              <p class="px-5 py-3.5 text-[12px] leading-5 text-muted">
+                Register the callback URL exactly as shown: the server builds it
+                from the host the browser used, so behind a proxy it is the
+                public one. An issuer is read once per sign-in from its
+                /.well-known/openid-configuration. Apple has no profile
+                endpoint, so the email comes from the identity token; its client
+                secret is a JWT you sign with a .p8 key, and a pasted one
+                expires (six months at most). A second factor (authenticator
+                app) is set up per user, not here; mailed one-time codes use the
+                Mail settings.
+              </p>
+            {:else}
+              <div class="px-5 py-5 text-[12px] text-muted">
+                Loading sign-in providers…
+              </div>
+            {/if}
+          </SettingsCard>
+        {:else if serverTab === "system"}
+          <SettingsCard
+            title="System tables"
+            description="What the server keeps for itself. Read-only: these are written by the server, and most have a settings page or an API of their own."
+          >
+            {#snippet footer()}
+              <Button
+                variant="ghost"
+                onclick={() => {
+                  systemTables = null;
+                  void loadSystemTables();
+                }}
+              >
+                <RefreshCw size={13} /> Refresh
+              </Button>
+            {/snippet}
+            {#if systemTables}
+              <div class="divide-y">
+                {#each systemTables as table (table.name)}
+                  <div class="px-5 py-3">
+                    <div class="flex items-baseline gap-2">
+                      <span class="font-mono text-[12px]">{table.name}</span>
+                      <span class="text-[11px] text-muted"
+                        >{table.rows.toLocaleString()}
+                        {table.rows === 1 ? "row" : "rows"}</span
+                      >
+                    </div>
+                    <p
+                      class="mt-1 break-all font-mono text-[11px] text-muted"
+                    >
+                      {table.columns
+                        .map((c) => `${c.name} ${c.type}`)
+                        .join(", ")}
+                    </p>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <div class="px-5 py-5 text-[12px] text-muted">
+                Loading system tables…
               </div>
             {/if}
           </SettingsCard>
@@ -489,7 +824,7 @@
             title="SQL console"
             description="Run SQL against the project database."
           >
-            <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>
+            <div class="px-5 py-5 text-[12px] text-muted">Not built yet.</div>
           </SettingsCard>
         {/if}
       {:else}
@@ -535,7 +870,7 @@
                   <Copy size={13} />
                 </button>
               </div>
-              <p class="mt-1.5 text-[11px] leading-4 text-muted-2">
+              <p class="mt-1.5 text-[11px] leading-4 text-muted">
                 The secret half stays in this app's data directory with
                 owner-only permissions.
               </p>

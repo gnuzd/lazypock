@@ -82,7 +82,7 @@
     { id: "s3", name: "S3 bucket" },
   ] as const;
 
-  const label = "mb-1 block text-[11px] text-muted-2";
+  const label = "mb-1 block text-[11px] text-muted";
 </script>
 
 <SettingsCard
@@ -114,7 +114,7 @@
               class="rounded-[6px] px-2.5 py-1 text-[12px] transition-colors {form.backend ===
               backend.id
                 ? 'bg-base-300 text-base-content'
-                : 'text-muted-2 hover:text-base-content'}"
+                : 'text-muted hover:text-base-content'}"
               onclick={() => {
                 if (!form) return;
                 form.backend = backend.id;
@@ -138,7 +138,7 @@
                 bind:value={form.dir}
                 placeholder="files/ — the server's default"
               />
-              <span class="mt-1 block text-[11px] text-muted-2">
+              <span class="mt-1 block text-[11px] text-muted">
                 Files already stored elsewhere are not moved when this changes.
               </span>
             </label>
@@ -188,7 +188,7 @@
                 bind:value={form.publicBaseUrl}
                 placeholder="https://files.example.com"
               />
-              <span class="mt-1 block text-[11px] text-muted-2">
+              <span class="mt-1 block text-[11px] text-muted">
                 Reads are sent here instead of being served by this server.
                 Empty means a presigned URL.
               </span>
@@ -200,7 +200,7 @@
                 inputmode="numeric"
                 placeholder="900 — empty turns it off"
               />
-              <span class="mt-1 block text-[11px] text-muted-2">
+              <span class="mt-1 block text-[11px] text-muted">
                 How long a presigned read stays valid, up to seven days.
               </span>
             </label>
@@ -208,7 +208,7 @@
           <div class="px-5 py-2">
             <Switch bind:checked={form.forcePathStyle}>
               <span class="text-[13px]">
-                Path-style requests <span class="text-muted-2"
+                Path-style requests <span class="text-muted"
                   >(MinIO and R2 want this)</span
                 >
               </span>
@@ -236,7 +236,7 @@
       </div>
     {/if}
   {:else}
-    <div class="px-5 py-5 text-[12px] text-muted-2">
+    <div class="px-5 py-5 text-[12px] text-muted">
       Loading storage settings…
     </div>
   {/if}

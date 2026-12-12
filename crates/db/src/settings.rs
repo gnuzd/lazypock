@@ -25,6 +25,12 @@ pub const STORAGE: &str = "storage";
 /// when a verification or reset token has to be sent.
 pub const MAIL: &str = "mail";
 
+/// The `oauth2` row: an app id and secret per provider. Empty client id = off.
+pub const OAUTH2: &str = "oauth2";
+
+/// The providers the server knows how to talk to.
+pub const OAUTH2_PROVIDERS: &[&str] = &["google", "github"];
+
 /// The `hooks` row: the record-event source the server runs. Unlike the settings
 /// above, this one is inert unless it says otherwise: it is code, and a deployment
 /// nobody pointed at the editor must not start running it.
@@ -187,6 +193,95 @@ pub async fn set_mail(db: &Db, settings: &MailSettings) -> Result<()> {
     put(db, MAIL, &settings.to_value()).await
 }
 
+/// Sign-in through a provider. Google and GitHub have their endpoints in the API
+/// crate; anything else names the OpenID issuer to discover them from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Oauth2Settings {
+    /// Keyed by provider name (`google`, `github`).
+    pub providers: std::collections::BTreeMap<String, ProviderSettings>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderSettings {
+    pub client_id: String,
+    /// Stored, never sent back to a client.
+    pub client_secret: String,
+    /// The OpenID issuer to read endpoints from, e.g. `https://appleid.apple.com`.
+    /// Empty for the two providers whose endpoints are built in.
+    pub issuer: String,
+    /// Space separated; empty takes the provider's default.
+    pub scope: String,
+}
+
+impl Oauth2Settings {
+    pub fn from_value(v: &Value) -> Self {
+        let providers = v
+            .as_object()
+            .map(|map| {
+                map.iter()
+                    .map(|(name, config)| {
+                        let text = |key: &str| {
+                            config
+                                .get(key)
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string()
+                        };
+                        (
+                            name.clone(),
+                            ProviderSettings {
+                                client_id: text("clientId"),
+                                client_secret: text("clientSecret"),
+                                issuer: text("issuer"),
+                                scope: text("scope"),
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Oauth2Settings { providers }
+    }
+
+    pub fn to_value(&self) -> Value {
+        Value::Object(
+            self.providers
+                .iter()
+                .map(|(name, config)| {
+                    (
+                        name.clone(),
+                        json!({
+                            "clientId": config.client_id,
+                            "clientSecret": config.client_secret,
+                            "issuer": config.issuer,
+                            "scope": config.scope,
+                        }),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The configuration of a provider, if it is switched on.
+    pub fn provider(&self, name: &str) -> Option<&ProviderSettings> {
+        self.providers
+            .get(name)
+            .filter(|config| !config.client_id.trim().is_empty())
+    }
+}
+
+pub async fn oauth2(db: &Db) -> Result<Oauth2Settings> {
+    Ok(get(db, OAUTH2)
+        .await?
+        .as_ref()
+        .map(Oauth2Settings::from_value)
+        .unwrap_or_default())
+}
+
+pub async fn set_oauth2(db: &Db, settings: &Oauth2Settings) -> Result<()> {
+    put(db, OAUTH2, &settings.to_value()).await
+}
+
 /// The deployed hooks source.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HookSettings {
@@ -316,6 +411,18 @@ mod tests {
             enabled: true,
         };
         assert_eq!(empty.program(), None);
+    }
+
+    #[test]
+    fn a_provider_without_a_client_id_is_off() {
+        let settings = Oauth2Settings::from_value(&json!({
+            "google": { "clientId": "abc", "clientSecret": "shh" },
+            "github": { "clientId": "", "clientSecret": "" },
+        }));
+        assert_eq!(Oauth2Settings::from_value(&settings.to_value()), settings);
+        assert!(settings.provider("google").is_some());
+        assert!(settings.provider("github").is_none());
+        assert!(settings.provider("gitlab").is_none());
     }
 
     #[test]

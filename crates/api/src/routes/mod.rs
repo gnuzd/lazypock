@@ -31,6 +31,9 @@ pub fn router(cors: &Cors) -> Router<AppState> {
         // granted cross-origin: the session cookie is same-site (`SameSite=Lax`), so a
         // page on another site can neither read it nor send it. The studio is a desktop
         // client with a bearer token and needs no origin at all.
+        // Before any handler reads a header: only a trusted hop can name the client or
+        // the scheme, so a forged header is replaced with the truth here.
+        .layer(axum::middleware::from_fn(crate::forward::sanitize))
         .layer(cors.layer())
         .fallback(not_found)
 }
