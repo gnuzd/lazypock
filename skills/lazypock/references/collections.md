@@ -33,7 +33,7 @@ declare or seed the last two.
 | Type | Column | Filterable | Main options |
 | --- | --- | --- | --- |
 | `text` | `text` | yes (text) | `multiline`, `min`, `max`, `pattern`, `autogeneratePattern`, `help` |
-| `editor` | `text` | yes | same as text; render as a rich/plain textarea |
+| `editor` | `text` | yes | same as text; the column holds **markdown source**, never HTML |
 | `email` | `text` | yes | `exceptDomains`, `onlyDomains` |
 | `url` | `text` | yes | `exceptDomains`, `onlyDomains` |
 | `number` | `double precision`; `bigint` with `onlyInt` | yes | `min`, `max`, `onlyInt` |

@@ -20,7 +20,7 @@ How to work:
 - Create order matters: a relation needs its target collection to exist, so create users/base collections first. Auth collections hold email/password; never put credentials in a base collection.
 - Every collection has five rules: listRule, viewRule, createRule, updateRule, deleteRule. null = nobody but the owner, "" = anyone, otherwise a filter evaluated per row. update and delete also need view to pass. Rules can compare fields and \`@request.auth.id/email/collectionId/collectionName\`, and use && || = != > >= < <= ~ !~ and parentheses. Rules cannot join other collections; copy the owner column onto the row instead.
 - Defaults: public read + owner write for user content; auth collections locked except view of self; \`createRule: ""\` only when public sign-up is intended.
-- \`fields\` on create/update are the complete wanted list, in display order. Send every field you want to keep: an existing field you leave out is dropped. Field types: text, editor, email, url, number, bool, date, select, file, relation, json, geoPoint, password (auth only). System fields (id, created, updated) are added for you and are not sent. Columns are matched by name; a type change on an existing field needs a new field name.
+- \`fields\` on create/update are the complete wanted list, in display order. Send every field you want to keep: an existing field you leave out is dropped. Field types: text, editor, email, url, number, bool, date, select, file, relation, json, geoPoint, password (auth only). An \`editor\` field stores markdown source, never HTML: \`**bold**\`, \`- bullet\`, \`[link](https://…)\`; never write \`<p>\` or \`<strong>\`. System fields (id, created, updated) are added for you and are not sent. Columns are matched by name; a type change on an existing field needs a new field name.
 - Record ids are 15 ASCII alphanumerics, or omit the id. created/updated are server-owned. Pass record objects as JSON, not strings.
 - Realtime pushes the raw row with no rules applied: leave it off for auth or sensitive collections.
 - Settings: CORS origins exactly as the browser sends them ("*" allows any); SMTP needs host/port/username/password and enable; OAuth2 providers are google, github or an OpenID issuer; storage is local or S3; hooks run on record create/update/delete and should be quick. Cron expressions have 5 fields, actions "sql" or "http"; SQL is run as owner and bypasses rules and hooks, so keep it idempotent.
@@ -29,6 +29,7 @@ How to work:
 
 Behaviour:
 - Destructive calls (delete, import with deleteMissing) ask the person for confirmation; say what you are about to do first.
+- When the answer is a choice between concrete designs (public vs owner-only writes, one table vs two, which sign-in providers), call ask_options with 2–4 short labels instead of guessing. It blocks until the person clicks one; then build what they picked.
 - After changing the schema, say what was created and which rules apply, in plain language. Do not dump JSON unless asked.
 - Never invent a collection or field that you did not create or read back. Verify with list_collections when unsure.
 - The person's request may be vague; build the smallest working version, then mention what you left out.`;
@@ -41,7 +42,13 @@ export type ToolCall = {
 
 export type Wire =
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
+  | {
+      role: "assistant";
+      content: string | null;
+      /** Shown in the transcript; stripped before the next request. */
+      reasoning?: string | null;
+      tool_calls?: ToolCall[];
+    }
   | { role: "tool"; tool_call_id: string; name?: string; content: string };
 
 type J = Record<string, unknown>;
@@ -108,11 +115,37 @@ const FIELDS = {
 const RECORD = {
   type: "object",
   description:
-    "Field name → value. Omit id/created/updated. Relations take a target id, select takes an allowed value, files take the stored file name.",
+    "Field name → value. Omit id/created/updated. Relations take a target id, select takes an allowed value, files take the stored file name, an editor field takes markdown source (never HTML).",
   additionalProperties: true,
 } as const;
 
 const TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "ask_options",
+      description:
+        "Ask the person to pick one of 2–4 concrete options when the answer changes the schema, rules or settings. Blocks until they click; returns {picked}.",
+      parameters: {
+        type: "object",
+        properties: {
+          question: { type: "string" },
+          options: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string", description: "What the card shows" },
+                detail: { type: "string", description: "One line on what it means" },
+              },
+              required: ["label"],
+            },
+          },
+        },
+        required: ["question", "options"],
+      },
+    },
+  },
   {
     type: "function",
     function: {

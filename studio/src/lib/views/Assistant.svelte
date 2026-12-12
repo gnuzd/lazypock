@@ -49,6 +49,8 @@
   // New output grows the list; keep the newest line in view.
   $effect(() => {
     if (chat.messages.length === 0) return;
+    void chat.stream.length;
+    void chat.reasoning.length;
     scroller?.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   });
 
@@ -85,6 +87,19 @@
     return chat.messages.some(
       (message) => message.role === "tool" && message.tool_call_id === id,
     );
+  }
+
+  /** A chip reads `create collection · rooms`: what ran and on what. */
+  function label(call: { function: { name: string; arguments: string } }) {
+    const name = call.function.name.replaceAll("_", " ");
+    let args: Record<string, unknown> = {};
+    try {
+      args = JSON.parse(call.function.arguments) as Record<string, unknown>;
+    } catch {
+      return name;
+    }
+    const subject = args.name ?? args.collection ?? args.question;
+    return subject ? `${name} · ${String(subject)}` : name;
   }
 </script>
 
@@ -233,6 +248,20 @@
               </p>
             </div>
           {:else if message.role === "assistant"}
+            {#if message.reasoning}
+              <details class="rounded-field bg-base-200/60 px-3 py-2" open>
+                <summary
+                  class="cursor-pointer list-none text-[11px] font-medium text-muted select-none"
+                >
+                  Reasoning
+                </summary>
+                <p
+                  class="mt-1 max-h-64 overflow-y-auto text-[12px] leading-5 whitespace-pre-wrap text-muted"
+                >
+                  {message.reasoning}
+                </p>
+              </details>
+            {/if}
             {#if message.content}
               <div
                 class="markdown max-w-none text-[13px] leading-6 text-base-content"
@@ -244,14 +273,14 @@
               <div class="flex flex-wrap gap-1.5">
                 {#each message.tool_calls as call (call.id)}
                   <span
-                    class="inline-flex items-center gap-1 rounded-field bg-base-200 px-2 py-1 font-mono text-[11px] text-muted"
+                    class="inline-flex max-w-[320px] items-center gap-1 rounded-field bg-base-200 px-2 py-1 font-mono text-[11px] text-muted"
                   >
                     {#if answered(call.id)}
-                      <Check size={12} class="text-success" />
+                      <Check size={12} class="shrink-0 text-success" />
                     {:else}
-                      <Loader size={12} class="animate-spin" />
+                      <Loader size={12} class="shrink-0 animate-spin" />
                     {/if}
-                    {call.function.name.replaceAll("_", " ")}
+                    <span class="truncate">{label(call)}</span>
                   </span>
                 {/each}
               </div>
@@ -260,10 +289,79 @@
         {/each}
 
         {#if chat.running}
-          <div class="flex items-center gap-2 text-[12px] text-muted">
-            <Loader size={13} class="animate-spin" />
-            {chat.status || "Thinking…"}
-          </div>
+          {#if chat.reasoning}
+            <details class="rounded-field bg-base-200/60 px-3 py-2" open>
+              <summary
+                class="cursor-pointer list-none text-[11px] font-medium text-muted select-none"
+              >
+                Reasoning
+              </summary>
+              <p class="mt-1 max-h-64 overflow-y-auto text-[12px] leading-5 whitespace-pre-wrap text-muted">
+                {chat.reasoning}
+              </p>
+            </details>
+          {/if}
+          {#if chat.stream}
+            <div
+              class="markdown max-w-none text-[13px] leading-6 text-base-content"
+            >
+              {@html toHtml(chat.stream, app.apiBase)}
+            </div>
+          {/if}
+          {#if !chat.stream}
+            <div class="flex items-center gap-2 text-[12px] text-muted">
+              <Loader size={13} class="animate-spin" />
+              {chat.status || "Thinking…"}
+            </div>
+          {/if}
+        {/if}
+        {#if chat.choice}
+          {#if chat.choice.picked}
+            <!-- Answered: keep the question readable, folded away. -->
+            <details class="rounded-box border bg-base-200/60 px-3 py-2">
+              <summary
+                class="cursor-pointer list-none text-[12px] text-muted select-none"
+              >
+                {chat.choice.question}
+                <span class="text-success">→ {chat.choice.picked}</span>
+              </summary>
+              <ul class="mt-1.5 flex flex-col gap-1">
+                {#each chat.choice.options as option (option.label)}
+                  <li
+                    class="text-[11px]"
+                    class:text-base-content={option.label === chat.choice.picked}
+                    class:text-muted={option.label !== chat.choice.picked}
+                  >
+                    {option.label}
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {:else}
+            <div class="rounded-box border bg-base-200/60 p-3">
+              <p class="text-[12px] font-medium text-base-content">
+                {chat.choice.question}
+              </p>
+              <div class="mt-2 flex flex-col gap-1.5">
+                {#each chat.choice.options as option (option.label)}
+                  <button
+                    type="button"
+                    class="rounded-field border bg-base-100 px-3 py-2 text-left transition-colors hover:border-primary"
+                    onclick={() => chat.pick(option.label)}
+                  >
+                    <span class="block text-[12px] text-base-content"
+                      >{option.label}</span
+                    >
+                    {#if option.detail}
+                      <span class="mt-0.5 block text-[11px] text-muted"
+                        >{option.detail}</span
+                      >
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
         {/if}
         {#if chat.error}
           <p class="rounded-field bg-error/10 px-3 py-2 text-[12px] text-error">
