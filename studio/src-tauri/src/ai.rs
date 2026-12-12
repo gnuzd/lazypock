@@ -234,7 +234,10 @@ pub async fn ai_chat(
                 continue;
             };
 
-            let text = part.get("content").and_then(Value::as_str).unwrap_or_default();
+            let text = part
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if !text.is_empty() {
                 content.push_str(text);
                 let _ = channel.send(AiDelta {
