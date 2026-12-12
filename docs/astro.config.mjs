@@ -15,6 +15,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Get started', slug: 'getting-started' },
 						{ label: 'Studio', slug: 'studio' },
+						{ label: 'AI and agents', slug: 'ai' },
 					],
 				},
 				{

@@ -11,7 +11,13 @@ import {
 
 export type Route = "welcome" | "connect" | "main";
 export type Section =
-  "overview" | "collections" | "gallery" | "hooks" | "logs" | "settings";
+  | "overview"
+  | "assistant"
+  | "collections"
+  | "gallery"
+  | "hooks"
+  | "logs"
+  | "settings";
 export type SettingsPane = "project" | "server" | "device";
 export type Step = "checking" | "signing" | "enroll";
 export type RuleKey = keyof RuleSet;
