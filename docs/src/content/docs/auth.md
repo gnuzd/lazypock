@@ -130,7 +130,9 @@ spends itself on use.
 | sign-in code | 15 minutes | `auth-with-otp` |
 | second-factor challenge | 5 minutes | `auth-with-mfa` |
 
-A reset sets the new password and revokes **every** session of that account.
+A reset sets the new password and revokes **every** session of that account. The mail
+is sent after the answer is given, so a slow mail server cannot make the request hang
+(and a restart in between loses that one message).
 
 Changing a password through `PATCH` on the record asks for the current one as
 `oldPassword` first (a missing one is `400`, a wrong one the same `401` as a failed

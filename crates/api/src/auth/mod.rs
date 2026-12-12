@@ -735,28 +735,43 @@ async fn request_password_reset(
         db_auth::find_by_email(&**conn, &c, &email).await?
     };
     if let Some((id, _)) = found {
+        let db = state.db.clone();
+        let collection_id = c.id.clone();
         let token = session::token();
-        db_auth::issue_otp(
-            &state.db,
-            &c.id,
-            &id,
-            db_auth::PASSWORD_RESET,
-            &session::hash(&token),
-            &email,
-            OTP_TTL_HOURS * 3600,
-        )
-        .await?;
-        if let Err(e) = mail::send(
-            &state.db,
-            &email,
-            "Reset your password",
-            format!("Your password reset token is {token}\nIt expires in {OTP_TTL_HOURS} hours."),
-        )
-        .await
-        {
-            // The caller learns nothing; the operator must.
-            tracing::error!(error = %e, "could not mail a password reset");
-        }
+        let hash = session::hash(&token);
+        // Off the request path: a slow mail server must not slow the answer down, and
+        // an unknown address must cost the same as a known one.
+        // shortcut: not durable. A restart between the answer and the mail loses that
+        // one message; a `_jobs` table with a runner would survive it.
+        tokio::spawn(async move {
+            let stored = db_auth::issue_otp(
+                &db,
+                &collection_id,
+                &id,
+                db_auth::PASSWORD_RESET,
+                &hash,
+                &email,
+                OTP_TTL_HOURS * 3600,
+            )
+            .await;
+            if let Err(e) = stored {
+                // The caller learns nothing; the operator must.
+                tracing::error!(error = %e, "could not store a password reset token");
+                return;
+            }
+            if let Err(e) = mail::send(
+                &db,
+                &email,
+                "Reset your password",
+                format!(
+                    "Your password reset token is {token}\nIt expires in {OTP_TTL_HOURS} hours."
+                ),
+            )
+            .await
+            {
+                tracing::error!(error = %e, "could not mail a password reset");
+            }
+        });
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
