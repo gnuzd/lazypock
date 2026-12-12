@@ -40,12 +40,17 @@ A session token is `lzu_` followed by 32 random bytes in hex. It is only ever
 returned to the client; the database stores SHA-256 of it, so a dump does not hand
 out sessions.
 
-- Default lifetime: `LAZYPOCK_SESSION_TTL_DAYS` (30 days).
-- Every authenticated request pushes the expiry back, so a session in use does not
-  expire; an idle one does.
+- `LAZYPOCK_SESSION_TTL_DAYS` (30) is an **idle timeout**: every authenticated
+  request pushes the expiry back, so a session in use does not expire and an idle one
+  does.
+- `LAZYPOCK_SESSION_MAX_DAYS` (90, `0` for none) is the hard ceiling on one sign-in.
+  It is counted from the first token of the family and every request, refresh and
+  rotation is capped by it, so a session kept alive by constant use still ends.
 - `auth-refresh` exchanges a live token for a new one and revokes the old, in the
   same *family*. A token that was already rotated is dead — a stolen copy stops
-  working the moment the real client refreshes.
+  working the moment the real client refreshes. Replaying one **after** a ten second
+  grace window revokes the whole family, so the thief's token dies too; a replay
+  inside the window is two tabs refreshing at once and costs only the stale token.
 - The prefix makes a token recognisable in a log and unambiguous against a Studio
   device token (bare hex, held in memory).
 

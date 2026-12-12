@@ -24,7 +24,7 @@ use lazypock_db::auth as db_auth;
 use lazypock_db::records;
 use lazypock_db::{Collection, RequestContext};
 
-use crate::auth::{session, ttl as session_ttl};
+use crate::auth::{max_days, session, ttl as session_ttl};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -195,15 +195,36 @@ pub fn connection_id(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A token that is dead because it was rotated out is a replay, not an expiry: the
+/// family is burned, unless the rotation is inside the grace window (two tabs
+/// refreshing at once). Every failure here is quiet — the caller gets the same 401.
+async fn reject_replayed(state: &AppState, hash: &str) -> ApiResult<()> {
+    let Some(replayed) = db_auth::replayed(&state.db, hash, db_auth::REPLAY_GRACE_SECS).await?
+    else {
+        return Ok(());
+    };
+    tracing::warn!(
+        family = %replayed.family_id,
+        ip = replayed.ip.as_deref().unwrap_or(""),
+        user_agent = replayed.user_agent.as_deref().unwrap_or(""),
+        "a rotated session token was replayed; revoking the family"
+    );
+    let conn = state.db.conn().await?;
+    db_auth::revoke_family(&**conn, &replayed.family_id).await?;
+    Ok(())
+}
+
 /// Resolve a raw session token to its user; a stale token is a 401, not an anonymous
 /// request, so the client knows to drop it. Using a session renews it (see
 /// [`lazypock_db::auth::touch_session`]), so only an idle user ever signs in again.
 pub async fn session_of(state: &AppState, token: &str) -> ApiResult<Caller> {
     let hash = session::hash(token);
-    let row = db_auth::session(&state.db, &hash)
-        .await?
-        .ok_or_else(|| Error::Unauthorized("the session has expired; sign in again".into()))?;
-    db_auth::touch_session(&state.db, &hash, session_ttl(&state.config.auth)).await?;
+    let max_days = max_days(&state.config.auth);
+    let Some(row) = db_auth::session(&state.db, &hash, max_days).await? else {
+        reject_replayed(state, &hash).await?;
+        return Err(Error::Unauthorized("the session has expired; sign in again".into()).into());
+    };
+    db_auth::touch_session(&state.db, &hash, session_ttl(&state.config.auth), max_days).await?;
     let collection = state.schemas.get(&row.collection).ok_or_else(|| {
         Error::Unauthorized("the auth collection this session belongs to is gone".into())
     })?;

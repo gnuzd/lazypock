@@ -102,7 +102,8 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_FILES_DIR` | `files` | Upload directory, unless Server > Storage sets one |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace` \| `debug` \| `info` \| `warn` \| `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` \| `json` |
-| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long a sign-in lasts |
+| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | Idle timeout of a sign-in, restarted on use |
+| `LAZYPOCK_SESSION_MAX_DAYS` | `90` | Hard ceiling on one sign-in, however active; `0` for none |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
 
 Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under

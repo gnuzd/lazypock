@@ -113,6 +113,11 @@ pub(crate) fn ttl(config: &AuthConfig) -> i64 {
     (config.session_ttl_days as i64) * 24 * 3600
 }
 
+/// The absolute age a session family may reach, in days; `0` means no ceiling.
+pub(crate) fn max_days(config: &AuthConfig) -> i64 {
+    config.session_max_days as i64
+}
+
 /// The auth collection behind a path segment. A base collection has no end users, so
 /// every route here answers the same 404 as an unknown name.
 fn collection(state: &AppState, name: &str) -> ApiResult<Arc<Collection>> {
@@ -269,6 +274,7 @@ async fn refresh(
         &user.token_hash,
         &session::hash(&token),
         ttl(&state.config.auth),
+        max_days(&state.config.auth),
     )
     .await?;
     let Some(row) = rotated else {

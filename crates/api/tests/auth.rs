@@ -1171,6 +1171,240 @@ fn code(secret: &str, offset_steps: i64) -> String {
     format!("{:06}", binary % 1_000_000)
 }
 
+#[tokio::test]
+async fn a_replayed_refresh_token_revokes_the_family_and_no_session_outlives_it() {
+    let _serial = serial().await;
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    let schemas = SchemaStore::new(db.clone());
+    schemas
+        .create(&Collection::new("users", CollectionType::Auth).unwrap())
+        .await
+        .unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({ "createRule": "" })),
+        )
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("lazypock-api-reuse-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({ "email": "ada@example.test", "password": "correct horse" })),
+        None,
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK);
+    let first = sign_in(&app, "ada@example.test", "correct horse").await;
+    let first = first.body["data"]["token"].as_str().unwrap().to_string();
+    let renewed = call(
+        &app,
+        "POST",
+        "/api/collections/users/auth-refresh",
+        None,
+        Some(&first),
+    )
+    .await;
+    assert_eq!(renewed.status, StatusCode::OK, "{:?}", renewed.body);
+    let renewed = renewed.body["data"]["token"].as_str().unwrap().to_string();
+
+    // A single replay inside the grace window is two tabs refreshing at once: the old
+    // token is refused, the new one keeps working.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/collections/users/auth-refresh",
+            None,
+            Some(&first)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&renewed)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    // The same replay once the rotation is older than the window is a theft: the whole
+    // family goes, the honest token with it.
+    let conn = db.conn().await.unwrap();
+    let hash = lazypock_api::auth::session::hash(&first);
+    conn.execute(
+        "update _sessions set rotated_at = now() - interval '1 minute' where token_hash = $1",
+        &[&hash],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/collections/users/auth-refresh",
+            None,
+            Some(&first)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let burned: i32 = conn
+        .query_one(
+            "select count(*)::int from _sessions \
+             where token_hash = $1 and revoked_at is not null",
+            &[&lazypock_api::auth::session::hash(&renewed)],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(burned, 1, "the replayed token must revoke its family");
+
+    // Sliding expiry stops at the family's absolute end: a session 89 days old cannot be
+    // pushed out to 30 days from now.
+    let fresh = sign_in(&app, "ada@example.test", "correct horse").await;
+    let fresh = fresh.body["data"]["token"].as_str().unwrap().to_string();
+    let hash = lazypock_api::auth::session::hash(&fresh);
+    conn.execute(
+        "update _sessions set family_started = now() - interval '89 days', \
+                expires_at = now() + interval '1 minute' where token_hash = $1",
+        &[&hash],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&fresh)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let past_the_end: i32 = conn
+        .query_one(
+            "select (expires_at > family_started + interval '90 days')::int \
+             from _sessions where token_hash = $1",
+            &[&hash],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(past_the_end, 0, "a session slid past the family ceiling");
+
+    // And a family past that ceiling is dead even though it was used a minute ago.
+    conn.execute(
+        "update _sessions set family_started = now() - interval '91 days' where token_hash = $1",
+        &[&hash],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&fresh)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    // `0` turns the ceiling off: the idle timeout is the only limit again.
+    assert!(
+        db_auth::session(&db, &hash, 0).await.unwrap().is_some(),
+        "max_days = 0 must not reject an old family"
+    );
+
+    // Signing out ends one session, not the account's others.
+    let one = sign_in(&app, "ada@example.test", "correct horse").await;
+    let one = one.body["data"]["token"].as_str().unwrap().to_string();
+    let two = sign_in(&app, "ada@example.test", "correct horse").await;
+    let two = two.body["data"]["token"].as_str().unwrap().to_string();
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/api/collections/users/auth-sign-out",
+            None,
+            Some(&one)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&one)
+        )
+        .await
+        .status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/collections/users/auth-session",
+            None,
+            Some(&two)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 async fn sign_in(app: &Router, email: &str, password: &str) -> Answer {
     call(
         app,

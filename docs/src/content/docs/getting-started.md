@@ -115,7 +115,8 @@ All configuration is environment variables, with `.env` loaded when present.
 | `LAZYPOCK_POOL_SIZE` | `5` | Database pool size (at most 64) |
 | `LAZYPOCK_STATE_FILE` | `lazypock-state.json` | Enrolled devices, setup token, live sessions (`0600`) |
 | `LAZYPOCK_FILES_DIR` | `files` | Upload directory when no storage backend is configured |
-| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | How long an end-user sign-in lasts |
+| `LAZYPOCK_SESSION_TTL_DAYS` | `30` | Idle timeout of an end-user sign-in, restarted on every request |
+| `LAZYPOCK_SESSION_MAX_DAYS` | `90` | Hard ceiling on one sign-in, however active; `0` for none |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`, `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` or `json` |
