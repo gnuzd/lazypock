@@ -109,9 +109,13 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_DEV_LOG_AUTH_MAIL` | `false` | Log the body of auth mail (tokens included) instead of withholding it when SMTP is off |
 
 Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under
-Server > Mail and stored in the database; with SMTP off the token is logged instead. The
-CORS allowlist lives under Server > General and file storage (this server's disk or an
-S3-compatible bucket) under Server > Storage; both apply without a restart.
+Server > Mail and stored in the database. With SMTP off nothing is sent and the token is
+kept out of the log; `LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs the body on a development
+machine. OAuth2 providers (client id, secret, issuer, scope) are under Server > Auth and
+stored in the database. The CORS allowlist lives under Server > General and file storage
+(this server's disk or an S3-compatible bucket) under Server > Storage; all apply
+without a restart. Auth flows, rate limits and the session model are described in
+[auth](/auth/).
 
 ## HTTP API
 
@@ -129,6 +133,12 @@ S3-compatible bucket) under Server > Storage; both apply without a restart.
 | `GET` | `/api/files/{name}/{size}` |
 | `GET` | `/api/files/{collection}/{record}/{field}/{name}[/{size}]` |
 | `POST` | `/api/collections/{collection}/auth-with-password` — `email` (or `identity`) + `password` |
+| `POST` | `/api/collections/{collection}/auth-request-otp` — `email`, mails a sign-in code |
+| `POST` | `/api/collections/{collection}/auth-with-otp` — `code` |
+| `POST` | `/api/collections/{collection}/auth-mfa-enroll` · `-confirm` · `-disable` |
+| `POST` | `/api/collections/{collection}/auth-with-mfa` — `mfaToken`, `code` (TOTP or recovery) |
+| `GET` | `/api/collections/{collection}/auth-oauth2/{provider}` — `redirect`, sends the browser to the provider |
+| `GET` / `POST` | `/api/oauth2/{provider}/callback` — the provider's redirect URI |
 | `POST` | `/api/collections/{collection}/auth-refresh` |
 | `POST` | `/api/collections/{collection}/auth-sign-out` |
 | `GET` | `/api/collections/{collection}/auth-session` |
@@ -139,7 +149,8 @@ S3-compatible bucket) under Server > Storage; both apply without a restart.
 
 Sign-up is a `POST` on the records endpoint with `email`, `password` and
 `passwordConfirm`: the password is hashed server-side, never stored or returned as
-sent. A sign-in answers `{ "token": …, "record": … }` and also sets an `HttpOnly`
+sent. Changing a password through `PATCH` asks for `oldPassword` and ends the account's
+other sessions. A sign-in answers `{ "token": …, "record": … }` and also sets an `HttpOnly`
 session cookie, so a browser client needs no script-visible token.
 
 Responses share one envelope: `{ "code": 200, "message": "", "data": … }`.

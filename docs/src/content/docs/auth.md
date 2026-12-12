@@ -42,8 +42,11 @@ out sessions.
 
 - `LAZYPOCK_SESSION_TTL_DAYS` (30) is an **idle timeout**: every authenticated
   request pushes the expiry back, so a session in use does not expire and an idle one
-  does.
+  does. A request that would move the deadline by less than 30 seconds is skipped
+  instead of written, so a burst of requests is one row update.
 - `LAZYPOCK_SESSION_MAX_DAYS` (90, `0` for none) is the hard ceiling on one sign-in.
+  It is counted from the first token of the family and every refresh and rotation is
+  capped by it, so a session kept alive by constant use still ends.
 - With SMTP off, auth mail is never sent and the body — which is the token — is kept
   out of the log. On a development machine `LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs it,
   and a server that is not on loopback warns at startup that mail is off. Credentials
@@ -56,8 +59,6 @@ out sessions.
   proxy, list its address or CIDR (`10.0.0.0/8`, `::1`): the header chain is then
   walked from the right, past every trusted hop, and the first address that is not a
   proxy is recorded.
-  It is counted from the first token of the family and every request, refresh and
-  rotation is capped by it, so a session kept alive by constant use still ends.
 - `auth-refresh` exchanges a live token for a new one and revokes the old, in the
   same *family*. A token that was already rotated is dead — a stolen copy stops
   working the moment the real client refreshes. Replaying one **after** a ten second
@@ -65,11 +66,9 @@ out sessions.
   inside the window is two tabs refreshing at once and costs only the stale token.
 - The prefix makes a token recognisable in a log and unambiguous against a Studio
   device token (bare hex, held in memory).
-- Every authenticated request pushes the deadline out by the full TTL, so an active
-  user never expires; a touch less than 30 seconds after the last is skipped, which
-  makes a burst of requests one write. Once an hour a housekeeping pass deletes the
-  sessions and email tokens that died more than three days ago — kept that long so a
-  replay found late still names its family.
+- Once an hour a housekeeping pass deletes the sessions and email tokens that died
+  more than three days ago — kept that long so a replay found late still names its
+  family.
 
 A browser keeps the token in the `lazypock_session` cookie: `HttpOnly`,
 `SameSite=Lax`, `Path=/`, `Secure` when the request arrived with
@@ -157,9 +156,10 @@ password: `auth-with-otp` spends it and answers a session. It names the account,
 the caller does not have to say which one — and the request route answers `204` for
 an unknown address too.
 
-With SMTP off (the default), the token is written to the server log instead of being
-mailed — convenient in development, obviously not for production. Mail settings live
-in the Studio under Settings → Server → Mail.
+With SMTP off (the default) nothing is mailed and the body is withheld from the log,
+so the token never lands in a log file; `LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs it on
+a development machine. Mail settings live in the Studio under Settings → Server →
+Mail.
 
 ## OAuth2
 
