@@ -123,7 +123,7 @@ A project has one settings page with these tabs:
 | --- | --- |
 | General | Project name and admin URL (labels only), server version, setup state, REST API port, file access rules, realtime switch, CORS allowlist; the device's public key |
 | Mail | SMTP host, port, username, password, sender name and address; with SMTP off nothing is mailed and the body is withheld from the log (`LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs it on a development machine) |
-| Auth | Sign-in providers: Google and GitHub, plus any OpenID issuer you add (Apple, Microsoft, Keycloak…) with its name, issuer and scope — the callback URL to register at the provider is shown under each; an empty client id turns a provider off, Remove takes an issuer-based one out. Mailed codes are configured under Mail, the second factor is per user |
+| Auth | Sign-in providers, added one at a time from a list (Google and GitHub have their endpoints in the server; Apple, Microsoft, Keycloak and any other OpenID issuer are reached through discovery, and only those need an issuer typed in). No provider is on until it is added: the row shows the callback URL to register at the provider, an empty client id turns it off, Remove takes it out. Mailed codes live under Mail, the second factor is per user |
 | Storage | Local directory or S3-compatible bucket, with a Test button that writes, reads and removes one object |
 | API keys | Create and revoke keys for the SDK's schema read; the value is shown once |
 | Import / Export | Download a backup zip; import one, optionally deleting what the archive does not mention |

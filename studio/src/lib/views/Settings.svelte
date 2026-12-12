@@ -96,8 +96,9 @@
   // a number, and an empty password means "keep the stored one".
   let mailPort = $state("");
   let mailPassword = $state("");
-  // Sign-in providers: the two built-in ones first, then whatever else is stored.
+  // Sign-in providers, as stored: nothing is shown until one is added.
   let oauth2 = $state<Oauth2Provider[] | null>(null);
+  let adding = $state("google");
   let systemTables = $state<SystemTable[] | null>(null);
   let saving = $state(false);
 
@@ -110,44 +111,71 @@
     }
   }
 
-  /** The two built-in rows always show; issuer-based ones follow in name order. */
-  function providerRows(settings: { providers: Oauth2Provider[] }): Oauth2Provider[] {
-    const blank = (name: string): Oauth2Provider => ({
-      name,
-      clientId: "",
-      clientSecret: "",
-      hasClientSecret: false,
+  /**
+   * The providers the server knows how to reach. A name picked here is also the
+   * route: `auth-oauth2/{name}`, and for the two built-ins the endpoints.
+   */
+  const PRESETS = [
+    { name: "google", label: "Google" },
+    { name: "github", label: "GitHub" },
+    { name: "apple", label: "Apple", issuer: "https://appleid.apple.com", scope: "name email" },
+    {
+      name: "microsoft",
+      label: "Microsoft",
+      issuer: "https://login.microsoftonline.com/common/v2.0",
+    },
+    {
+      name: "keycloak",
+      label: "Keycloak",
       issuer: "",
-      scope: "",
-    });
-    const builtin = ["google", "github"].map(
-      (name) => settings.providers.find((p) => p.name === name) ?? blank(name),
-    );
-    const extra = settings.providers
-      .filter((p) => !["google", "github"].includes(p.name))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    return [...builtin, ...extra];
+      scope: "openid email profile",
+    },
+    { name: "", label: "Other OpenID Connect…" },
+  ];
+
+  function providerRows(settings: { providers: Oauth2Provider[] }): Oauth2Provider[] {
+    return settings.providers.toSorted((a, b) => a.name.localeCompare(b.name));
   }
+
+  /** A name that cannot be spelled differently: it is a URL path segment. */
+  const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
   function addProvider() {
     if (!oauth2) return;
+    const preset = PRESETS.find((p) => p.name === adding);
+    if (!preset || oauth2.some((p) => p.name === preset.name) && preset.name !== "") {
+      return;
+    }
     oauth2.push({
-      name: "",
+      name: preset.name,
       clientId: "",
       clientSecret: "",
       hasClientSecret: false,
-      issuer: "",
-      scope: "",
+      issuer: preset.issuer ?? "",
+      scope: preset.scope ?? "",
     });
   }
 
   async function saveOauth2() {
     if (!app.project || !oauth2) return;
+    const rows = oauth2.map((p) => ({
+      ...p,
+      name: p.name.trim().toLowerCase(),
+      clientId: p.clientId.trim(),
+    }));
+    const bad = rows.find((p) => p.name !== "" && !NAME.test(p.name));
+    if (bad) {
+      toast.error(
+        `"${bad.name}" cannot name a provider: lowercase letters, digits, - and _ only.`,
+      );
+      return;
+    }
     saving = true;
     try {
+      // A blank row nobody filled in is not a provider; drop it instead of failing.
       const saved = await api.saveOauth2(
         app.project.url,
-        oauth2.map((p) => ({ ...p, clientId: p.clientId.trim() })),
+        rows.filter((p) => p.name !== "" || p.clientId !== ""),
       );
       oauth2 = providerRows(saved);
       toast.success("Sign-in providers saved.");
@@ -565,9 +593,24 @@
         {:else if serverTab === "auth"}
           <SettingsCard
             title="Auth"
-            description="Let users sign in through a provider: Google, GitHub, or any OpenID issuer (Apple, Microsoft, Keycloak…). Each needs a registration at the provider with the callback URL shown under it."
+            description="Let users sign in through a provider. Add only the ones you have registered at the provider; each shows the callback URL to register."
           >
             {#snippet footer()}
+              <select
+                class="h-8 rounded-field border bg-base-100 px-2 text-[13px] text-base-content hover:border-base-content/25 focus:border-primary focus:outline-none disabled:pointer-events-none disabled:opacity-50"
+                bind:value={adding}
+                disabled={!oauth2}
+              >
+                {#each PRESETS as preset (preset.name)}
+                  <option
+                    value={preset.name}
+                    disabled={oauth2?.some((p) => p.name === preset.name) &&
+                      preset.name !== ""}
+                  >
+                    {preset.label}
+                  </option>
+                {/each}
+              </select>
               <Button
                 variant="outline"
                 disabled={!oauth2}
@@ -583,23 +626,32 @@
               </Button>
             {/snippet}
             {#if oauth2}
+              {#if oauth2.length === 0}
+                <div class="px-5 py-5 text-[12px] text-muted-2">
+                  No provider: users sign in with a password. Pick one above to
+                  add it.
+                </div>
+              {:else}
               <div class="divide-y">
                 {#each oauth2 as provider, index (index)}
+                  {@const preset = PRESETS.find((p) => p.name === provider.name)}
                   {@const builtin = ["google", "github"].includes(provider.name)}
                   <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
                     <label class="min-w-0">
                       <span class="mb-1 block text-[11px] text-muted-2">Name</span>
                       <Input
                         bind:value={provider.name}
-                        disabled={builtin}
-                        placeholder="apple"
+                        disabled={!!preset}
+                        placeholder="my-sso"
                         autocapitalize="none"
                         spellcheck="false"
                       />
                       <span class="mt-1 block text-[11px] text-muted-2">
                         {builtin
                           ? "Built in: the endpoints are in the server."
-                          : "Any name; the app calls auth-oauth2/{name}."}
+                          : preset
+                            ? "Picked above; the app calls auth-oauth2/{name}."
+                            : "Lowercase letters, digits, - and _; the app calls auth-oauth2/{name}."}
                       </span>
                     </label>
                     <label class="min-w-0">
@@ -680,6 +732,7 @@
                   {/if}
                 {/each}
               </div>
+              {/if}
               <p class="border-t px-5 py-3.5 text-[12px] leading-5 text-muted-2">
                 Register the callback URL exactly as shown: the server builds it
                 from the host the browser used, so behind a proxy it is the public

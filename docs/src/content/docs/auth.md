@@ -187,7 +187,8 @@ so a provider account that shares no email is refused. A first sign-in creates t
 record without a password.
 
 The client id, secret, issuer and scope per provider are set in the Studio (Server →
-Auth) and stored in the `oauth2` row of `_settings`; the secret is never sent back to a
+Auth), added one at a time from a list of known providers — the name is also the route,
+so it is not free text — and stored in the `oauth2` row of `_settings`; the secret is never sent back to a
 client, and the list the Studio saves is the whole configuration — a provider left out
 of it is removed. Scope defaults to `openid email profile`; Apple wants `name email`.
 The app registration at the provider needs `{public server address}/api/oauth2/{provider}/callback`

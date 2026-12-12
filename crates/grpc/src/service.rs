@@ -870,6 +870,16 @@ impl Studio for StudioSvc {
                 if name.is_empty() {
                     return Err(Status::invalid_argument("a provider needs a name"));
                 }
+                // The name is a URL path segment (`auth-oauth2/{name}`), so a space or
+                // a slash would make a provider nothing can reach.
+                if !name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+                {
+                    return Err(Status::invalid_argument(format!(
+                        "{name:?} cannot name a provider: lowercase letters, digits, - and _ only"
+                    )));
+                }
                 let issuer = provider.issuer.trim().to_string();
                 // Apple and friends are reached by discovery at their issuer; the two
                 // built-in providers need no issuer and cannot be spelled differently.

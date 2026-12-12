@@ -346,6 +346,24 @@ async fn a_file_round_trips_over_grpc() {
         .await
         .unwrap_err();
     assert_eq!(unknown.code(), tonic::Code::InvalidArgument);
+    // The name is a route segment: punctuation a URL cannot carry is refused.
+    let misspelled = client
+        .set_oauth2(authed(
+            pb::SetOauth2Request {
+                providers: vec![pb::Oauth2Provider {
+                    name: "My SSO".into(),
+                    client_id: "x".into(),
+                    client_secret: String::new(),
+                    has_client_secret: false,
+                    issuer: "https://sso.example".into(),
+                    scope: String::new(),
+                }],
+            },
+            &bearer,
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(misspelled.code(), tonic::Code::InvalidArgument);
 
     // Any name works once it names an issuer; the list sent replaces the stored one.
     let apple = client
