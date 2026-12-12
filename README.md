@@ -106,6 +106,7 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_SESSION_MAX_DAYS` | `90` | Hard ceiling on one sign-in, however active; `0` for none |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
 | `LAZYPOCK_TRUSTED_PROXIES` | (empty) | Comma-separated proxies whose `X-Forwarded-For`/`-Proto` are believed, as addresses or CIDRs |
+| `LAZYPOCK_DEV_LOG_AUTH_MAIL` | `false` | Log the body of auth mail (tokens included) instead of withholding it when SMTP is off |
 
 Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under
 Server > Mail and stored in the database; with SMTP off the token is logged instead. The

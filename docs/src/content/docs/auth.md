@@ -44,6 +44,11 @@ out sessions.
   request pushes the expiry back, so a session in use does not expire and an idle one
   does.
 - `LAZYPOCK_SESSION_MAX_DAYS` (90, `0` for none) is the hard ceiling on one sign-in.
+- With SMTP off, auth mail is never sent and the body — which is the token — is kept
+  out of the log. On a development machine `LAZYPOCK_DEV_LOG_AUTH_MAIL=true` logs it,
+  and a server that is not on loopback warns at startup that mail is off. Credentials
+  on port 25 are refused unless the relay is on this machine or a private network:
+  port 25 speaks plaintext.
 - `LAZYPOCK_TRUSTED_PROXIES` (empty) names the proxies whose `X-Forwarded-For` and
   `X-Forwarded-Proto` are believed. A request from anything else has those headers
   ignored and replaced by the address it really came from, so a direct caller cannot

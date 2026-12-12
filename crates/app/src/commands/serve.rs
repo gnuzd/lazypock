@@ -33,6 +33,19 @@ pub async fn run(config: Config) -> Result<()> {
     let collections = schemas.reload().await?;
     tracing::info!(collections, "schema loaded");
 
+    // A token in a log is a token anyone who can read the log can spend, and this
+    // server is reachable: say so before the first mail goes out unsent.
+    let smtp = lazypock_db::settings::mail(&db).await?;
+    let mail_off = !smtp.smtp_enabled || smtp.host.trim().is_empty();
+    if mail_off && !addr.ip().is_loopback() && !lazypock_api::auth::mail::dev_log_auth_mail() {
+        tracing::warn!(
+            %addr,
+            "SMTP mail is off and this server is not loopback: reset and sign-in mails \
+             will not be delivered; set LAZYPOCK_DEV_LOG_AUTH_MAIL=true to log their \
+             bodies on a development machine"
+        );
+    }
+
     let state = AppState::new(config, auth, db, schemas);
     // Deleting a file only queues its bytes; nothing else drains that queue.
     tokio::spawn(reap_bytes(state.clone()));
