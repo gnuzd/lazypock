@@ -147,7 +147,7 @@
             </div>
             <figcaption class="flex flex-col px-2 py-1.5">
               <span class="truncate text-[11px] font-medium" title={file.name}>{file.name}</span>
-              <span class="text-[10px] text-muted-2">
+              <span class="text-[10px] text-muted">
                 {kb(file.size)}{file.width ? ` · ${file.width}×${file.height}` : ""}
               </span>
             </figcaption>

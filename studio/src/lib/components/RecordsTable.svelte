@@ -244,7 +244,7 @@
   <!-- One line for both jobs: a plain word searches the text columns, anything
        with an operator goes to the server as a filter expression. -->
   <div class="flex items-center gap-2 border-b px-4 py-2">
-    <Search size={14} class="shrink-0 text-muted-2" />
+    <Search size={14} class="shrink-0 text-muted" />
     <Input
       mono
       class="h-7 border-transparent bg-transparent px-1 hover:border-transparent focus:border-transparent"

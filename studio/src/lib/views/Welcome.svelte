@@ -136,7 +136,7 @@
         </form>
       </div>
 
-      <p class="text-[11px] leading-4 text-muted-2">
+      <p class="text-[11px] leading-4 text-muted">
         The URL points at the server's gRPC port. The device key stays on this
         machine.
       </p>
@@ -165,7 +165,7 @@
           <div
             class="flex h-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-8 text-center"
           >
-            <Server size={26} class="text-muted-2" />
+            <Server size={26} class="text-muted" />
             <div>
               <p class="text-[13px] font-medium">
                 {filter ? `No projects match “${filter}”.` : "No projects yet"}
@@ -176,7 +176,7 @@
                   : "Add your first lazypock server on the left to get started."}
               </p>
             </div>
-            <p class="max-w-[280px] text-[11px] leading-4 text-muted-2">
+            <p class="max-w-[280px] text-[11px] leading-4 text-muted">
               Your device key is created once per server and signed in locally.
             </p>
           </div>

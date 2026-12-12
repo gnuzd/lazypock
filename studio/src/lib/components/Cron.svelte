@@ -106,11 +106,11 @@
   {/snippet}
 
   {#if loading}
-    <div class="flex items-center gap-2 px-5 py-5 text-[12px] text-muted-2">
+    <div class="flex items-center gap-2 px-5 py-5 text-[12px] text-muted">
       <Loader size={13} class="animate-spin" /> Loading jobs…
     </div>
   {:else if jobs.length === 0}
-    <div class="px-5 py-6 text-[12px] text-muted-2">
+    <div class="px-5 py-6 text-[12px] text-muted">
       No scheduled jobs yet. Create one to run an HTTP call or a SQL statement on a schedule.
     </div>
   {:else}
@@ -135,7 +135,7 @@
           <p class="mt-0.5 truncate font-mono text-[11px] text-muted">
             {job.expression} · {job.timezone} · {job.action}
           </p>
-          <p class="mt-0.5 text-[11px] text-muted-2">
+          <p class="mt-0.5 text-[11px] text-muted">
             {#if job.enabled && job.nextRunAt}
               Next {fmt(job.nextRunAt)}
             {:else}
@@ -153,7 +153,7 @@
         </div>
         <div class="flex shrink-0 items-center gap-1">
           {#if busy === job.id}
-            <Loader size={13} class="animate-spin text-muted-2" />
+            <Loader size={13} class="animate-spin text-muted" />
           {:else}
             <Button size="sm" variant="ghost" onclick={() => run(job)} title="Run now">
               <Play size={13} />

@@ -279,7 +279,7 @@
                 <span class="flex items-center gap-1">
                   <ChevronRight
                     size={11}
-                    class="shrink-0 text-muted-2 transition-transform {expanded ===
+                    class="shrink-0 text-muted transition-transform {expanded ===
                     row.id
                       ? 'rotate-90'
                       : ''}"

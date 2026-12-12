@@ -23,7 +23,7 @@
     <div class="min-w-0">
       <h2 class="text-[13px] font-semibold">{title}</h2>
       {#if description}
-        <p class="mt-0.5 text-[11px] leading-4 text-muted-2">{description}</p>
+        <p class="mt-0.5 text-[11px] leading-4 text-muted">{description}</p>
       {/if}
     </div>
     {#if actions}

@@ -13,7 +13,7 @@
   <div
     class="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
   >
-    <MousePointerClick size={26} class="text-muted-2" />
+    <MousePointerClick size={26} class="text-muted" />
     <div>
       <p class="text-[13px] font-medium">No collection selected</p>
       <p class="mt-1 text-[12px] text-muted">

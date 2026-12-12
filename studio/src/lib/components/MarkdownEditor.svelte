@@ -188,7 +188,7 @@
       spellcheck="false"
       {placeholder}
       aria-label={label ?? placeholder}
-      class="block min-h-[180px] w-full resize-none bg-transparent px-3 py-2 font-mono text-[12px] leading-5 outline-none placeholder:text-muted-2"
+      class="block min-h-[180px] w-full resize-none bg-transparent px-3 py-2 font-mono text-[12px] leading-5 outline-none placeholder:text-muted"
     ></textarea>
   {:else if value.trim() === ""}
     <p class="min-h-[180px] px-3 py-2 text-[12px] text-muted">Nothing to preview.</p>

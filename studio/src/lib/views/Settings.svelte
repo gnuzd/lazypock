@@ -524,13 +524,13 @@
             {#if mail}
               <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
                 <label class="min-w-0">
-                  <span class="mb-1 block text-[11px] text-muted-2"
+                  <span class="mb-1 block text-[11px] text-muted"
                     >Sender name</span
                   >
                   <Input bind:value={mail.senderName} placeholder="John Doe" />
                 </label>
                 <label class="min-w-0">
-                  <span class="mb-1 block text-[11px] text-muted-2"
+                  <span class="mb-1 block text-[11px] text-muted"
                     >Sender address</span
                   >
                   <Input
@@ -542,7 +542,7 @@
               <div class="px-5 py-2">
                 <Switch bind:checked={mail.smtpEnabled}>
                   <span class="text-[13px]">
-                    Use SMTP mail server <span class="text-muted-2"
+                    Use SMTP mail server <span class="text-muted"
                       >(recommended)</span
                     >
                   </span>
@@ -551,7 +551,7 @@
               {#if mail.smtpEnabled}
                 <div class="grid gap-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >SMTP server host *</span
                     >
                     <Input
@@ -560,7 +560,7 @@
                     />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >Port *</span
                     >
                     <Input
@@ -570,13 +570,13 @@
                     />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >Username</span
                     >
                     <Input bind:value={mail.username} autocomplete="off" />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted-2"
+                    <span class="mb-1 block text-[11px] text-muted"
                       >Password</span
                     >
                     <Input
@@ -590,13 +590,13 @@
                   </label>
                 </div>
               {:else}
-                <p class="px-5 py-3.5 text-[12px] leading-5 text-muted-2">
+                <p class="px-5 py-3.5 text-[12px] leading-5 text-muted">
                   SMTP is off: the token is written to the server log instead of
                   mailed. That is a development setup only.
                 </p>
               {/if}
             {:else}
-              <div class="px-5 py-5 text-[12px] text-muted-2">
+              <div class="px-5 py-5 text-[12px] text-muted">
                 Loading mail settings…
               </div>
             {/if}
@@ -790,13 +790,13 @@
                   <div class="px-5 py-3">
                     <div class="flex items-baseline gap-2">
                       <span class="font-mono text-[12px]">{table.name}</span>
-                      <span class="text-[11px] text-muted-2"
+                      <span class="text-[11px] text-muted"
                         >{table.rows.toLocaleString()}
                         {table.rows === 1 ? "row" : "rows"}</span
                       >
                     </div>
                     <p
-                      class="mt-1 break-all font-mono text-[11px] text-muted-2"
+                      class="mt-1 break-all font-mono text-[11px] text-muted"
                     >
                       {table.columns
                         .map((c) => `${c.name} ${c.type}`)
@@ -806,7 +806,7 @@
                 {/each}
               </div>
             {:else}
-              <div class="px-5 py-5 text-[12px] text-muted-2">
+              <div class="px-5 py-5 text-[12px] text-muted">
                 Loading system tables…
               </div>
             {/if}
@@ -824,7 +824,7 @@
             title="SQL console"
             description="Run SQL against the project database."
           >
-            <div class="px-5 py-5 text-[12px] text-muted-2">Not built yet.</div>
+            <div class="px-5 py-5 text-[12px] text-muted">Not built yet.</div>
           </SettingsCard>
         {/if}
       {:else}
@@ -870,7 +870,7 @@
                   <Copy size={13} />
                 </button>
               </div>
-              <p class="mt-1.5 text-[11px] leading-4 text-muted-2">
+              <p class="mt-1.5 text-[11px] leading-4 text-muted">
                 The secret half stays in this app's data directory with
                 owner-only permissions.
               </p>

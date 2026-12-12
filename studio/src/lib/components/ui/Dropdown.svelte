@@ -204,7 +204,7 @@
   >
     <span class="flex min-w-0 flex-1 items-center gap-1">
       {#if chosen.length === 0}
-        <span class="truncate text-muted-2">{placeholder}</span>
+        <span class="truncate text-muted">{placeholder}</span>
       {:else if multiple}
         {#each chosen.slice(0, 2) as entry (labelOf(entry))}
           <span
@@ -249,7 +249,7 @@
               active = 0;
               onsearch?.(query);
             }}
-            class="min-w-0 flex-1 bg-transparent text-base-content outline-none placeholder:text-muted-2"
+            class="min-w-0 flex-1 bg-transparent text-base-content outline-none placeholder:text-muted"
             placeholder="Search…"
             aria-label="Search options"
             spellcheck="false"
@@ -269,7 +269,7 @@
         }}
       >
         {#if visible.length === 0}
-          <p class="px-2 py-3 text-center text-[11px] text-muted-2">{emptyText}</p>
+          <p class="px-2 py-3 text-center text-[11px] text-muted">{emptyText}</p>
         {:else}
           <!-- unkeyed: a caller repeating a value must not crash the panel -->
           {#each visible as option, index}
@@ -303,7 +303,7 @@
           {/each}
         {/if}
         {#if loading}
-          <p class="px-2 py-2 text-center text-[11px] text-muted-2">Loading…</p>
+          <p class="px-2 py-2 text-center text-[11px] text-muted">Loading…</p>
         {/if}
       </div>
     </div>

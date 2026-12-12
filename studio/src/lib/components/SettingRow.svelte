@@ -20,7 +20,7 @@
     <div class="min-w-0">
       <p class="text-[13px] text-base-content">{label}</p>
       {#if hint}
-        <p class="mt-0.5 text-[11px] leading-4 text-muted-2">{hint}</p>
+        <p class="mt-0.5 text-[11px] leading-4 text-muted">{hint}</p>
       {/if}
     </div>
     <div class="min-w-0">{@render children()}</div>

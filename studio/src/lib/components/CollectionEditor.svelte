@@ -345,7 +345,7 @@
               <span class="w-[22px]"></span>
               <Icon size={14} class="shrink-0" />
               <span class="flex-1 font-mono text-xs">{field.name}</span>
-              <span class="text-[11px] text-muted-2">{field.note}</span>
+              <span class="text-[11px] text-muted">{field.note}</span>
             </div>
           {/each}
           <div
@@ -353,13 +353,13 @@
           >
             <Switch bind:checked={authOptions.allowSignup}>
               Allow sign-up
-              <span class="text-muted-2"
+              <span class="text-muted"
                 >— off: a create that sets a password is refused</span
               >
             </Switch>
             <Switch bind:checked={authOptions.allowPasswordReset}>
               Allow password reset
-              <span class="text-muted-2">— off: both reset endpoints are 403</span>
+              <span class="text-muted">— off: both reset endpoints are 403</span>
             </Switch>
           </div>
         </div>
@@ -367,7 +367,7 @@
       <div class="mb-3 rounded-md border bg-base-300/40 p-2 text-[11px]">
         <Switch bind:checked={realtime}>
           Realtime
-          <span class="text-muted-2"
+          <span class="text-muted"
             >— off: writes here publish no change events</span
           >
         </Switch>
@@ -391,7 +391,7 @@
               <Button
                 variant="ghost"
                 size="sm"
-                class="size-[22px] cursor-grab px-0 text-muted-2 hover:bg-transparent hover:text-base-content active:cursor-grabbing"
+                class="size-[22px] cursor-grab px-0 text-muted hover:bg-transparent hover:text-base-content active:cursor-grabbing"
                 aria-label={`Reorder ${field.name}`}
                 title="Drag to reorder"
                 onpointerdown={(event) => startDrag(event, field)}
@@ -473,7 +473,7 @@
         <NewFieldButton onadd={addField} />
       </div>
 
-      <p class="mt-3 text-[11px] leading-4 text-muted-2">
+      <p class="mt-3 text-[11px] leading-4 text-muted">
         id, created and updated are added automatically. Drag a row by its
         handle to change the order; the order is saved with the collection.
       </p>

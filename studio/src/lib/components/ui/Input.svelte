@@ -15,7 +15,7 @@
 <input
   bind:value
   class={cn(
-    "h-8 w-full rounded-field border bg-base-100 px-2.5 text-[13px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none disabled:pointer-events-none disabled:opacity-50",
+    "h-8 w-full rounded-field border bg-base-100 px-2.5 text-[13px] text-base-content transition-colors placeholder:text-muted hover:border-base-content/25 focus:border-primary focus:outline-none disabled:pointer-events-none disabled:opacity-50",
     mono && "font-mono text-[12px]",
     cls,
   )}

@@ -116,7 +116,7 @@
   const LABEL =
     "flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted";
   const VALUE = "mt-2 text-[22px] font-semibold tracking-tight tabular-nums";
-  const CAPTION = "mt-0.5 text-[11px] text-muted-2";
+  const CAPTION = "mt-0.5 text-[11px] text-muted";
 </script>
 
 <section class="flex h-full flex-col">
@@ -130,7 +130,7 @@
     </div>
     <div class="ml-auto flex items-center gap-2">
       {#if updated}
-        <span class="text-[11px] text-muted-2">
+        <span class="text-[11px] text-muted">
           Updated {clock(updated)}
         </span>
       {/if}
@@ -246,7 +246,7 @@
               padding={{ left: 34, bottom: 22, right: 10, top: 10 }}
             />
           {:else}
-            <div class="grid h-full place-items-center text-[12px] text-muted-2">
+            <div class="grid h-full place-items-center text-[12px] text-muted">
               Collecting the first samples…
             </div>
           {/if}

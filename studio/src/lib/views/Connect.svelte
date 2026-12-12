@@ -67,7 +67,7 @@
       </div>
     </div>
 
-    <ol class="mt-6 flex items-center gap-2 text-[11px] text-muted-2">
+    <ol class="mt-6 flex items-center gap-2 text-[11px] text-muted">
       <li class="flex items-center gap-1.5">
         <span class="size-1.5 rounded-full bg-success"></span> Reach server
       </li>

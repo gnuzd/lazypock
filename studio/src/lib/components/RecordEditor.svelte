@@ -352,7 +352,7 @@
               placeholder={field.type === "geoPoint"
                 ? '{"type":"Point","coordinates":[13.4,52.5]}'
                 : "{}"}
-              class="w-full resize-y rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted-2 hover:border-base-content/25 focus:border-primary focus:outline-none {problems[
+              class="w-full resize-y rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] text-base-content transition-colors placeholder:text-muted hover:border-base-content/25 focus:border-primary focus:outline-none {problems[
                 field.name
               ]
                 ? 'border-error'
@@ -408,7 +408,7 @@
           {/if}
 
           {#if typeof field.options.help === "string" && field.options.help !== ""}
-            <span class="w-full text-[11px] leading-4 text-muted-2">{field.options.help}</span>
+            <span class="w-full text-[11px] leading-4 text-muted">{field.options.help}</span>
           {/if}
 
           {#if problems[field.name]}
