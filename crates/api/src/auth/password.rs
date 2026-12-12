@@ -15,9 +15,9 @@ use lazypock_db::Collection;
 
 /// Shortest password accepted. Length is the only strength we can check honestly.
 pub const MIN_LEN: usize = 8;
-/// Longest password accepted: argon2 hashes a fixed-size input, no need to be a
-/// denial-of-service vector.
-pub const MAX_LEN: usize = 1024;
+/// Longest password accepted: hashing a megabyte to refuse it is work an attacker
+/// gets for free, and no real passphrase needs more.
+pub const MAX_LEN: usize = 128;
 
 /// Verified against when the account does not exist, so an unknown email costs the
 /// same time as a wrong password and sign-in cannot enumerate accounts.
@@ -118,6 +118,14 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_length_ceiling_is_checked_before_hashing() {
+        assert!(check(&"a".repeat(MAX_LEN)).is_ok());
+        let over = check(&"a".repeat(MAX_LEN + 1)).unwrap_err();
+        assert!(over.to_string().contains("at most 128"), "{over}");
+        assert!(check("short").is_err());
+    }
 
     #[tokio::test]
     async fn a_hash_verifies_only_its_own_password() {

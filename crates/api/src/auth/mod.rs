@@ -197,6 +197,10 @@ async fn with_password(
             "too many sign-in attempts; try again later",
         ));
     }
+    // Over the ceiling is not a password: refuse it before argon2 spends anything.
+    if body.password.chars().count() > password::MAX_LEN {
+        return Err(Error::Unauthorized("invalid email or password".into()).into());
+    }
 
     // An unknown email and a wrong password must cost the same and say the same.
     let found = {

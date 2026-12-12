@@ -100,8 +100,8 @@ reach. That is intentional: rules are the only gate.
 ## Passwords
 
 - `argon2id`, PHC string, verified on the blocking pool.
-- Minimum 8 characters, maximum 1024. Enforced on sign-up and reset, not on every
-  profile update.
+- Minimum 8 characters, maximum 128, checked before argon2 runs: an over-long
+  password is refused without hashing it, and a sign-in carrying one is just a `401`.
 - An unknown email and a wrong password cost the same work (a dummy hash is verified)
   and return the same `401 invalid email or password`, so timing does not reveal
   which addresses exist.
