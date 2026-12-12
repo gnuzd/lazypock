@@ -1,6 +1,6 @@
 [package]
 name = "studio"
-version = "0.31.1"
+version = "0.32.0"
 description = "lazypock studio"
 authors = ["you"]
 edition = "2024"
