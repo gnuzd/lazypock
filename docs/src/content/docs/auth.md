@@ -44,6 +44,13 @@ out sessions.
   request pushes the expiry back, so a session in use does not expire and an idle one
   does.
 - `LAZYPOCK_SESSION_MAX_DAYS` (90, `0` for none) is the hard ceiling on one sign-in.
+- `LAZYPOCK_TRUSTED_PROXIES` (empty) names the proxies whose `X-Forwarded-For` and
+  `X-Forwarded-Proto` are believed. A request from anything else has those headers
+  ignored and replaced by the address it really came from, so a direct caller cannot
+  choose the IP recorded on its session or pretend to be on HTTPS. Behind a reverse
+  proxy, list its address or CIDR (`10.0.0.0/8`, `::1`): the header chain is then
+  walked from the right, past every trusted hop, and the first address that is not a
+  proxy is recorded.
   It is counted from the first token of the family and every request, refresh and
   rotation is capped by it, so a session kept alive by constant use still ends.
 - `auth-refresh` exchanges a live token for a new one and revokes the old, in the

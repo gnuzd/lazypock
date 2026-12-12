@@ -118,6 +118,7 @@ All configuration is environment variables, with `.env` loaded when present.
 | `LAZYPOCK_SESSION_TTL_DAYS` | `30` | Idle timeout of an end-user sign-in, restarted on every request |
 | `LAZYPOCK_SESSION_MAX_DAYS` | `90` | Hard ceiling on one sign-in, however active; `0` for none |
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
+| `LAZYPOCK_TRUSTED_PROXIES` | (empty) | Comma-separated proxies whose `X-Forwarded-For`/`-Proto` are believed, as addresses or CIDRs |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`, `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` or `json` |
 

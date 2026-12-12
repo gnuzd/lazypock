@@ -1405,6 +1405,94 @@ async fn a_replayed_refresh_token_revokes_the_family_and_no_session_outlives_it(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A header is a claim until the hop that sent it is a known proxy: a direct caller
+/// cannot write an address into its own session row.
+#[tokio::test]
+async fn a_forged_forwarded_header_does_not_name_the_client() {
+    let _serial = serial().await;
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    let schemas = SchemaStore::new(db.clone());
+    schemas
+        .create(&Collection::new("users", CollectionType::Auth).unwrap())
+        .await
+        .unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({ "createRule": "" })),
+        )
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("lazypock-api-forward-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "ada@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "correct horse",
+        })),
+        None,
+    )
+    .await;
+    let ada = signed_up.body["data"]["id"].as_str().unwrap().to_string();
+
+    let signed_in = call_with(
+        &app,
+        "POST",
+        "/api/collections/users/auth-with-password",
+        Some(json!({ "email": "ada@example.test", "password": "correct horse" })),
+        None,
+        &[
+            ("x-forwarded-for", "1.2.3.4"),
+            ("x-forwarded-proto", "https"),
+        ],
+    )
+    .await;
+    assert_eq!(signed_in.status, StatusCode::OK);
+
+    let conn = db.conn().await.unwrap();
+    let ip: Option<String> = conn
+        .query_one("select ip from _sessions where user_id = $1::text", &[&ada])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(ip, None, "a forged x-forwarded-for must not be recorded");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The account's own password is the price of changing it, and a changed (or removed)
 /// password ends every other session the account had.
 #[tokio::test]
@@ -1614,9 +1702,23 @@ async fn call(
     body: Option<Value>,
     token: Option<&str>,
 ) -> Answer {
+    call_with(app, method, path, body, token, &[]).await
+}
+
+async fn call_with(
+    app: &Router,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Answer {
     let mut request = Request::builder().method(method).uri(path);
     if let Some(token) = token {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
     }
     let request = match body {
         Some(body) => request

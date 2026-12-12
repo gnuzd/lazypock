@@ -5,6 +5,7 @@ pub mod device;
 pub mod error;
 pub mod extract;
 pub mod files;
+pub mod forward;
 pub mod hooks;
 pub mod logs;
 pub mod realtime;
