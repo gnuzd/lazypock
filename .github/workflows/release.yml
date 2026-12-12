@@ -41,6 +41,10 @@ jobs:
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             name: linux-x86_64
+          # Native arm64 runner: no cross-compile toolchain to maintain.
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            name: linux-arm64
           - os: macos-latest
             target: aarch64-apple-darwin
             name: macos-arm64
@@ -75,12 +79,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: lazypock-linux-x86_64
           path: dist
-      - name: Unpack the linux binary into the image context
+          merge-multiple: true
+      - name: Unpack the linux binaries into the image context
         run: |
-          tar -xzf dist/*.tar.gz -C dist
-          cp dist/lazypock-linux-x86_64/lazypock docker/lazypock
+          set -euo pipefail
+          tar -xzf dist/lazypock-linux-x86_64.tar.gz -C dist
+          tar -xzf dist/lazypock-linux-arm64.tar.gz -C dist
+          mkdir -p docker/binaries/amd64 docker/binaries/arm64
+          cp dist/lazypock-linux-x86_64/lazypock docker/binaries/amd64/
+          cp dist/lazypock-linux-arm64/lazypock docker/binaries/arm64/
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -90,6 +98,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: docker
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ghcr.io/${{ github.repository }}:${{ needs.release-please.outputs.version }}
