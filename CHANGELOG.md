@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/gnuzd/lazypock/compare/v0.32.0...v0.33.0) (2026-12-12)
+
+
+### Features
+
+* **studio:** stream assistant replies and reasoning, add ask_options picker ([5899bc9](https://github.com/gnuzd/lazypock/commit/5899bc98fcfcb77ebca339e9654960152a2d1924))
+
 ## [0.32.0](https://github.com/gnuzd/lazypock/compare/v0.31.1...v0.32.0) (2026-12-12)
 
 
