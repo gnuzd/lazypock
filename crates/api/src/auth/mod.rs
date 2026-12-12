@@ -207,19 +207,24 @@ async fn with_password(
         let conn = state.db.conn().await?;
         db_auth::find_by_email(&**conn, &c, &identity).await?
     };
-    let (id, matched) = match found {
+    let (id, matched, upgraded) = match found {
         Some((id, stored)) if !stored.is_empty() => {
-            let matched = password::verify(body.password.clone(), stored).await;
-            (Some(id), matched)
+            let (matched, upgraded) =
+                password::verify_upgrading(body.password.clone(), stored).await;
+            (Some(id), matched, upgraded)
         }
         _ => {
             password::verify_dummy(body.password.clone()).await;
-            (None, false)
+            (None, false, None)
         }
     };
     let Some(id) = id.filter(|_| matched) else {
         return Err(Error::Unauthorized("invalid email or password".into()).into());
     };
+    if let Some(hash) = upgraded {
+        // A hash made with weaker parameters is replaced now that the password is known.
+        db_auth::store_password_hash(&state.db, &c, &id, &hash).await?;
+    }
     state.limits.forgive(&identity);
 
     after_first_factor(&state, &c, &id, ip.as_deref(), &headers).await

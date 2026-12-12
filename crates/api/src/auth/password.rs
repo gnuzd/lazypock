@@ -9,7 +9,8 @@
 
 use std::sync::LazyLock;
 
-use argon2::{Argon2, PasswordHasher, PasswordVerifier};
+use argon2::password_hash::phc::PasswordHash;
+use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
 use lazypock_core::{Error, Result};
 use lazypock_db::Collection;
 
@@ -19,10 +20,41 @@ pub const MIN_LEN: usize = 8;
 /// gets for free, and no real passphrase needs more.
 pub const MAX_LEN: usize = 128;
 
+/// Argon2id, pinned rather than left to `Argon2::default()`: these are OWASP's current
+/// numbers, and a crate update can then neither weaken them nor silently change what a
+/// new hash costs. A stored hash made with anything else is upgraded on its next
+/// successful verification.
+pub const M_COST: u32 = 64 * 1024;
+pub const T_COST: u32 = 3;
+pub const P_COST: u32 = 1;
+
+fn params() -> Params {
+    Params::new(M_COST, T_COST, P_COST, None).expect("the argon2 parameters are valid")
+}
+
+fn argon2() -> Argon2<'static> {
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params())
+}
+
+/// True when `stored` was made with anything but `params()`. A hash we cannot parse is
+/// not upgraded: verification would have failed on it anyway.
+fn outdated(stored: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(stored) else {
+        return false;
+    };
+    if parsed.algorithm != Algorithm::Argon2id.ident() {
+        return true;
+    }
+    // Compare the costs, not the whole struct: a parsed hash also carries the output
+    // length, which `params()` leaves to the algorithm's default.
+    Params::try_from(&parsed)
+        .is_ok_and(|p| p.m_cost() != M_COST || p.t_cost() != T_COST || p.p_cost() != P_COST)
+}
+
 /// Verified against when the account does not exist, so an unknown email costs the
 /// same time as a wrong password and sign-in cannot enumerate accounts.
 static DUMMY: LazyLock<String> = LazyLock::new(|| {
-    Argon2::default()
+    argon2()
         .hash_password(b"lazypock-dummy-password")
         .map(|h| h.to_string())
         .unwrap_or_default()
@@ -47,7 +79,7 @@ pub fn check(password: &str) -> Result<()> {
 /// Hash a password the caller has not confirmed (a reset's second field) yet.
 pub async fn hash(password: String) -> Result<String> {
     blocking(move || {
-        Argon2::default()
+        argon2()
             .hash_password(password.as_bytes())
             .map(|h| h.to_string())
             .map_err(|e| Error::Internal(format!("password hashing failed: {e}")))
@@ -59,12 +91,37 @@ pub async fn hash(password: String) -> Result<String> {
 /// an error: a broken row must not sign anyone in, and must not 500 either.
 pub async fn verify(password: String, stored: String) -> bool {
     blocking(move || {
-        Argon2::default()
+        argon2()
             .verify_password(password.as_bytes(), stored.as_str())
             .is_ok()
     })
     .await
     .unwrap_or(false)
+}
+
+/// `(matched, replacement)`. `matched` as `verify`; `replacement` is a fresh hash when
+/// the stored one was made with weaker parameters, so the row upgrades itself on the
+/// next sign-in instead of waiting for a password change.
+pub async fn verify_upgrading(password: String, stored: String) -> (bool, Option<String>) {
+    blocking(move || {
+        let argon2 = argon2();
+        if argon2
+            .verify_password(password.as_bytes(), stored.as_str())
+            .is_err()
+        {
+            return (false, None);
+        }
+        if !outdated(&stored) {
+            return (true, None);
+        }
+        let replacement = argon2
+            .hash_password(password.as_bytes())
+            .map(|h| h.to_string())
+            .ok();
+        (true, replacement)
+    })
+    .await
+    .unwrap_or((false, None))
 }
 
 /// Spend the same work as a real verification, then fail. Used when no account
@@ -125,6 +182,30 @@ mod tests {
         let over = check(&"a".repeat(MAX_LEN + 1)).unwrap_err();
         assert!(over.to_string().contains("at most 128"), "{over}");
         assert!(check("short").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_weak_hash_is_upgraded_on_its_next_good_verification() {
+        let weak = Argon2::new(
+            Algorithm::Argon2id,
+            Version::V0x13,
+            Params::new(8 * 1024, 1, 1, None).unwrap(),
+        )
+        .hash_password(b"correct horse")
+        .unwrap()
+        .to_string();
+        assert!(outdated(&weak));
+
+        let (matched, newer) = verify_upgrading("correct horse".into(), weak.clone()).await;
+        assert!(matched);
+        let newer = newer.expect("a weak hash must be replaced");
+        // A wrong password must not produce a replacement.
+        let (matched, none) = verify_upgrading("wrong horse".into(), weak).await;
+        assert!(!matched);
+        assert!(none.is_none());
+        // The replacement is at current parameters and needs no second upgrade.
+        assert!(!outdated(&newer));
+        assert!(verify("correct horse".into(), newer).await);
     }
 
     #[tokio::test]

@@ -53,6 +53,8 @@ chrono-tz = { workspace = true }
 reqwest = { workspace = true }
 
 [dev-dependencies]
+# The upgrade test builds a hash with the old, weaker parameters.
+argon2 = "0.6"
 # Integration tests link the crate as a library, so the types they build
 # (`Config`, `Db`) are named here again.
 tower = { version = "0.5", features = ["util"] }

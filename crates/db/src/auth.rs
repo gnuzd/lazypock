@@ -412,6 +412,28 @@ pub async fn reset_password(
     Ok(Some(record_id))
 }
 
+/// Replace a stored hash in place. For an upgrade after a successful sign-in — not a
+/// password change, so no session is ended.
+pub async fn store_password_hash(
+    db: &Db,
+    c: &Collection,
+    record_id: &str,
+    password_hash: &str,
+) -> Result<()> {
+    let conn = db.conn().await?;
+    let sql = format!(
+        "update {} set \"password_hash\" = $2::text, \"updated\" = now() where \"id\" = $1::text",
+        c.name.quoted()
+    );
+    conn.query_typed(
+        &sql,
+        &[typed!(record_id, TEXT), typed!(password_hash, TEXT)],
+    )
+    .await
+    .pg()?;
+    Ok(())
+}
+
 /// Spend a single-use token of any flow, deleting it: one use per token. `None` when
 /// it is unknown, expired, or another flow's.
 pub async fn take_code(

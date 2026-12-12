@@ -15,6 +15,7 @@
 //! so they share one database only if run one at a time:
 //! `cargo test -p lazypock-api --test auth -- --test-threads=1`.
 
+use argon2::password_hash::PasswordHasher;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
@@ -1666,6 +1667,125 @@ async fn changing_a_password_ends_the_other_sessions() {
         StatusCode::OK
     );
     assert_eq!(session(one.clone()).await, StatusCode::UNAUTHORIZED);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_weak_password_hash_is_replaced_on_the_next_sign_in() {
+    let _serial = serial().await;
+    let db = match Db::connect(&url(), &DbOptions::default()).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
+    let conn = db.conn().await.unwrap();
+    conn.batch_execute("drop schema public cascade; create schema public;")
+        .await
+        .unwrap();
+    drop(conn);
+    migrate::run(&db, migrate::SYSTEM).await.unwrap();
+    let schemas = SchemaStore::new(db.clone());
+    schemas
+        .create(&Collection::new("users", CollectionType::Auth).unwrap())
+        .await
+        .unwrap();
+    schemas
+        .set_rules(
+            &Ident::new("users").unwrap(),
+            &rules(json!({ "createRule": "" })),
+        )
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("lazypock-api-upgrade-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::new(
+        Config {
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            grpc_addr: "127.0.0.1:0".parse().unwrap(),
+            database_url: url(),
+            pool_size: 4,
+            state_file: dir.join("devices.json"),
+            files_dir: dir.join("files"),
+            log_level: LogLevel::Warn,
+            log_format: LogFormat::Text,
+            auth: Default::default(),
+        },
+        Auth::load(dir.join("devices.json")).unwrap(),
+        db.clone(),
+        schemas.clone(),
+    );
+    let app = router(&state.cors).with_state(state);
+
+    let signed_up = call(
+        &app,
+        "POST",
+        "/api/collections/users/records",
+        Some(json!({
+            "email": "ada@example.test",
+            "password": "correct horse",
+            "passwordConfirm": "correct horse",
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(signed_up.status, StatusCode::OK);
+    let id = signed_up.body["data"]["id"].as_str().unwrap().to_string();
+
+    // A hash from before the parameters were pinned: 8 MiB, one pass.
+    let weak = argon2::Argon2::new(
+        argon2::Algorithm::Argon2id,
+        argon2::Version::V0x13,
+        argon2::Params::new(8 * 1024, 1, 1, None).unwrap(),
+    )
+    .hash_password(b"correct horse")
+    .unwrap()
+    .to_string();
+    let conn = db.conn().await.unwrap();
+    conn.execute(
+        "update \"users\" set \"password_hash\" = $1 where \"id\" = $2",
+        &[&weak, &id],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    // A wrong password must not rewrite the row.
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "wrong horse")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let conn = db.conn().await.unwrap();
+    let stored: String = conn
+        .query_one(
+            "select \"password_hash\" from \"users\" where \"id\" = $1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(stored, weak);
+
+    // The right one replaces it with a hash at the pinned parameters and still signs in.
+    assert_eq!(
+        sign_in(&app, "ada@example.test", "correct horse")
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let stored: String = conn
+        .query_one(
+            "select \"password_hash\" from \"users\" where \"id\" = $1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_ne!(stored, weak, "the weak hash must be replaced");
+    assert!(stored.contains("m=65536,t=3,p=1"), "{stored}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

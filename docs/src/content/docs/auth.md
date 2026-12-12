@@ -99,7 +99,10 @@ reach. That is intentional: rules are the only gate.
 
 ## Passwords
 
-- `argon2id`, PHC string, verified on the blocking pool.
+- `argon2id`, PHC string, verified on the blocking pool. The parameters are pinned in
+  code (64 MiB, three passes, one lane, version 19) instead of following the crate's
+  defaults, and a stored hash made with anything weaker is re-hashed on its next
+  successful sign-in, so old rows upgrade themselves.
 - Minimum 8 characters, maximum 128, checked before argon2 runs: an over-long
   password is refused without hashing it, and a sign-in carrying one is just a `401`.
 - An unknown email and a wrong password cost the same work (a dummy hash is verified)
