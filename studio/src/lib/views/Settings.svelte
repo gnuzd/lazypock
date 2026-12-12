@@ -22,6 +22,7 @@
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
+  import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import { app } from "$lib/state.svelte";
   import { toast } from "$lib/utils/toast.svelte";
   import { createForm } from "$lib/utils/form.svelte";
@@ -118,7 +119,12 @@
   const PRESETS = [
     { name: "google", label: "Google" },
     { name: "github", label: "GitHub" },
-    { name: "apple", label: "Apple", issuer: "https://appleid.apple.com", scope: "name email" },
+    {
+      name: "apple",
+      label: "Apple",
+      issuer: "https://appleid.apple.com",
+      scope: "name email",
+    },
     {
       name: "microsoft",
       label: "Microsoft",
@@ -133,7 +139,9 @@
     { name: "", label: "Other OpenID Connect…" },
   ];
 
-  function providerRows(settings: { providers: Oauth2Provider[] }): Oauth2Provider[] {
+  function providerRows(settings: {
+    providers: Oauth2Provider[];
+  }): Oauth2Provider[] {
     return settings.providers.toSorted((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -143,7 +151,10 @@
   function addProvider() {
     if (!oauth2) return;
     const preset = PRESETS.find((p) => p.name === adding);
-    if (!preset || oauth2.some((p) => p.name === preset.name) && preset.name !== "") {
+    if (
+      !preset ||
+      (oauth2.some((p) => p.name === preset.name) && preset.name !== "")
+    ) {
       return;
     }
     oauth2.push({
@@ -596,21 +607,20 @@
             description="Let users sign in through a provider. Add only the ones you have registered at the provider; each shows the callback URL to register."
           >
             {#snippet footer()}
-              <select
-                class="h-8 rounded-field border bg-base-100 px-2 text-[13px] text-base-content hover:border-base-content/25 focus:border-primary focus:outline-none disabled:pointer-events-none disabled:opacity-50"
-                bind:value={adding}
-                disabled={!oauth2}
-              >
-                {#each PRESETS as preset (preset.name)}
-                  <option
-                    value={preset.name}
-                    disabled={oauth2?.some((p) => p.name === preset.name) &&
-                      preset.name !== ""}
-                  >
-                    {preset.label}
-                  </option>
-                {/each}
-              </select>
+              <div class="w-48">
+                <Dropdown
+                  size="sm"
+                  clearable={false}
+                  bind:value={adding}
+                  options={PRESETS.map((preset) => ({
+                    value: preset.name,
+                    label: preset.label,
+                    disabled:
+                      preset.name !== "" &&
+                      (oauth2 ?? []).some((p) => p.name === preset.name),
+                  }))}
+                />
+              </div>
               <Button
                 variant="outline"
                 disabled={!oauth2}
@@ -627,124 +637,133 @@
             {/snippet}
             {#if oauth2}
               {#if oauth2.length === 0}
-                <div class="px-5 py-5 text-[12px] text-muted-2">
+                <div class="px-5 py-5 text-[12px] text-muted">
                   No provider: users sign in with a password. Pick one above to
                   add it.
                 </div>
               {:else}
-              <div class="divide-y">
-                {#each oauth2 as provider, index (index)}
-                  {@const preset = PRESETS.find((p) => p.name === provider.name)}
-                  {@const builtin = ["google", "github"].includes(provider.name)}
-                  <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
-                    <label class="min-w-0">
-                      <span class="mb-1 block text-[11px] text-muted-2">Name</span>
-                      <Input
-                        bind:value={provider.name}
-                        disabled={!!preset}
-                        placeholder="my-sso"
-                        autocapitalize="none"
-                        spellcheck="false"
-                      />
-                      <span class="mt-1 block text-[11px] text-muted-2">
-                        {builtin
-                          ? "Built in: the endpoints are in the server."
-                          : preset
-                            ? "Picked above; the app calls auth-oauth2/{name}."
-                            : "Lowercase letters, digits, - and _; the app calls auth-oauth2/{name}."}
-                      </span>
-                    </label>
-                    <label class="min-w-0">
-                      <span class="mb-1 block text-[11px] text-muted-2"
-                        >Client ID</span
-                      >
-                      <Input
-                        bind:value={provider.clientId}
-                        placeholder={provider.name === "google"
-                          ? "…apps.googleusercontent.com"
-                          : provider.name === "github"
-                            ? "Iv1.…"
-                            : "the service's client id"}
-                      />
-                      <span class="mt-1 block text-[11px] text-muted-2">
-                        Empty turns the provider off.
-                      </span>
-                    </label>
-                    <label class="min-w-0">
-                      <span class="mb-1 block text-[11px] text-muted-2"
-                        >Client secret</span
-                      >
-                      <Input
-                        bind:value={provider.clientSecret}
-                        type="password"
-                        autocomplete="new-password"
-                        placeholder={provider.hasClientSecret
-                          ? "Stored — leave empty to keep"
-                          : ""}
-                      />
-                      <span class="mt-1 block break-all font-mono text-[11px] text-muted-2">
-                        {app.apiBase}/api/oauth2/{provider.name}/callback
-                      </span>
-                    </label>
-                    <div class="flex flex-col gap-1">
+                <div class="divide-y">
+                  {#each oauth2 as provider, index (index)}
+                    {@const preset = PRESETS.find(
+                      (p) => p.name === provider.name,
+                    )}
+                    {@const builtin = ["google", "github"].includes(
+                      provider.name,
+                    )}
+                    <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
                       <label class="min-w-0">
-                        <span class="mb-1 block text-[11px] text-muted-2"
-                          >Issuer</span
+                        <span class="mb-1 block text-[11px] text-muted"
+                          >Name</span
                         >
                         <Input
-                          mono
-                          bind:value={provider.issuer}
-                          disabled={builtin}
+                          bind:value={provider.name}
+                          disabled={!!preset}
+                          placeholder="my-sso"
+                          autocapitalize="none"
                           spellcheck="false"
-                          placeholder={builtin
-                            ? "not used"
-                            : "https://appleid.apple.com"}
                         />
+                        <span class="mt-1 block text-[11px] text-muted">
+                          {builtin
+                            ? "Built in: the endpoints are in the server."
+                            : preset
+                              ? "Picked above; the app calls auth-oauth2/{name}."
+                              : "Lowercase letters, digits, - and _; the app calls auth-oauth2/{name}."}
+                        </span>
                       </label>
-                      {#if !builtin}
+                      <label class="min-w-0">
+                        <span class="mb-1 block text-[11px] text-muted"
+                          >Client ID</span
+                        >
+                        <Input
+                          bind:value={provider.clientId}
+                          placeholder={provider.name === "google"
+                            ? "…apps.googleusercontent.com"
+                            : provider.name === "github"
+                              ? "Iv1.…"
+                              : "the service's client id"}
+                        />
+                        <span class="mt-1 block text-[11px] text-muted">
+                          Empty turns the provider off.
+                        </span>
+                      </label>
+                      <label class="min-w-0">
+                        <span class="mb-1 block text-[11px] text-muted"
+                          >Client secret</span
+                        >
+                        <Input
+                          bind:value={provider.clientSecret}
+                          type="password"
+                          autocomplete="new-password"
+                          placeholder={provider.hasClientSecret
+                            ? "Stored — leave empty to keep"
+                            : ""}
+                        />
+                        <span
+                          class="mt-1 block break-all font-mono text-[11px] text-muted"
+                        >
+                          {app.apiBase}/api/oauth2/{provider.name}/callback
+                        </span>
+                      </label>
+                      <div class="flex flex-col gap-1">
                         <label class="min-w-0">
-                          <span class="mb-1 block text-[11px] text-muted-2"
-                            >Scope</span
+                          <span class="mb-1 block text-[11px] text-muted"
+                            >Issuer</span
                           >
                           <Input
                             mono
-                            bind:value={provider.scope}
+                            bind:value={provider.issuer}
+                            disabled={builtin}
                             spellcheck="false"
-                            placeholder="name email"
+                            placeholder={builtin
+                              ? "not used"
+                              : "https://appleid.apple.com"}
                           />
                         </label>
-                      {/if}
+                        {#if !builtin}
+                          <label class="min-w-0">
+                            <span class="mb-1 block text-[11px] text-muted"
+                              >Scope</span
+                            >
+                            <Input
+                              mono
+                              bind:value={provider.scope}
+                              spellcheck="false"
+                              placeholder="name email"
+                            />
+                          </label>
+                        {/if}
+                      </div>
                     </div>
-                  </div>
-                  {#if !builtin}
-                    <div class="flex justify-end px-5 pb-3">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onclick={() => {
-                          if (!oauth2) return;
-                          oauth2.splice(index, 1);
-                        }}
-                      >
-                        Remove {provider.name || "provider"}
-                      </Button>
-                    </div>
-                  {/if}
-                {/each}
-              </div>
+                    {#if !builtin}
+                      <div class="flex justify-end px-5 pb-3">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onclick={() => {
+                            if (!oauth2) return;
+                            oauth2.splice(index, 1);
+                          }}
+                        >
+                          Remove {provider.name || "provider"}
+                        </Button>
+                      </div>
+                    {/if}
+                  {/each}
+                </div>
               {/if}
-              <p class="border-t px-5 py-3.5 text-[12px] leading-5 text-muted-2">
+              <p class="px-5 py-3.5 text-[12px] leading-5 text-muted">
                 Register the callback URL exactly as shown: the server builds it
-                from the host the browser used, so behind a proxy it is the public
-                one. An issuer is read once per sign-in from its
-                /.well-known/openid-configuration. Apple has no profile endpoint, so
-                the email comes from the identity token; its client secret is a JWT
-                you sign with a .p8 key, and a pasted one expires (six months at
-                most). A second factor (authenticator app) is set up per user, not
-                here; mailed one-time codes use the Mail settings.
+                from the host the browser used, so behind a proxy it is the
+                public one. An issuer is read once per sign-in from its
+                /.well-known/openid-configuration. Apple has no profile
+                endpoint, so the email comes from the identity token; its client
+                secret is a JWT you sign with a .p8 key, and a pasted one
+                expires (six months at most). A second factor (authenticator
+                app) is set up per user, not here; mailed one-time codes use the
+                Mail settings.
               </p>
             {:else}
-              <div class="px-5 py-5 text-[12px] text-muted-2">
+              <div class="px-5 py-5 text-[12px] text-muted">
                 Loading sign-in providers…
               </div>
             {/if}
@@ -776,8 +795,12 @@
                         {table.rows === 1 ? "row" : "rows"}</span
                       >
                     </div>
-                    <p class="mt-1 break-all font-mono text-[11px] text-muted-2">
-                      {table.columns.map((c) => `${c.name} ${c.type}`).join(", ")}
+                    <p
+                      class="mt-1 break-all font-mono text-[11px] text-muted-2"
+                    >
+                      {table.columns
+                        .map((c) => `${c.name} ${c.type}`)
+                        .join(", ")}
                     </p>
                   </div>
                 {/each}
