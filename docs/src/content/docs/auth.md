@@ -105,13 +105,18 @@ reach. That is intentional: rules are the only gate.
 
 | Key | Limit |
 | --- | --- |
-| one email | 10 attempts per 15 minutes |
+| one email from one IP | 10 attempts per 15 minutes |
+| one email, any IP | 100 attempts per 15 minutes |
 | one IP | 30 attempts per 15 minutes |
+| mails to one email | 3 per hour |
 
 The over-limit answer is `429` with `Retry-After`. A successful sign-in forgets that
-email's failures. The counters live in the process, so a restart clears them and two
-nodes keep separate counts — move them into Postgres before running more than one
-API process.
+email's failures. Sign-in and reset-request keep separate counters, so flooding the
+reset route does not lock an account out of signing in, and the mail budget is what
+keeps one address from being flooded with sign-in codes or verification links. The
+counters live in the process and hold at most 100 000 keys (the stalest go first), so
+a restart clears them and two nodes keep separate counts — move them into Postgres
+before running more than one API process.
 
 ## One-time tokens
 

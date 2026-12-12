@@ -345,7 +345,11 @@ async fn request_otp(
         return Err(Error::BadRequest("an email is required".into()).into());
     }
     let ip = session::client_ip(&headers);
-    if let Err(retry) = state.limits.check(&email, ip.as_deref()) {
+    if let Err(retry) = state
+        .limits
+        .check_mail(&email)
+        .and_then(|()| state.limits.check(&email, ip.as_deref()))
+    {
         return Ok(too_many_requests(
             retry,
             "too many sign-in codes; try again later",
@@ -645,7 +649,7 @@ async fn request_verification(
     State(state): State<AppState>,
     Path(name): Path<String>,
     caller: Caller,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
     let c = collection(&state, &name)?;
     let user = own_account(&caller, &c)?;
     if user.record.get("verified").and_then(Value::as_bool) == Some(true) {
@@ -653,6 +657,13 @@ async fn request_verification(
     }
     if user.email.is_empty() {
         return Err(Error::BadRequest("this account has no email address".into()).into());
+    }
+
+    if let Err(retry) = state.limits.check_mail(&user.email) {
+        return Ok(too_many_requests(
+            retry,
+            "too many verification mails; try again later",
+        ));
     }
 
     let token = session::token();
@@ -673,7 +684,7 @@ async fn request_verification(
         format!("Your confirmation token is {token}\nIt expires in {OTP_TTL_HOURS} hours."),
     )
     .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Spend a confirmation token. Works without a session: the token is the proof.
@@ -708,7 +719,11 @@ async fn request_password_reset(
         return Err(Error::BadRequest("an email is required".into()).into());
     }
     let ip = session::client_ip(&headers);
-    if let Err(retry) = state.limits.check(&email, ip.as_deref()) {
+    if let Err(retry) = state
+        .limits
+        .check_mail(&email)
+        .and_then(|()| state.limits.check_reset(&email, ip.as_deref()))
+    {
         return Ok(too_many_requests(
             retry,
             "too many reset requests; try again later",
