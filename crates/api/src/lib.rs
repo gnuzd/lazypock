@@ -10,6 +10,7 @@ pub mod hooks;
 pub mod logs;
 pub mod realtime;
 pub mod routes;
+pub mod sql;
 pub mod state;
 pub mod storage;
 

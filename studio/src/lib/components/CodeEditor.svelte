@@ -1,11 +1,23 @@
 <script lang="ts">
   import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+  import { PostgreSQL, sql } from "@codemirror/lang-sql";
   import { javascript } from "@codemirror/lang-javascript";
+  import { Compartment } from "@codemirror/state";
   import { EditorView, basicSetup } from "codemirror";
   import { tags } from "@lezer/highlight";
   import { onMount } from "svelte";
 
-  let { value = $bindable("") }: { value?: string } = $props();
+  let {
+    value = $bindable(""),
+    language = "javascript",
+    schema = null,
+  }: {
+    value?: string;
+    /** `sql` adds Postgres keywords and completion from `schema`. */
+    language?: "javascript" | "sql";
+    /** Table name → column names, the SQL editor's completion. */
+    schema?: Record<string, string[]> | null;
+  } = $props();
 
   /* The palette lives on `:root`, so the editor follows the OS with the rest of the
      app. `--color-muted` is `@theme inline` and never emitted, hence the mixes. */
@@ -61,6 +73,14 @@
 
   let host: HTMLDivElement;
   let view: EditorView | undefined;
+  const languageConf = new Compartment();
+
+  /* The schema can arrive after the editor is mounted, so the language is
+     reconfigured rather than fixed at construction. */
+  const languageExtension = () =>
+    language === "sql"
+      ? sql({ dialect: PostgreSQL, schema: schema ?? undefined, upperCaseKeywords: true })
+      : javascript({ typescript: true });
 
   onMount(() => {
     view = new EditorView({
@@ -68,7 +88,7 @@
       doc: value,
       extensions: [
         basicSetup,
-        javascript({ typescript: true }),
+        languageConf.of(languageExtension()),
         theme,
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
@@ -85,6 +105,12 @@
     const text = value;
     if (!view || text === view.state.doc.toString()) return;
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+  });
+
+  // The schema is loaded when the pane opens, after the editor exists.
+  $effect(() => {
+    if (!view) return;
+    view.dispatch({ effects: languageConf.reconfigure(languageExtension()) });
   });
 </script>
 

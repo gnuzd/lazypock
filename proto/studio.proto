@@ -15,6 +15,10 @@ service Studio {
   /// The tables the server keeps for itself (`_settings`, `_files`, …): names,
   /// columns and row counts, for a read-only look when something is off.
   rpc ListSystemTables(ListSystemTablesRequest) returns (ListSystemTablesReply);
+  /// Every table and column in `public`, for the SQL editor's completion.
+  rpc SqlSchema(SqlSchemaRequest) returns (SqlSchemaReply);
+  /// Free-form SQL, run as the server's own role for the studio's console.
+  rpc RunSql(RunSqlRequest) returns (RunSqlReply);
   rpc CreateCollection(CreateCollectionRequest) returns (Collection);
   rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
   rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
@@ -537,6 +541,38 @@ message SystemTable {
 
 message ListSystemTablesReply {
   repeated SystemTable tables = 1;
+}
+
+message SqlSchemaRequest {}
+
+message SqlTable {
+  string name = 1;
+  repeated SystemColumn columns = 2;
+}
+
+message SqlSchemaReply {
+  repeated SqlTable tables = 1;
+}
+
+message RunSqlRequest {
+  /// One statement, or several separated by `;`.
+  string statement = 1;
+}
+
+/// One statement's outcome. `rows_json` is an array of rows, each an array of
+/// strings or null, so a NULL and an empty string stay different.
+message SqlResult {
+  repeated string columns = 1;
+  string rows_json = 2;
+  /// Rows selected, or rows modified for a write.
+  uint64 affected = 3;
+  /// True when the reply kept only the first rows and the statement had more.
+  bool truncated = 4;
+}
+
+message RunSqlReply {
+  repeated SqlResult results = 1;
+  double duration_ms = 2;
 }
 
 message SetOauth2Request {

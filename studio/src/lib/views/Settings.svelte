@@ -22,6 +22,7 @@
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
+  import SqlConsole from "$lib/components/SqlConsole.svelte";
   import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import { app } from "$lib/state.svelte";
   import { toast } from "$lib/utils/toast.svelte";
@@ -819,13 +820,8 @@
           <Backup />
         {:else if serverTab === "cron"}
           <Cron />
-        {:else}
-          <SettingsCard
-            title="SQL console"
-            description="Run SQL against the project database."
-          >
-            <div class="px-5 py-5 text-[12px] text-muted">Not built yet.</div>
-          </SettingsCard>
+        {:else if serverTab === "sql"}
+          <SqlConsole />
         {/if}
       {:else}
         <div class="rounded-box border bg-base-100 p-5">

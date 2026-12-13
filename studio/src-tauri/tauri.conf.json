@@ -15,10 +15,10 @@
         "title": "",
         "titleBarStyle": "Overlay",
         "transparent": true,
-        "width": 1180,
-        "height": 820,
-        "minHeight": 744,
-        "minWidth": 1024
+        "width": 1280,
+        "height": 920,
+        "minHeight": 920,
+        "minWidth": 1280
       }
     ],
     "security": {

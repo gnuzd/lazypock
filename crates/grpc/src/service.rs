@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use lazypock_api::auth::password;
 use lazypock_api::crons;
+use lazypock_api::sql;
 use lazypock_api::storage;
 use lazypock_api::{AppState, files};
 use lazypock_core::Error;
@@ -439,6 +440,62 @@ impl Studio for StudioSvc {
             }
 
             Ok(Response::new(pb::ListSystemTablesReply { tables }))
+        }
+        .await
+    }
+
+    async fn sql_schema(
+        &self,
+        request: Request<pb::SqlSchemaRequest>,
+    ) -> Result<Response<pb::SqlSchemaReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let tables = sql::schema(&self.state.db).await.map_err(map_err)?;
+            Ok(Response::new(pb::SqlSchemaReply {
+                tables: tables
+                    .into_iter()
+                    .map(|table| pb::SqlTable {
+                        name: table.name,
+                        columns: table
+                            .columns
+                            .into_iter()
+                            .map(|column| pb::SystemColumn {
+                                name: column.name,
+                                r#type: column.ty,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            }))
+        }
+        .await
+    }
+
+    async fn run_sql(
+        &self,
+        request: Request<pb::RunSqlRequest>,
+    ) -> Result<Response<pb::RunSqlReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let outcome = sql::run(&self.state.db, &request.into_inner().statement)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::RunSqlReply {
+                results: outcome
+                    .results
+                    .into_iter()
+                    .map(|result| pb::SqlResult {
+                        // These rows are strings or nulls, so serializing cannot fail;
+                        // an empty array keeps the reply shape if it ever did.
+                        rows_json: serde_json::to_string(&result.rows)
+                            .unwrap_or_else(|_| "[]".into()),
+                        columns: result.columns,
+                        affected: result.affected,
+                        truncated: result.truncated,
+                    })
+                    .collect(),
+                duration_ms: outcome.duration_ms,
+            }))
         }
         .await
     }
