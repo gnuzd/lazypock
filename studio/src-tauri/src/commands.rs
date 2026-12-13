@@ -1470,6 +1470,91 @@ pub async fn list_system_tables(
         .collect())
 }
 
+/// A table and its columns, as the SQL editors complete against.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlTable {
+    pub name: String,
+    pub columns: Vec<SystemColumn>,
+}
+
+/// One statement's outcome. `rows` keeps NULL as `null`, not as empty text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqlResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub affected: u64,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSqlReply {
+    pub results: Vec<SqlResult>,
+    pub duration_ms: f64,
+}
+
+#[tauri::command]
+pub async fn sql_schema(client: State<'_, Client>, url: String) -> Result<Vec<SqlTable>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SqlSchemaRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .sql_schema(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply
+        .tables
+        .into_iter()
+        .map(|t| SqlTable {
+            name: t.name,
+            columns: t
+                .columns
+                .into_iter()
+                .map(|c| SystemColumn {
+                    name: c.name,
+                    r#type: c.r#type,
+                })
+                .collect(),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn run_sql(
+    client: State<'_, Client>,
+    url: String,
+    statement: String,
+) -> Result<RunSqlReply, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::RunSqlRequest { statement });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .run_sql(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(RunSqlReply {
+        results: reply
+            .results
+            .into_iter()
+            .map(|r| SqlResult {
+                columns: r.columns,
+                // The server writes an array of string-or-null rows; a shape
+                // that ever fails to parse shows as an empty result, not an error.
+                rows: serde_json::from_str(&r.rows_json).unwrap_or_default(),
+                affected: r.affected,
+                truncated: r.truncated,
+            })
+            .collect(),
+        duration_ms: reply.duration_ms,
+    })
+}
+
 /// Who may read and write library uploads; `None` is nobody but the studio.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileRules {

@@ -139,6 +139,27 @@ export type SystemTable = {
   columns: { name: string; type: string }[];
 };
 
+/** A table and its columns, for the SQL editors' completion. */
+export type SqlTable = {
+  name: string;
+  columns: { name: string; type: string }[];
+};
+
+/** One statement's outcome; `rows` keeps NULL as `null`. */
+export type SqlResult = {
+  columns: string[];
+  rows: (string | null)[][];
+  /** Rows selected, or rows modified by a write. */
+  affected: number;
+  /** True when the server kept only the first rows. */
+  truncated: boolean;
+};
+
+export type RunSqlReply = {
+  results: SqlResult[];
+  durationMs: number;
+};
+
 export type HooksSetting = {
   /** The TypeScript the Studio edits and shows back. */
   source: string;
@@ -440,6 +461,9 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   /** The internal tables (`_settings`, `_files`, …) with their columns. */
   systemTables: (url: string) =>
     invoke<SystemTable[]>("list_system_tables", { url }),
+  sqlSchema: (url: string) => invoke<SqlTable[]>("sql_schema", { url }),
+  runSql: (url: string, statement: string) =>
+    invoke<RunSqlReply>("run_sql", { url, statement }),
 
   /** Keys the SDK generator uses to read the schema. */
   listApiKeys: (url: string) => invoke<ApiKey[]>("list_api_keys", { url }),

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { Loader } from "@lucide/svelte";
-  import { api, type CronInput, type CronJob } from "$lib/api";
+  import { onMount } from "svelte";
+  import { api, type CronInput, type CronJob, type SqlTable } from "$lib/api";
   import Button from "$lib/components/ui/Button.svelte";
+  import CodeEditor from "$lib/components/CodeEditor.svelte";
   import Dropdown from "$lib/components/ui/Dropdown.svelte";
   import Input from "$lib/components/ui/Input.svelte";
   import Switch from "$lib/components/ui/Switch.svelte";
@@ -51,6 +53,33 @@
   let previewing = $state(false);
   let runs = $state<string[]>([]);
   let previewError = $state("");
+
+  /** Table → columns, the SQL statement's completion; loaded once, on demand. */
+  let schema = $state<Record<string, string[]> | null>(null);
+
+  async function loadSchema() {
+    if (schema) return;
+    try {
+      const tables = await api.sqlSchema(app.project?.url ?? "");
+      schema = Object.fromEntries(
+        tables.map((table: SqlTable) => [
+          table.name,
+          table.columns.map((column) => column.name),
+        ]),
+      );
+    } catch {
+      // Completion is a convenience; the statement still saves and runs.
+    }
+  }
+
+  function choose(kind: string) {
+    action = kind;
+    if (kind === "sql") void loadSchema();
+  }
+
+  onMount(() => {
+    if (action === "sql") void loadSchema();
+  });
 
   /** Timezones worth offering; the server accepts any IANA name, so a job's own
    * zone is kept even when it is not in this list. */
@@ -227,7 +256,7 @@
     {#each ["http", "sql", "hook"] as kind (kind)}
       <button
         type="button"
-        onclick={() => (action = kind)}
+        onclick={() => choose(kind)}
         class="h-7 rounded-[6px] px-2.5 text-[12px] transition-colors {action === kind
           ? 'bg-base-300 text-base-content'
           : 'text-muted hover:text-base-content'}"
@@ -265,12 +294,9 @@
   {:else if action === "sql"}
     <label class="block">
       <span class="mb-1 block text-[11px] text-muted">Statement</span>
-      <textarea
-        bind:value={statement}
-        rows="5"
-        class="w-full rounded-field border bg-base-100 px-2.5 py-1.5 font-mono text-[12px] focus:border-primary focus:outline-none"
-        placeholder="delete from _logs where created < now() - interval '30 days'"
-      ></textarea>
+      <div class="h-[180px] overflow-hidden rounded-field border bg-base-100">
+        <CodeEditor bind:value={statement} language="sql" {schema} />
+      </div>
     </label>
     <p class="text-[11px] text-muted">
       Runs as the server's own database role. Only what the statement says changes.

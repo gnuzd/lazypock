@@ -87,6 +87,8 @@ pub fn run() {
             commands::get_oauth2,
             commands::set_oauth2,
             commands::list_system_tables,
+            commands::sql_schema,
+            commands::run_sql,
             commands::list_api_keys,
             commands::create_api_key,
             commands::revoke_api_key,
