@@ -11,7 +11,7 @@ server binary per platform, the Studio installers, and a container image. Pick o
 ### Download a binary
 
 ```sh
-# linux-x86_64, macos-arm64 or windows-x86_64
+# linux-x86_64, linux-arm64, macos-arm64 or windows-x86_64
 curl -LO https://github.com/gnuzd/lazypock/releases/latest/download/lazypock-linux-x86_64.tar.gz
 tar -xzf lazypock-linux-x86_64.tar.gz
 

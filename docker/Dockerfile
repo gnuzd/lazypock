@@ -1,12 +1,15 @@
-# Built from the release binary, not from source: CI unpacks
-# lazypock-linux-x86_64.tar.gz here as ./lazypock before building.
+# Built from the release binaries, not from source: CI unpacks
+# lazypock-linux-<arch>.tar.gz here as ./binaries/<arch>/lazypock before
+# building, and buildx picks the one matching the target platform.
 FROM debian:bookworm-slim
+
+ARG TARGETARCH
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY lazypock /usr/local/bin/lazypock
+COPY binaries/${TARGETARCH}/lazypock /usr/local/bin/lazypock
 
 RUN useradd --system --uid 10001 --home-dir /data --create-home lazypock \
     && mkdir -p /data/files \
