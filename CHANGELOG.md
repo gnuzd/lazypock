@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/gnuzd/lazypock/compare/v0.33.0...v0.34.0) (2026-12-13)
+
+
+### Features
+
+* **studio:** add SQL console and schema-aware cron SQL ([4344593](https://github.com/gnuzd/lazypock/commit/43445937b07aedfb589c023e2760cc34a1f6c374))
+
 ## [0.33.0](https://github.com/gnuzd/lazypock/compare/v0.32.0...v0.33.0) (2026-12-12)
 
 
