@@ -204,7 +204,10 @@
                   class="grid size-[26px] place-items-center rounded-field text-muted opacity-0 transition-colors group-hover:opacity-100 hover:bg-base-300 hover:text-base-content"
                   title={`Remove ${project.name}`}
                   aria-label={`Remove ${project.name}`}
-                  onclick={() => void app.removeProject(project.url)}
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    void app.removeProject(project.url);
+                  }}
                 >
                   <X size={14} />
                 </button>

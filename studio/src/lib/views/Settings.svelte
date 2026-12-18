@@ -6,7 +6,6 @@
     KeyRound,
     Plus,
     RefreshCw,
-    Server,
     Trash2,
   } from "@lucide/svelte";
   import {
@@ -561,8 +560,7 @@
                     />
                   </label>
                   <label class="min-w-0">
-                    <span class="mb-1 block text-[11px] text-muted"
-                      >Port *</span
+                    <span class="mb-1 block text-[11px] text-muted">Port *</span
                     >
                     <Input
                       bind:value={mailPort}
@@ -796,9 +794,7 @@
                         {table.rows === 1 ? "row" : "rows"}</span
                       >
                     </div>
-                    <p
-                      class="mt-1 break-all font-mono text-[11px] text-muted"
-                    >
+                    <p class="mt-1 break-all font-mono text-[11px] text-muted">
                       {table.columns
                         .map((c) => `${c.name} ${c.type}`)
                         .join(", ")}

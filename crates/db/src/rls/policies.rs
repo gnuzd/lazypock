@@ -125,10 +125,13 @@ fn policy(name: &str, table: &str, action: &str, predicate: &str, guard: Option<
 pub async fn apply<C: GenericClient>(client: &C, c: &Collection) -> Result<()> {
     // The drops below are `if exists`, and Postgres reports each one that was
     // never set as a NOTICE. Callers hold a transaction, so this is scoped to it.
-    let sql = format!(
-        "set local client_min_messages = warning;\n{}",
-        statements(c)?.join(";\n")
-    );
+    // Kept out of the batch below: pgdog rejects multi-statement queries that
+    // mix `set` with anything else.
+    client
+        .batch_execute("set local client_min_messages = warning")
+        .await
+        .pg()?;
+    let sql = statements(c)?.join(";\n");
     client.batch_execute(&sql).await.map_err(|e| {
         tracing::warn!(collection = %c.name, error = ?e, "applying row-level security failed");
         error::invalid_schema(format!("cannot apply the rules of {}", c.name))
