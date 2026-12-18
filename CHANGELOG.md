@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.34.1](https://github.com/gnuzd/lazypock/compare/v0.34.0...v0.34.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **db:** send the policy NOTICE level as its own statement ([b99824d](https://github.com/gnuzd/lazypock/commit/b99824d4fd9931a02bf08a0e1148c4c06039d301))
+* **studio:** escape a failed connect, stop delete from opening a project ([de1a4d7](https://github.com/gnuzd/lazypock/commit/de1a4d730a559bd9f2179b3cda90a10f0d74382d))
+
 ## [0.34.0](https://github.com/gnuzd/lazypock/compare/v0.33.0...v0.34.0) (2026-12-13)
 
 
