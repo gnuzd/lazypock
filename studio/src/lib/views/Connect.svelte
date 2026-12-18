@@ -188,7 +188,14 @@
             time. Check both clocks, then try again.
           </p>
         {/if}
-        <div class="mt-2.5 flex justify-end">
+        <div class="mt-2.5 flex justify-end gap-2">
+          {#if app.step !== "enroll"}
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => app.backToWelcome()}>Choose another project</Button
+            >
+          {/if}
           <Button variant="outline" size="sm" onclick={() => void app.check()}>
             Try again
           </Button>

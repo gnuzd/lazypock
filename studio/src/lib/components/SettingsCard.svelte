@@ -18,7 +18,7 @@
   } = $props();
 </script>
 
-<section class="rounded-box border bg-base-100">
+<section class="rounded-box border bg-base-100 overflow-hidden">
   <header class="flex items-start justify-between gap-3 border-b px-5 py-3.5">
     <div class="min-w-0">
       <h2 class="text-[13px] font-semibold">{title}</h2>
