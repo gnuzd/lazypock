@@ -8,6 +8,7 @@ pub mod files;
 pub mod forward;
 pub mod hooks;
 pub mod logs;
+pub mod plugins;
 pub mod realtime;
 pub mod routes;
 pub mod sql;

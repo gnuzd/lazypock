@@ -5,7 +5,6 @@ pub mod realtime;
 pub mod records;
 
 use crate::cors::Cors;
-use crate::error::not_found;
 use crate::state::AppState;
 use axum::Router;
 
@@ -19,6 +18,7 @@ const CONFIGS: &[Config] = &[
     records::config,
     realtime::config,
     crate::auth::config,
+    crate::plugins::config,
 ];
 
 /// `cors` is passed in because the layer is built before the router is given its
@@ -35,5 +35,5 @@ pub fn router(cors: &Cors) -> Router<AppState> {
         // the scheme, so a forged header is replaced with the truth here.
         .layer(axum::middleware::from_fn(crate::forward::sanitize))
         .layer(cors.layer())
-        .fallback(not_found)
+        .fallback(crate::plugins::dispatch)
 }

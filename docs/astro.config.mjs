@@ -27,6 +27,7 @@ export default defineConfig({
 						{ label: 'Files and images', slug: 'files' },
 						{ label: 'Hooks', slug: 'hooks' },
 						{ label: 'Cron jobs', slug: 'crons' },
+						{ label: 'Plugins', slug: 'plugins' },
 						{ label: 'Backup and restore', slug: 'backup' },
 					],
 				},
