@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.35.0](https://github.com/gnuzd/lazypock/compare/v0.34.1...v0.35.0) (2026-12-25)
+
+
+### Features
+
+* **plugins:** add signed sandboxed plugin foundation ([f600713](https://github.com/gnuzd/lazypock/commit/f600713564a63723d26b7b852470a67fd86bc1b8))
+* **plugins:** dispatch hooks and crons, Studio manager, CLI ([878d3f3](https://github.com/gnuzd/lazypock/commit/878d3f3886ef498f13788a690b8c5c2961870143))
+* **plugins:** signed sandboxed plugin foundation ([6ca6d36](https://github.com/gnuzd/lazypock/commit/6ca6d36fd7fe4ce7164e5bf258c0919859738704))
+
+
+### Bug Fixes
+
+* **plugins:** finish plugin runtime fixes and update migration assertions ([63238fa](https://github.com/gnuzd/lazypock/commit/63238faf6e3f0488fbf734b19ec52c72bc9df3d2))
+
 ## [0.34.1](https://github.com/gnuzd/lazypock/compare/v0.34.0...v0.34.1) (2026-12-18)
 
 
