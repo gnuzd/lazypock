@@ -78,6 +78,14 @@ impl Guest for Component {
             body: alloc::format!("{method} {path}").into_bytes(),
         })
     }
+
+    fn handle_hook(_event: String, _collection: String, payload: Vec<u8>) -> Result<Vec<u8>, String> {
+        Ok(payload)
+    }
+
+    fn handle_cron(_name: String) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 export!(Component);
