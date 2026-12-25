@@ -115,6 +115,15 @@ impl HostState {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0)
     }
+
+    pub(crate) fn random_bytes(&self, len: usize) -> Result<Vec<u8>, String> {
+        if len > 1024 * 1024 {
+            return Err("random request exceeds sandbox limit".into());
+        }
+        let mut bytes = vec![0u8; len];
+        getrandom::fill(&mut bytes).map_err(|e| format!("random unavailable: {e}"))?;
+        Ok(bytes)
+    }
 }
 
 #[cfg(test)]

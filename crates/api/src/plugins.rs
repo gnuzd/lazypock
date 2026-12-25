@@ -196,10 +196,11 @@ impl PluginManager {
                 continue;
             };
             for new_route in &bundle.manifest.routes {
-                if old.routes.iter().any(|old_route| {
-                    old_route.path == new_route.path
-                        && old_route.method.eq_ignore_ascii_case(&new_route.method)
-                }) {
+                if old
+                    .routes
+                    .iter()
+                    .any(|old_route| routes_overlap(old_route, new_route))
+                {
                     return Err(Error::Conflict(format!(
                         "plugin route {} {} is already owned by {}",
                         new_route.method, new_route.path, other.id
@@ -624,21 +625,47 @@ async fn set_enabled(
     Ok(ok(json!({ "id": id, "enabled": body.enabled })))
 }
 
+fn route_matches(pattern: &str, path: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => path.starts_with(prefix),
+        None => pattern == path,
+    }
+}
+
+fn routes_overlap(
+    old_route: &lazypock_plugins::Route,
+    new_route: &lazypock_plugins::Route,
+) -> bool {
+    if !old_route.method.eq_ignore_ascii_case(&new_route.method) {
+        return false;
+    }
+    let old_prefix = old_route.path.strip_suffix('*');
+    let new_prefix = new_route.path.strip_suffix('*');
+    match (old_prefix, new_prefix) {
+        (None, None) => old_route.path == new_route.path,
+        (Some(prefix), None) => new_route.path.starts_with(prefix),
+        (None, Some(prefix)) => old_route.path.starts_with(prefix),
+        (Some(a), Some(b)) => a.starts_with(b) || b.starts_with(a),
+    }
+}
+
 fn route_for<'a>(
     plugins: &'a [PluginSummary],
     method: &str,
     path: &str,
 ) -> Option<(&'a PluginSummary, lazypock_plugins::Route)> {
-    for summary in plugins.iter().filter(|p| p.enabled) {
-        let Ok(manifest) = PluginManifest::parse(&summary.manifest) else {
-            continue;
-        };
-        if let Some(route) = manifest
-            .routes
-            .iter()
-            .find(|r| r.method.eq_ignore_ascii_case(method) && r.path == path)
-        {
-            return Some((summary, route.clone()));
+    for exact_only in [true, false] {
+        for summary in plugins.iter().filter(|p| p.enabled) {
+            let Ok(manifest) = PluginManifest::parse(&summary.manifest) else {
+                continue;
+            };
+            if let Some(route) = manifest.routes.iter().find(|r| {
+                r.method.eq_ignore_ascii_case(method)
+                    && (r.path.ends_with('*') != exact_only)
+                    && route_matches(&r.path, path)
+            }) {
+                return Some((summary, route.clone()));
+            }
         }
     }
     None

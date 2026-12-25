@@ -29,6 +29,7 @@ interface host {
   secret-get: func(key: string) -> result<option<string>, string>;
   log: func(level: log-level, message: string);
   now-unix-ms: func() -> u64;
+  random-bytes: func(len: u32) -> result<list<u8>, string>;
 }
 
 world plugin {

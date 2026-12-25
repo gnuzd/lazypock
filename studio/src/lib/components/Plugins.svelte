@@ -211,30 +211,63 @@
 </SettingsCard>
 
 <SettingsCard title="Install bundle" description="Manifest, WebAssembly component and optional Ed25519 signature.">
-  <div class="grid gap-3 px-5 py-4 sm:grid-cols-2">
-    <label class="text-[12px] text-muted sm:col-span-2">
-      bundle.json (from `lazypock-plugin pack`)
-      <input class="mt-1 block w-full text-[12px]" type="file" accept=".json,application/json" onchange={(e) => (bundleFile = file(e))} />
+  <div class="space-y-3 px-5 py-4">
+    <label class="flex cursor-pointer items-center gap-3 rounded-box border border-dashed bg-base-200/30 px-3 py-2.5 transition-colors hover:border-primary focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+      <span class="flex size-8 shrink-0 items-center justify-center rounded-field bg-base-200 text-muted">
+        <Upload size={15} />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-[12px] font-medium">Plugin bundle</span>
+        <span class="block truncate text-[11px] text-muted">
+          {bundleFile?.name ?? "Choose bundle.json from lazypock-plugin pack"}
+        </span>
+      </span>
+      <span class="shrink-0 rounded-field border px-2 py-1 text-[11px] font-medium">Browse</span>
+      <input
+        class="sr-only"
+        type="file"
+        accept=".json,application/json"
+        onchange={(e) => (bundleFile = file(e))}
+      />
     </label>
-    <label class="text-[12px] text-muted">
-      manifest.toml
-      <input class="mt-1 block w-full text-[12px]" type="file" accept=".toml,text/plain" onchange={(e) => (manifestFile = file(e))} />
-    </label>
-    <label class="text-[12px] text-muted">
-      plugin.wasm
-      <input class="mt-1 block w-full text-[12px]" type="file" accept=".wasm,application/wasm" onchange={(e) => (wasmFile = file(e))} />
-    </label>
-    <label class="text-[12px] text-muted">
-      plugin.sig (optional)
-      <input class="mt-1 block w-full text-[12px]" type="file" onchange={(e) => (signatureFile = file(e))} />
-    </label>
+
+    <div class="flex items-center gap-2 text-[11px] text-muted">
+      <span class="h-px flex-1 bg-base-300"></span>
+      or install separate files
+      <span class="h-px flex-1 bg-base-300"></span>
+    </div>
+
+    <div class="grid gap-3 sm:grid-cols-3">
+      <label class="cursor-pointer rounded-box border border-dashed px-3 py-2 transition-colors hover:border-primary focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+        <span class="block text-[12px] font-medium">manifest.toml</span>
+        <span class="mt-0.5 block truncate text-[11px] text-muted">
+          {manifestFile?.name ?? "Choose .toml"}
+        </span>
+        <input class="sr-only" type="file" accept=".toml,text/plain" onchange={(e) => (manifestFile = file(e))} />
+      </label>
+      <label class="cursor-pointer rounded-box border border-dashed px-3 py-2 transition-colors hover:border-primary focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+        <span class="block text-[12px] font-medium">plugin.wasm</span>
+        <span class="mt-0.5 block truncate text-[11px] text-muted">
+          {wasmFile?.name ?? "Choose .wasm"}
+        </span>
+        <input class="sr-only" type="file" accept=".wasm,application/wasm" onchange={(e) => (wasmFile = file(e))} />
+      </label>
+      <label class="cursor-pointer rounded-box border border-dashed px-3 py-2 transition-colors hover:border-primary focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+        <span class="block text-[12px] font-medium">plugin.sig <span class="font-normal text-muted">(optional)</span></span>
+        <span class="mt-0.5 block truncate text-[11px] text-muted">
+          {signatureFile?.name ?? "Choose signature file"}
+        </span>
+        <input class="sr-only" type="file" onchange={(e) => (signatureFile = file(e))} />
+      </label>
+    </div>
   </div>
-  <div class="flex justify-end px-5 pb-4">
+
+  {#snippet footer()}
     <Button size="sm" onclick={() => void install()} disabled={busy === "install"}>
       {#if busy === "install"}<Loader size={13} class="animate-spin" />{:else}<Upload size={13} />{/if}
       Install
     </Button>
-  </div>
+  {/snippet}
 </SettingsCard>
 
 {#if plugins.length > 0}

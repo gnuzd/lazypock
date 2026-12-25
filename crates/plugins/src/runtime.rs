@@ -144,8 +144,9 @@ impl PluginRuntime {
             .memory_size(self.config.max_memory_bytes)
             .table_elements(self.config.max_table_elements)
             .instances(self.config.max_instances.max(1))
-            .tables(1)
-            .memories(1)
+            // A component's shim and adapter modules each carry a table.
+            .tables(8)
+            .memories(4)
             .build();
         let state = HostState {
             plugin_id: plugin.manifest.id.clone(),
@@ -348,6 +349,10 @@ impl bindings::lazypock::plugin::host::Host for HostState {
 
     fn now_unix_ms(&mut self) -> u64 {
         HostState::now_unix_ms(self)
+    }
+
+    fn random_bytes(&mut self, len: u32) -> std::result::Result<Vec<u8>, String> {
+        HostState::random_bytes(self, len as usize)
     }
 }
 

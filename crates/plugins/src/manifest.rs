@@ -347,6 +347,19 @@ fn validate_path_prefix(prefix: &str) -> Result<()> {
 }
 
 fn validate_route_path(path: &str) -> Result<()> {
+    if let Some(prefix) = path.strip_suffix('*') {
+        if !prefix.ends_with('/') {
+            return Err(bad("invalid route wildcard"));
+        }
+        validate_path_prefix(prefix)?;
+        if prefix == "/api" || prefix.starts_with("/api/") {
+            return Err(bad("plugin routes may not overlap the /api namespace"));
+        }
+        return Ok(());
+    }
+    if path.contains('*') {
+        return Err(bad("invalid route wildcard"));
+    }
     validate_path_prefix(path)?;
     if path == "/api" || path.starts_with("/api/") {
         return Err(bad("plugin routes may not overlap the /api namespace"));
