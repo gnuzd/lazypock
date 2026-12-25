@@ -120,6 +120,9 @@ All configuration is environment variables, with `.env` loaded when present.
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
 | `LAZYPOCK_TRUSTED_PROXIES` | (empty) | Comma-separated proxies whose `X-Forwarded-For`/`-Proto` are believed, as addresses or CIDRs |
 | `LAZYPOCK_DEV_LOG_AUTH_MAIL` | `false` | Log the body of auth mail (tokens included) instead of withholding it when SMTP is off |
+| `LAZYPOCK_PLUGIN_KEYS` | (empty) | Comma-separated base64-encoded 32-byte Ed25519 public keys trusted to sign plugin bundles |
+| `LAZYPOCK_PLUGIN_KEY` | (empty) | Base64-encoded 32-byte key that encrypts plugin secrets at rest; without it, secret storage is unavailable |
+| `LAZYPOCK_ALLOW_UNSIGNED_PLUGINS` | `false` | Set to `1` only for local development: accepts unsigned plugin bundles and logs a warning |
 | `LAZYPOCK_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`, `error` |
 | `LAZYPOCK_LOG_FORMAT` | `text` | `text` or `json` |
 

@@ -129,6 +129,7 @@ A project has one settings page with these tabs:
 | Import / Export | Download a backup zip; import one, optionally deleting what the archive does not mention |
 | Cron | Scheduled SQL or HTTP jobs, their last status, and the next runs |
 | System | The tables the server keeps for itself (`_settings`, `_files`, `_otps`, …), their columns and row counts — read-only, for when a number looks wrong |
+| Plugins | Install a plugin bundle (or manifest + wasm + optional signature), enable, pause or delete plugins, and edit their scoped settings and secrets. Installed plugins start disabled. See [Plugins](/plugins/) |
 | SQL console | Not built yet |
 
 ## Notes

@@ -76,6 +76,23 @@ Studio's **Settings → Plugins** tab installs a `bundle.json`, or a manifest +
 wasm + optional signature, and lets you enable, pause or delete plugins and
 edit scoped settings and encrypted secrets. Installed bundles start disabled.
 
+### Test an unsigned plugin in Studio (local development)
+
+1. Build the plugin's wasm component into `plugin.wasm` next to its `manifest.toml`.
+2. Start Lazypock with `LAZYPOCK_ALLOW_UNSIGNED_PLUGINS=1` (for example in `.env`).
+   Without it the server rejects unsigned installs; set `LAZYPOCK_PLUGIN_KEY` too if the
+   plugin needs secrets.
+3. Run Studio, connect it to the server, and open **Settings → Plugins**.
+4. Under **Install bundle**, leave **Plugin bundle** empty and choose `manifest.toml` and
+   `plugin.wasm` (leave the signature file empty). Click **Install**.
+5. Select the installed plugin, click **Enable**, then fill in its settings and secrets in
+   **Plugin state**.
+6. Open the plugin's public routes on the Lazypock HTTP port (for example
+   `http://127.0.0.1:8000/`).
+
+For a signed install, run `lazypock-plugin keygen` and add the public key to
+`LAZYPOCK_PLUGIN_KEYS`, then `lazypock-plugin pack` and upload `bundle.json` instead.
+
 Build the CLI once with `cargo build -p lazypock-plugins --bin lazypock-plugin`
 or use `cargo run -p lazypock-plugins --bin lazypock-plugin -- ...`:
 
