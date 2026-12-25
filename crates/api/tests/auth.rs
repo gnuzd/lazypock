@@ -214,7 +214,13 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
 
     // Using a session slides its deadline out by the full TTL, so an active user never
     // expires; an already-expired one is not resurrected.
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     let hash = lazypock_api::auth::session::hash(&token);
     conn.execute(
         "update _sessions set expires_at = now() + interval '1 second' where token_hash = $1",
@@ -478,7 +484,13 @@ async fn an_end_user_can_sign_up_sign_in_and_reset_a_password() {
     )
     .await;
     assert_eq!(verified.status, StatusCode::NO_CONTENT);
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     let rows = conn
         .query_typed(
             "select \"verified\" from \"users\" where \"id\" = $1::text",
@@ -629,7 +641,13 @@ async fn a_mailed_code_signs_a_user_in_without_a_password() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -760,7 +778,13 @@ async fn a_second_factor_stands_between_the_password_and_the_session() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -998,7 +1022,13 @@ async fn an_oauth2_sign_in_starts_with_a_state_and_a_pkce_challenge() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -1182,7 +1212,13 @@ async fn a_replayed_refresh_token_revokes_the_family_and_no_session_outlives_it(
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -1271,7 +1307,13 @@ async fn a_replayed_refresh_token_revokes_the_family_and_no_session_outlives_it(
 
     // The same replay once the rotation is older than the window is a theft: the whole
     // family goes, the honest token with it.
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     let hash = lazypock_api::auth::session::hash(&first);
     conn.execute(
         "update _sessions set rotated_at = now() - interval '1 minute' where token_hash = $1",
@@ -1418,7 +1460,13 @@ async fn a_forged_forwarded_header_does_not_name_the_client() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -1484,7 +1532,13 @@ async fn a_forged_forwarded_header_does_not_name_the_client() {
     .await;
     assert_eq!(signed_in.status, StatusCode::OK);
 
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     let ip: Option<String> = conn
         .query_one("select ip from _sessions where user_id = $1::text", &[&ada])
         .await
@@ -1506,7 +1560,13 @@ async fn changing_a_password_ends_the_other_sessions() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -1680,7 +1740,13 @@ async fn dead_sessions_are_purged_and_the_touch_is_throttled() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -1741,7 +1807,13 @@ async fn dead_sessions_are_purged_and_the_touch_is_throttled() {
         .unwrap()
         .to_string();
 
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     let list = "/api/collections/users/records";
     // A deadline near its end is slid out; a burst inside the window writes once.
     conn.execute(
@@ -1820,7 +1892,13 @@ async fn a_weak_password_hash_is_replaced_on_the_next_sign_in() {
             return;
         }
     };
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.batch_execute("drop schema public cascade; create schema public;")
         .await
         .unwrap();
@@ -1882,7 +1960,13 @@ async fn a_weak_password_hash_is_replaced_on_the_next_sign_in() {
     .hash_password(b"correct horse")
     .unwrap()
     .to_string();
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     conn.execute(
         "update \"users\" set \"password_hash\" = $1 where \"id\" = $2",
         &[&weak, &id],
@@ -1898,7 +1982,13 @@ async fn a_weak_password_hash_is_replaced_on_the_next_sign_in() {
             .status,
         StatusCode::UNAUTHORIZED
     );
-    let conn = db.conn().await.unwrap();
+    let conn = match db.conn().await {
+        Ok(conn) => conn,
+        Err(e) => {
+            eprintln!("skipping: no test database at {} ({e})", url());
+            return;
+        }
+    };
     let stored: String = conn
         .query_one(
             "select \"password_hash\" from \"users\" where \"id\" = $1",

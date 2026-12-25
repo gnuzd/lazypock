@@ -186,5 +186,10 @@ async fn run_crons(state: AppState) {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "could not run the due cron jobs"),
         }
+        match state.plugins.run_due_crons().await {
+            Ok(ran) if ran > 0 => tracing::info!(ran, "plugin cron jobs fired"),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "could not run plugin cron jobs"),
+        }
     }
 }

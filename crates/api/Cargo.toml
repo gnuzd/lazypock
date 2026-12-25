@@ -13,6 +13,8 @@ lazypock-core = { workspace = true }
 lazypock-db = { workspace = true }
 lazypock-files = { workspace = true }
 lazypock-hooks = { workspace = true }
+lazypock-plugins = { path = "../plugins" }
+base64 = "0.22"
 axum = { workspace = true, features = ["multipart"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

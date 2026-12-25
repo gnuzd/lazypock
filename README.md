@@ -40,6 +40,10 @@ SvelteKit) talks to the same server over gRPC for administration.
   editor, file browser, hooks editor, server logs. Device auth uses Ed25519 keys,
   nonces and short-lived sessions.
 - **Migrations at startup** — numbered SQL files in `migrations/`, applied once.
+- **Plugins** — signed WebAssembly components with capability-scoped settings,
+  encrypted secrets, KV storage, network allowlists, record hooks, crons and
+  dynamic public/authenticated/admin routes. Installed and managed from Studio's
+  **Settings → Plugins** tab; see the Plugins docs.
 
 Not implemented yet: view collections, email change, a browser-based admin UI.
 
@@ -107,6 +111,9 @@ Read from the environment, with `.env` loaded if present.
 | `LAZYPOCK_ALLOWED_ORIGINS` | `http://localhost:1420,http://localhost:5173` | Comma-separated browser origins allowed to call the API |
 | `LAZYPOCK_TRUSTED_PROXIES` | (empty) | Comma-separated proxies whose `X-Forwarded-For`/`-Proto` are believed, as addresses or CIDRs |
 | `LAZYPOCK_DEV_LOG_AUTH_MAIL` | `false` | Log the body of auth mail (tokens included) instead of withholding it when SMTP is off |
+| `LAZYPOCK_PLUGIN_KEYS` | (empty) | Comma-separated base64 32-byte Ed25519 public keys that may sign plugin bundles |
+| `LAZYPOCK_PLUGIN_KEY` | (empty) | Base64 32-byte key encrypting plugin secrets at rest |
+| `LAZYPOCK_ALLOW_UNSIGNED_PLUGINS` | `false` | `1` accepts unsigned plugin bundles for local development only |
 
 Outgoing auth mail (SMTP host, port, credentials, sender) is configured in Studio under
 Server > Mail and stored in the database. With SMTP off nothing is sent and the token is

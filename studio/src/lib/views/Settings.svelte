@@ -18,6 +18,7 @@
   import ApiKeys from "$lib/components/ApiKeys.svelte";
   import Backup from "$lib/components/Backup.svelte";
   import Cron from "$lib/components/Cron.svelte";
+  import Plugins from "$lib/components/Plugins.svelte";
   import RuleField from "$lib/components/RuleField.svelte";
   import SettingRow from "$lib/components/SettingRow.svelte";
   import SettingsCard from "$lib/components/SettingsCard.svelte";
@@ -42,6 +43,7 @@
     | "keys"
     | "backup"
     | "cron"
+    | "plugins"
     | "sql";
 
   const SERVER_TABS: readonly [ServerTab, string][] = [
@@ -52,6 +54,7 @@
     ["keys", "API keys"],
     ["backup", "Import / Export"],
     ["cron", "Cron"],
+    ["plugins", "Plugins"],
     ["system", "System"],
     ["sql", "SQL console"],
   ];
@@ -816,6 +819,8 @@
           <Backup />
         {:else if serverTab === "cron"}
           <Cron />
+        {:else if serverTab === "plugins"}
+          <Plugins />
         {:else if serverTab === "sql"}
           <SqlConsole />
         {/if}

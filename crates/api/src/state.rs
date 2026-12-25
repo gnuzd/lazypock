@@ -8,6 +8,7 @@ use crate::auth::limit::Limits;
 use crate::cors::Cors;
 use crate::device::Auth;
 use crate::hooks::Hooks;
+use crate::plugins::PluginManager;
 use crate::realtime::Realtime;
 
 #[derive(Debug, Clone)]
@@ -29,12 +30,15 @@ pub struct AppState {
     pub hooks: Hooks,
     /// Rows the API records, for the Studio's live log view.
     pub log_feed: tokio::sync::broadcast::Sender<lazypock_db::logs::LogRow>,
+    /// Sandboxed plugins and their admin/dynamic routes.
+    pub plugins: PluginManager,
 }
 
 impl AppState {
     pub fn new(config: Config, auth: Auth, db: Db, schemas: SchemaStore) -> Self {
         let files = Files::new(&config.files_dir);
         crate::forward::install(config.auth.trusted_proxies.clone());
+        let plugins = PluginManager::new(db.clone());
         AppState {
             config: Arc::new(config),
             auth: Arc::new(auth),
@@ -46,6 +50,7 @@ impl AppState {
             cors: Cors::default(),
             hooks: Hooks::default(),
             log_feed: tokio::sync::broadcast::channel(256).0,
+            plugins,
         }
     }
 }

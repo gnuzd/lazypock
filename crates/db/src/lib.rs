@@ -13,6 +13,7 @@ pub mod mfa;
 pub mod migrate;
 pub mod oauth;
 pub mod params;
+pub mod plugins;
 pub mod pool;
 pub mod records;
 pub mod rls;

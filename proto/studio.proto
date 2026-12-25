@@ -64,6 +64,15 @@ service Studio {
   rpc RunCron(RunCronRequest) returns (CronJob);
   rpc PreviewCron(PreviewCronRequest) returns (PreviewCronReply);
 
+  rpc ListPlugins(ListPluginsRequest) returns (ListPluginsReply);
+  rpc InstallPlugin(InstallPluginRequest) returns (PluginItem);
+  rpc SetPluginEnabled(SetPluginEnabledRequest) returns (PluginItem);
+  rpc DeletePlugin(DeletePluginRequest) returns (DeletePluginReply);
+  rpc GetPluginSetting(GetPluginSettingRequest) returns (PluginSettingReply);
+  rpc SetPluginSetting(SetPluginSettingRequest) returns (PluginSettingReply);
+  rpc SetPluginSecret(SetPluginSecretRequest) returns (PluginSecretReply);
+  rpc DeletePluginSecret(DeletePluginSecretRequest) returns (PluginSecretReply);
+
   rpc ExportBackup(ExportBackupRequest) returns (stream BackupChunk);
   // The inverse: chunks in, one report out.
   rpc ImportBackup(stream ImportChunk) returns (ImportResult);
@@ -674,4 +683,77 @@ message PreviewCronRequest {
 message PreviewCronReply {
   /// RFC 3339, UTC; the next five occurrences.
   repeated string runs = 1;
+}
+
+/// A sandboxed plugin installed in this project's database.
+message PluginItem {
+  string id = 1;
+  string name = 2;
+  string version = 3;
+  uint32 api = 4;
+  string sha256 = 5;
+  bool enabled = 6;
+  /// The verified manifest TOML, for showing routes/hooks/crons/permissions.
+  string manifest = 7;
+}
+
+message ListPluginsRequest {}
+
+message ListPluginsReply {
+  repeated PluginItem items = 1;
+}
+
+message InstallPluginRequest {
+  string manifest = 1;
+  bytes wasm = 2;
+  bytes signature = 3;
+}
+
+message SetPluginEnabledRequest {
+  string id = 1;
+  bool enabled = 2;
+}
+
+message DeletePluginRequest {
+  string id = 1;
+}
+
+message DeletePluginReply {
+  bool deleted = 1;
+}
+
+message GetPluginSettingRequest {
+  string id = 1;
+  string key = 2;
+}
+
+message SetPluginSettingRequest {
+  string id = 1;
+  string key = 2;
+  string value = 3;
+}
+
+message PluginSettingReply {
+  string id = 1;
+  string key = 2;
+  /// Empty when the key is unset; `has_value` distinguishes empty value.
+  string value = 3;
+  bool has_value = 4;
+}
+
+message SetPluginSecretRequest {
+  string id = 1;
+  string key = 2;
+  string value = 3;
+}
+
+message DeletePluginSecretRequest {
+  string id = 1;
+  string key = 2;
+}
+
+message PluginSecretReply {
+  string id = 1;
+  string key = 2;
+  bool configured = 3;
 }
