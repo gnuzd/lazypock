@@ -12,6 +12,7 @@ use lazypock_core::Error;
 use lazypock_core::id::new_id;
 use lazypock_db::api_keys;
 use lazypock_db::logs;
+use lazypock_db::plugins as plugin_store;
 use lazypock_db::records::ListParams;
 use lazypock_db::settings;
 use lazypock_db::{
@@ -173,6 +174,18 @@ fn storage_from_pb(setting: pb::StorageSetting) -> Result<storage::StorageConfig
         force_path_style: setting.force_path_style,
         presign_ttl: setting.presign_ttl,
     })
+}
+
+fn plugin_to_pb(plugin: &plugin_store::PluginSummary) -> pb::PluginItem {
+    pb::PluginItem {
+        id: plugin.id.clone(),
+        name: plugin.name.clone(),
+        version: plugin.version.clone(),
+        api: plugin.api.max(0) as u32,
+        sha256: plugin.sha256.clone(),
+        enabled: plugin.enabled,
+        manifest: plugin.manifest.clone(),
+    }
 }
 
 fn cron_to_pb(job: &lazypock_db::crons::Cron) -> pb::CronJob {
@@ -1287,6 +1300,178 @@ impl Studio for StudioSvc {
                 .await
                 .map_err(map_err)?;
             Ok(Response::new(pb::RevokeApiKeyReply { revoked }))
+        }
+        .await
+    }
+
+    async fn list_plugins(
+        &self,
+        request: Request<pb::ListPluginsRequest>,
+    ) -> Result<Response<pb::ListPluginsReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let plugins = plugin_store::list_plugins(&self.state.db)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::ListPluginsReply {
+                items: plugins.iter().map(plugin_to_pb).collect(),
+            }))
+        }
+        .await
+    }
+
+    async fn install_plugin(
+        &self,
+        request: Request<pb::InstallPluginRequest>,
+    ) -> Result<Response<pb::PluginItem>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            let signature = if request.signature.is_empty() {
+                None
+            } else {
+                Some(request.signature)
+            };
+            let manifest = self
+                .state
+                .plugins
+                .install(request.manifest, request.wasm, signature)
+                .await
+                .map_err(map_err)?;
+            let summary = plugin_store::list_plugins(&self.state.db)
+                .await
+                .map_err(map_err)?
+                .into_iter()
+                .find(|item| item.id == manifest.id)
+                .ok_or_else(|| Status::internal("installed plugin is missing"))?;
+            Ok(Response::new(plugin_to_pb(&summary)))
+        }
+        .await
+    }
+
+    async fn set_plugin_enabled(
+        &self,
+        request: Request<pb::SetPluginEnabledRequest>,
+    ) -> Result<Response<pb::PluginItem>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            self.state
+                .plugins
+                .set_enabled(&request.id, request.enabled)
+                .await
+                .map_err(map_err)?;
+            let summary = plugin_store::list_plugins(&self.state.db)
+                .await
+                .map_err(map_err)?
+                .into_iter()
+                .find(|item| item.id == request.id)
+                .ok_or_else(|| Status::not_found(format!("plugin {}", request.id)))?;
+            Ok(Response::new(plugin_to_pb(&summary)))
+        }
+        .await
+    }
+
+    async fn delete_plugin(
+        &self,
+        request: Request<pb::DeletePluginRequest>,
+    ) -> Result<Response<pb::DeletePluginReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let id = request.into_inner().id;
+            self.state.plugins.delete(&id).await.map_err(map_err)?;
+            Ok(Response::new(pb::DeletePluginReply { deleted: true }))
+        }
+        .await
+    }
+
+    async fn get_plugin_setting(
+        &self,
+        request: Request<pb::GetPluginSettingRequest>,
+    ) -> Result<Response<pb::PluginSettingReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            if plugin_store::get_plugin(&self.state.db, &request.id)
+                .await
+                .map_err(map_err)?
+                .is_none()
+            {
+                return Err(Status::not_found(format!("plugin {}", request.id)));
+            }
+            let value = plugin_store::setting_get(&self.state.db, &request.id, &request.key)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::PluginSettingReply {
+                id: request.id,
+                key: request.key,
+                has_value: value.is_some(),
+                value: value.unwrap_or_default(),
+            }))
+        }
+        .await
+    }
+
+    async fn set_plugin_setting(
+        &self,
+        request: Request<pb::SetPluginSettingRequest>,
+    ) -> Result<Response<pb::PluginSettingReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            self.state
+                .plugins
+                .set_setting(&request.id, &request.key, &request.value)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::PluginSettingReply {
+                id: request.id,
+                key: request.key,
+                value: request.value,
+                has_value: true,
+            }))
+        }
+        .await
+    }
+
+    async fn set_plugin_secret(
+        &self,
+        request: Request<pb::SetPluginSecretRequest>,
+    ) -> Result<Response<pb::PluginSecretReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            self.state
+                .plugins
+                .set_secret(&request.id, &request.key, &request.value)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::PluginSecretReply {
+                id: request.id,
+                key: request.key,
+                configured: true,
+            }))
+        }
+        .await
+    }
+
+    async fn delete_plugin_secret(
+        &self,
+        request: Request<pb::DeletePluginSecretRequest>,
+    ) -> Result<Response<pb::PluginSecretReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let request = request.into_inner();
+            self.state
+                .plugins
+                .delete_secret(&request.id, &request.key)
+                .await
+                .map_err(map_err)?;
+            Ok(Response::new(pb::PluginSecretReply {
+                id: request.id,
+                key: request.key,
+                configured: false,
+            }))
         }
         .await
     }

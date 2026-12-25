@@ -6,6 +6,7 @@
 //! before guest code runs.
 
 use std::collections::HashMap;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,12 +17,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
 use axum::{Json, Router};
 use base64::Engine as _;
+use chrono::Utc;
+use croner::Cron as Croner;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use lazypock_core::{Error, Result};
 use lazypock_db::plugins as store;
 use lazypock_db::plugins::{NewPlugin, PluginRecord, PluginSummary};
+use lazypock_db::{Collection, RequestContext};
 use lazypock_plugins::{
     DbPluginBackend, HttpResponse, PluginBundle, PluginHostBackend, PluginManifest, PluginRuntime,
     RouteAuth, SandboxConfig, SecretCipher, TrustedKeys,
@@ -53,6 +57,7 @@ pub struct PluginManager {
     allow_unsigned: bool,
     sandbox: SandboxConfig,
     cache: Arc<Mutex<PluginCache>>,
+    cron_next: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl PluginManager {
@@ -107,6 +112,7 @@ impl PluginManager {
             allow_unsigned,
             sandbox,
             cache: Arc::new(Mutex::new(HashMap::new())),
+            cron_next: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -281,6 +287,155 @@ impl PluginManager {
         store::secret_delete(&self.db, id, key).await
     }
 
+    /// Run every enabled plugin hook that claims `event` for `collection`.
+    /// Plugins run in id order; a throwing plugin refuses the write.
+    pub async fn before_record(
+        &self,
+        event: &str,
+        collection: &Collection,
+        ctx: &RequestContext,
+        record: &mut Value,
+    ) -> Result<()> {
+        let summaries = store::list_plugins(&self.db).await?;
+        for summary in summaries.into_iter().filter(|p| p.enabled) {
+            let Ok(manifest) = PluginManifest::parse(&summary.manifest) else {
+                continue;
+            };
+            let matches = manifest.hooks.iter().any(|hook| {
+                hook.event.as_str() == event
+                    && (hook.collection == collection.name.as_str() || hook.collection == "*")
+            });
+            if !matches {
+                continue;
+            }
+            let Some(record_row) = store::get_plugin(&self.db, &summary.id).await? else {
+                continue;
+            };
+            if !record_row.enabled {
+                continue;
+            }
+            let payload = serde_json::to_vec(&json!({
+                "event": event,
+                "collection": collection.name,
+                "record": record,
+                "auth": crate::hooks::auth(ctx),
+            }))
+            .map_err(|e| Error::Internal(format!("plugin hook payload: {e}")))?;
+            let output = self
+                .run_hook(record_row, event, collection.name.as_str(), payload)
+                .await?;
+            if output.is_empty() {
+                continue;
+            }
+            let rewritten: Value = serde_json::from_slice(&output).map_err(|e| {
+                Error::Validation(format!("plugin hook returned invalid JSON: {e}"))
+            })?;
+            if event == "record.delete" || rewritten.is_null() {
+                continue;
+            }
+            if !rewritten.is_object() {
+                return Err(Error::Validation(
+                    "plugin hook must return a JSON object or null".into(),
+                ));
+            }
+            *record = rewritten;
+        }
+        Ok(())
+    }
+
+    async fn run_hook(
+        &self,
+        record: PluginRecord,
+        event: &str,
+        collection: &str,
+        payload: Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        let me = self.clone();
+        let handle = tokio::runtime::Handle::current();
+        let event = event.to_string();
+        let collection = collection.to_string();
+        let max_response = self.sandbox.max_http_response_bytes;
+        tokio::task::spawn_blocking(move || {
+            let backend: Arc<dyn PluginHostBackend> = Arc::new(DbPluginBackend::new(
+                me.db.clone(),
+                handle,
+                me.cipher.clone(),
+                max_response,
+                PLUGIN_HTTP_TIMEOUT,
+            ));
+            let plugin = me.cached(&record)?;
+            me.runtime
+                .invoke_hook(&plugin, &event, &collection, payload, backend)
+        })
+        .await
+        .map_err(|e| Error::Internal(format!("plugin hook task failed: {e}")))?
+    }
+
+    /// Fire plugin cron jobs whose manifest schedule is due. The next-run clock
+    /// is in memory and keyed by bundle hash, so replacing a bundle reschedules.
+    pub async fn run_due_crons(&self) -> Result<usize> {
+        let summaries = store::list_plugins(&self.db).await?;
+        let now = Utc::now().timestamp();
+        let mut due = Vec::new();
+        {
+            let mut clocks = self.cron_next.lock().unwrap_or_else(|e| e.into_inner());
+            for summary in summaries.into_iter().filter(|p| p.enabled) {
+                let Ok(manifest) = PluginManifest::parse(&summary.manifest) else {
+                    continue;
+                };
+                for cron in manifest.crons {
+                    let key = format!("{}:{}:{}", summary.id, summary.sha256, cron.name);
+                    let next = *clocks
+                        .entry(key.clone())
+                        .or_insert_with(|| next_cron_ts(&cron.schedule).unwrap_or(i64::MAX));
+                    if now >= next {
+                        let next_ts = next_cron_ts(&cron.schedule).unwrap_or(i64::MAX);
+                        clocks.insert(key, next_ts);
+                        due.push((summary.id.clone(), cron.name));
+                    }
+                }
+            }
+        }
+        let mut ran = 0;
+        for (id, name) in due {
+            let Some(record) = store::get_plugin(&self.db, &id).await? else {
+                continue;
+            };
+            if !record.enabled {
+                continue;
+            }
+            match self.run_cron(record, name.clone()).await {
+                Ok(()) => {
+                    ran += 1;
+                    tracing::info!(plugin = %id, cron = %name, "plugin cron ran");
+                }
+                Err(error) => {
+                    tracing::warn!(plugin = %id, cron = %name, %error, "plugin cron failed");
+                }
+            }
+        }
+        Ok(ran)
+    }
+
+    async fn run_cron(&self, record: PluginRecord, name: String) -> Result<()> {
+        let me = self.clone();
+        let handle = tokio::runtime::Handle::current();
+        let max_response = self.sandbox.max_http_response_bytes;
+        tokio::task::spawn_blocking(move || {
+            let backend: Arc<dyn PluginHostBackend> = Arc::new(DbPluginBackend::new(
+                me.db.clone(),
+                handle,
+                me.cipher.clone(),
+                max_response,
+                PLUGIN_HTTP_TIMEOUT,
+            ));
+            let plugin = me.cached(&record)?;
+            me.runtime.invoke_cron(&plugin, &name, backend)
+        })
+        .await
+        .map_err(|e| Error::Internal(format!("plugin cron task failed: {e}")))?
+    }
+
     pub async fn invoke(
         &self,
         id: &str,
@@ -328,6 +483,13 @@ pub fn config(r: Router<AppState>) -> Router<AppState> {
             put(put_secret).delete(delete_secret),
         )
         .layer(DefaultBodyLimit::max(PLUGIN_INSTALL_BODY_LIMIT))
+}
+
+fn next_cron_ts(schedule: &str) -> Option<i64> {
+    let cron = Croner::from_str(schedule.trim()).ok()?;
+    cron.find_next_occurrence(&Utc::now(), false)
+        .ok()
+        .map(|time| time.timestamp())
 }
 
 fn validate_key(key: &str) -> Result<()> {

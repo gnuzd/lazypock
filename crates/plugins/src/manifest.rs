@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::path::{Component, Path};
+use std::str::FromStr;
 
 use serde::Deserialize;
 
@@ -119,6 +120,16 @@ pub enum HookEvent {
     RecordDelete,
 }
 
+impl HookEvent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HookEvent::RecordCreate => "record.create",
+            HookEvent::RecordUpdate => "record.update",
+            HookEvent::RecordDelete => "record.delete",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cron {
@@ -211,7 +222,10 @@ impl PluginManifest {
         let mut seen_crons = HashSet::new();
         for cron in &self.crons {
             validate_slug(&cron.name, "cron name", 64)?;
-            if cron.schedule.trim().is_empty() || cron.schedule.len() > 128 {
+            if cron.schedule.trim().is_empty()
+                || cron.schedule.len() > 128
+                || croner::Cron::from_str(cron.schedule.trim()).is_err()
+            {
                 return Err(bad("invalid cron schedule"));
             }
             if !seen_crons.insert(cron.name.clone()) {
@@ -371,6 +385,12 @@ entry = "plugin.wasm"
         assert!(!m.can_use_kv());
         assert!(!m.can_use_secrets());
         assert!(m.network_rules().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_cron_schedule() {
+        let text = b"id = \"demo\"\nname = \"Demo\"\nversion = \"1.0.0\"\napi = 1\nentry = \"plugin.wasm\"\n[[crons]]\nname = \"bad\"\nschedule = \"not a cron\"\n";
+        assert!(PluginManifest::parse(std::str::from_utf8(text).unwrap()).is_err());
     }
 
     #[test]

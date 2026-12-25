@@ -282,6 +282,10 @@ async fn create(
     let extra = extra(hash.as_deref());
     let ctx = caller.context_with_connection_id(&connection_id);
     state.hooks.before_create(&schema, &ctx, &mut body).await?;
+    state
+        .plugins
+        .before_record("record.create", &schema, &ctx, &mut body)
+        .await?;
     let record = records::create_as(&state.db, &schema, &ctx, &body, &extra).await?;
     Ok(ok(record))
 }
@@ -349,6 +353,10 @@ async fn update(
     let extra = extra(hash.as_deref());
     let ctx = caller.context_with_connection_id(&connection_id);
     state.hooks.before_update(&schema, &ctx, &mut body).await?;
+    state
+        .plugins
+        .before_record("record.update", &schema, &ctx, &mut body)
+        .await?;
     let Some(record) = records::update_as(&state.db, &schema, &ctx, &id, &body, &extra).await?
     else {
         return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
@@ -377,6 +385,11 @@ async fn remove(
     let connection_id = crate::extract::connection_id(&headers).unwrap_or_default();
     let ctx = caller.context_with_connection_id(&connection_id);
     state.hooks.before_delete(&schema, &ctx, &id).await?;
+    let mut deleted = json!({ "id": id });
+    state
+        .plugins
+        .before_record("record.delete", &schema, &ctx, &mut deleted)
+        .await?;
     if !records::delete_as(&state.db, &schema, &ctx, &id).await? {
         return Err(Error::NotFound(format!("record {id:?} does not exist")).into());
     }

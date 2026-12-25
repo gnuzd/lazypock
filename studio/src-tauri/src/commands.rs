@@ -1241,6 +1241,195 @@ pub async fn run_cron(
     Ok(cron_job(reply))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginItem {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub api: u32,
+    pub sha256: String,
+    pub enabled: bool,
+    pub manifest: String,
+}
+
+fn plugin_item(item: pb::PluginItem) -> PluginItem {
+    PluginItem {
+        id: item.id,
+        name: item.name,
+        version: item.version,
+        api: item.api,
+        sha256: item.sha256,
+        enabled: item.enabled,
+        manifest: item.manifest,
+    }
+}
+
+#[tauri::command]
+pub async fn list_plugins(
+    client: State<'_, Client>,
+    url: String,
+) -> Result<Vec<PluginItem>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::ListPluginsRequest {});
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .list_plugins(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.items.into_iter().map(plugin_item).collect())
+}
+
+#[tauri::command]
+pub async fn install_plugin(
+    client: State<'_, Client>,
+    url: String,
+    manifest: String,
+    wasm: String,
+    signature: String,
+) -> Result<PluginItem, String> {
+    use base64::Engine;
+    let wasm = base64::engine::general_purpose::STANDARD
+        .decode(wasm)
+        .map_err(|e| format!("The plugin wasm is not valid base64: {e}"))?;
+    let signature = if signature.trim().is_empty() {
+        Vec::new()
+    } else {
+        base64::engine::general_purpose::STANDARD
+            .decode(signature.trim())
+            .map_err(|e| format!("The plugin signature is not valid base64: {e}"))?
+    };
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::InstallPluginRequest {
+        manifest,
+        wasm,
+        signature,
+    });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .install_plugin(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(plugin_item(reply))
+}
+
+#[tauri::command]
+pub async fn set_plugin_enabled(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+    enabled: bool,
+) -> Result<PluginItem, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetPluginEnabledRequest { id, enabled });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_plugin_enabled(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(plugin_item(reply))
+}
+
+#[tauri::command]
+pub async fn delete_plugin(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::DeletePluginRequest { id });
+    attach(&mut request, &token)?;
+    grpc.delete_plugin(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn get_plugin_setting(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+    key: String,
+) -> Result<Option<String>, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::GetPluginSettingRequest { id, key });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .get_plugin_setting(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.has_value.then_some(reply.value))
+}
+
+#[tauri::command]
+pub async fn set_plugin_setting(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+    key: String,
+    value: String,
+) -> Result<String, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetPluginSettingRequest { id, key, value });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_plugin_setting(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.value)
+}
+
+#[tauri::command]
+pub async fn set_plugin_secret(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+    key: String,
+    value: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::SetPluginSecretRequest { id, key, value });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .set_plugin_secret(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.configured)
+}
+
+#[tauri::command]
+pub async fn delete_plugin_secret(
+    client: State<'_, Client>,
+    url: String,
+    id: String,
+    key: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::DeletePluginSecretRequest { id, key });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .delete_plugin_secret(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.configured)
+}
+
 #[tauri::command]
 pub async fn preview_cron(
     client: State<'_, Client>,

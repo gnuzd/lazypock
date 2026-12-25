@@ -8,12 +8,6 @@ enabled by an admin. They run in a sandbox with explicit permissions: no
 filesystem, no WASI, no database credentials and no network unless the manifest
 allows it.
 
-:::caution
-Plugin record hooks and cron entries are parsed and validated but are not
-dispatched yet. Current builds dispatch dynamic routes and expose the host
-capabilities below.
-:::
-
 ## Manifest
 
 ```toml
@@ -44,14 +38,65 @@ auth = "public" # public | authenticated | admin
 method = "GET"
 path = "/payments/status"
 auth = "authenticated"
+
+[[hooks]]
+event = "record.create" # record.create | record.update | record.delete
+collection = "orders"
+
+[[crons]]
+name = "reconcile"
+schedule = "*/5 * * * *"
 ```
 
 Unknown fields, wildcard hosts, private hosts, duplicate routes, paths under
 `/api` and unsafe entry paths are rejected before installation. The WIT
-interface is in `crates/plugins/wit/plugin.wit`; the world exports `init` and
-`handle-route`. Guests must import only the plugin host interface — WASI imports
-are not linked. See `crates/plugins/tests/fixtures/guest` for a minimal guest
-built without WASI.
+interface is in `crates/plugins/wit/plugin.wit`; the world exports `init`,
+`handle-route`, `handle-hook` and `handle-cron`. Guests must import only the
+plugin host interface — WASI imports are not linked. See
+`crates/plugins/tests/fixtures/guest` for a minimal guest built without WASI.
+
+## Hooks and crons
+
+Enabled plugins run in id order on writes. A hook manifest entry matches its
+event and collection (`"*"` matches any collection). The guest receives JSON
+`{"event","collection","record","auth"}`; returning an empty body or `null`
+keeps the record, returning a JSON object replaces it, and returning an error
+refuses the write. Delete hooks receive `{"id": ...}` and cannot rewrite the
+delete.
+
+Plugin crons use 5-field cron expressions in UTC. The server checks due jobs on
+its normal 20-second cron ticker; the next-run clock is in memory, keyed by the
+bundle hash, so a restart or bundle replacement reschedules the first run for
+the next occurrence. A failing cron is logged and retried on the next
+occurrence.
+
+## Studio and CLI
+
+Studio's **Settings → Plugins** tab installs a `bundle.json`, or a manifest +
+wasm + optional signature, and lets you enable, pause or delete plugins and
+edit scoped settings and encrypted secrets. Installed bundles start disabled.
+
+Build the CLI once with `cargo build -p lazypock-plugins --bin lazypock-plugin`
+or use `cargo run -p lazypock-plugins --bin lazypock-plugin -- ...`:
+
+```sh
+# 1. Scaffold a guest crate and manifest
+lazypock-plugin new --id demo --name Demo --out demo
+
+# 2. Build the component
+cd demo
+rustup target add wasm32-wasip2
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/plugin_demo.wasm plugin.wasm
+cd ..
+
+# 3. Generate a keypair; put the public key in LAZYPOCK_PLUGIN_KEYS on the server
+lazypock-plugin keygen
+
+# 4. Sign and pack one bundle.json for Studio
+lazypock-plugin pack --manifest demo/manifest.toml --wasm demo/plugin.wasm \
+  --key "$LAZYPOCK_PLUGIN_SIGNING_KEY" --out demo/bundle.json
+```
 
 ## Bundle signing
 

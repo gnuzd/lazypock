@@ -190,6 +190,55 @@ impl PluginRuntime {
             .map_err(|e| Error::Validation(format!("plugin init failed: {e}")))
     }
 
+    pub fn invoke_hook(
+        &self,
+        plugin: &CompiledPlugin,
+        event: &str,
+        collection: &str,
+        payload: Vec<u8>,
+        backend: Arc<dyn PluginHostBackend>,
+    ) -> Result<Vec<u8>> {
+        if payload.len() > 1024 * 1024 {
+            return Err(Error::Validation(
+                "plugin hook payload exceeds sandbox limit".into(),
+            ));
+        }
+        let _permit = self
+            .semaphore
+            .try_acquire()
+            .map_err(|_| Error::Validation("plugin concurrency limit reached".into()))?;
+        let mut store = self.store(plugin, backend)?;
+        let bindings = self.instantiate(&mut store, plugin)?;
+        let response = bindings
+            .call_handle_hook(&mut store, event, collection, &payload)
+            .map_err(|e| Error::Validation(format!("plugin hook trapped: {e}")))?
+            .map_err(|e| Error::Validation(format!("plugin hook failed: {e}")))?;
+        if response.len() > self.config.max_http_response_bytes {
+            return Err(Error::Validation(
+                "plugin hook response exceeds sandbox limit".into(),
+            ));
+        }
+        Ok(response)
+    }
+
+    pub fn invoke_cron(
+        &self,
+        plugin: &CompiledPlugin,
+        name: &str,
+        backend: Arc<dyn PluginHostBackend>,
+    ) -> Result<()> {
+        let _permit = self
+            .semaphore
+            .try_acquire()
+            .map_err(|_| Error::Validation("plugin concurrency limit reached".into()))?;
+        let mut store = self.store(plugin, backend)?;
+        let bindings = self.instantiate(&mut store, plugin)?;
+        bindings
+            .call_handle_cron(&mut store, name)
+            .map_err(|e| Error::Validation(format!("plugin cron trapped: {e}")))?
+            .map_err(|e| Error::Validation(format!("plugin cron failed: {e}")))
+    }
+
     pub fn invoke_route(
         &self,
         plugin: &CompiledPlugin,
@@ -357,5 +406,19 @@ mod tests {
             .unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(response.body, b"GET /ping?x=1");
+        let payload = br#"{"event":"record.create","collection":"posts","record":{"title":"hi"}}"#;
+        let hooked = runtime
+            .invoke_hook(
+                &plugin,
+                "record.create",
+                "posts",
+                payload.to_vec(),
+                Arc::new(NoopBackend),
+            )
+            .unwrap();
+        assert_eq!(hooked, payload);
+        runtime
+            .invoke_cron(&plugin, "heartbeat", Arc::new(NoopBackend))
+            .unwrap();
     }
 }

@@ -216,6 +216,17 @@ export type ApiKey = {
 };
 
 /** One scheduled job. Timestamps are RFC 3339, UTC; `null` when not applicable. */
+export type PluginItem = {
+  id: string;
+  name: string;
+  version: string;
+  api: number;
+  sha256: string;
+  enabled: boolean;
+  /** The verified manifest TOML. */
+  manifest: string;
+};
+
 export type CronJob = {
   id: string;
   name: string;
@@ -485,6 +496,21 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
   /** The next five runs, so the editor shows the schedule it will save. */
   previewCron: (url: string, expression: string, timezone: string) =>
     invoke<string[]>("preview_cron", { url, expression, timezone }),
+
+  listPlugins: (url: string) => invoke<PluginItem[]>("list_plugins", { url }),
+  installPlugin: (url: string, manifest: string, wasm: string, signature: string) =>
+    invoke<PluginItem>("install_plugin", { url, manifest, wasm, signature }),
+  setPluginEnabled: (url: string, id: string, enabled: boolean) =>
+    invoke<PluginItem>("set_plugin_enabled", { url, id, enabled }),
+  deletePlugin: (url: string, id: string) => invoke<boolean>("delete_plugin", { url, id }),
+  getPluginSetting: (url: string, id: string, key: string) =>
+    invoke<string | null>("get_plugin_setting", { url, id, key }),
+  setPluginSetting: (url: string, id: string, key: string, value: string) =>
+    invoke<string>("set_plugin_setting", { url, id, key, value }),
+  setPluginSecret: (url: string, id: string, key: string, value: string) =>
+    invoke<boolean>("set_plugin_secret", { url, id, key, value }),
+  deletePluginSecret: (url: string, id: string, key: string) =>
+    invoke<boolean>("delete_plugin_secret", { url, id, key }),
 
   /** Reads a backup file's manifest; changes nothing. */
   previewBackup: (path: string) => invoke<BackupPreview>("preview_backup", { path }),

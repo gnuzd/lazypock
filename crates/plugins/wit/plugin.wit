@@ -36,4 +36,6 @@ world plugin {
   use host.{http-response};
   export init: func() -> result<_, string>;
   export handle-route: func(method: string, path: string, headers: list<tuple<string, string>>, body: list<u8>) -> result<http-response, string>;
+  export handle-hook: func(event: string, collection: string, payload: list<u8>) -> result<list<u8>, string>;
+  export handle-cron: func(name: string) -> result<_, string>;
 }

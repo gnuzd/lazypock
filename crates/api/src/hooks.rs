@@ -149,7 +149,7 @@ pub async fn test(program: &str, event: &str, collection: &str, record: Value) -
 
 /// The identity the hook sees. `claims` is the signed-in record's columns, which is
 /// what the rules read as `@request.auth.<name>`.
-fn auth(ctx: &RequestContext) -> Value {
+pub(crate) fn auth(ctx: &RequestContext) -> Value {
     json!({
         "id": &ctx.auth_id,
         "email": &ctx.auth_email,

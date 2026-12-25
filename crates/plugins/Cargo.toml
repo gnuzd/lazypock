@@ -23,6 +23,8 @@ toml = "1.2"
 tracing = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }
+clap = { workspace = true }
+croner = { workspace = true }
 # The sandbox runs guest plugins as WebAssembly components with no WASI or
 # socket imports. Only the host functions registered below are available.
 wasmtime = { version = "52.0.1", default-features = false, features = [
