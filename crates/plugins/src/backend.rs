@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lazypock_core::{Error, Result};
-use lazypock_db::{Db, plugins as store};
+use lazypock_db::{Db, Ident, RequestContext, collections, plugins as store, records};
 use reqwest::redirect::Policy;
 
 use crate::runtime::{HostHttpRequest, HostHttpResponse, PluginHostBackend};
@@ -128,6 +128,26 @@ impl PluginHostBackend for DbPluginBackend {
         let plugin_id = plugin_id.to_owned();
         let key = key.to_owned();
         self.block(store::kv_delete(&self.db, &plugin_id, &key))
+    }
+
+    fn record_create(&self, plugin_id: &str, collection: &str, data: Vec<u8>) -> Result<Vec<u8>> {
+        let plugin_id = plugin_id.to_owned();
+        let collection = collection.to_owned();
+        self.block(async move {
+            let name = Ident::new(&collection)?;
+            let c = collections::get(&self.db, &name).await?;
+            if c.plugin_id.as_deref() != Some(plugin_id.as_str()) {
+                return Err(Error::Forbidden(format!(
+                    "plugin {plugin_id} does not own collection {collection}"
+                )));
+            }
+            let body: serde_json::Value = serde_json::from_slice(&data)
+                .map_err(|e| Error::Validation(format!("record data must be JSON: {e}")))?;
+            let record =
+                records::create_as(&self.db, &c, &RequestContext::owner(), &body, &[]).await?;
+            serde_json::to_vec(&record)
+                .map_err(|e| Error::Internal(format!("encode plugin record: {e}")))
+        })
     }
 
     fn setting_get(&self, plugin_id: &str, key: &str) -> Result<Option<String>> {

@@ -7,6 +7,7 @@
 use lazypock_api::plugins::PluginManager;
 use lazypock_db::pool::{Db, DbOptions};
 use lazypock_db::{Collection, CollectionType, Field, FieldType, SchemaStore, migrate};
+use lazypock_plugins::{DbPluginBackend, PluginHostBackend};
 use serde_json::json;
 
 const DEFAULT_URL: &str = "postgresql://postgres:postgres@127.0.0.1:55432/lazypock_test";
@@ -93,12 +94,40 @@ async fn plugin_collections_are_reconciled_and_purged() {
     assert_eq!(tickets.id, tickets_id);
     assert!(tickets.fields.iter().any(|f| f.name.as_str() == "title"));
 
+    let backend = DbPluginBackend::new(
+        db.clone(),
+        tokio::runtime::Handle::current(),
+        None,
+        1024 * 1024,
+        std::time::Duration::from_secs(5),
+    );
+    let record = tokio::task::spawn_blocking(move || {
+        backend.record_create("guest", "tickets", br#"{"title":"hello"}"#.to_vec())
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record.get("title").and_then(|v| v.as_str()), Some("hello"));
+
     // A user collection pointing at a plugin collection blocks purging.
     let mut refs = Collection::new("refs", CollectionType::Base).unwrap();
     let mut ticket = Field::new("ticket", FieldType::Relation).unwrap();
     ticket.options = json!({"collectionName": "tickets"});
     refs.fields = vec![ticket];
     schemas.create(&refs).await.unwrap();
+    let backend = DbPluginBackend::new(
+        db.clone(),
+        tokio::runtime::Handle::current(),
+        None,
+        1024 * 1024,
+        std::time::Duration::from_secs(5),
+    );
+    let denied =
+        tokio::task::spawn_blocking(move || backend.record_create("guest", "refs", b"{}".to_vec()))
+            .await
+            .unwrap();
+    assert!(denied.unwrap_err().to_string().contains("does not own"));
     assert!(plugins.delete("guest", true).await.is_err());
     schemas
         .delete(&lazypock_db::Ident::new("refs").unwrap())

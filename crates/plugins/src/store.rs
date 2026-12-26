@@ -109,6 +109,24 @@ impl HostState {
         Ok(())
     }
 
+    pub(crate) fn record_create(
+        &mut self,
+        collection: String,
+        data: Vec<u8>,
+    ) -> Result<Vec<u8>, String> {
+        if data.len() > 1024 * 1024 {
+            return Err("record data exceeds sandbox limit".into());
+        }
+        let record = self
+            .backend
+            .record_create(&self.plugin_id, &collection, data)
+            .map_err(|e| e.to_string())?;
+        if record.len() > 1024 * 1024 {
+            return Err("record response exceeds sandbox limit".into());
+        }
+        Ok(record)
+    }
+
     pub(crate) fn now_unix_ms(&self) -> u64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -166,6 +184,10 @@ mod tests {
             self.calls.lock().unwrap().push("kv".into());
             Ok(())
         }
+        fn record_create(&self, _: &str, _: &str, _: Vec<u8>) -> lazypock_core::Result<Vec<u8>> {
+            self.calls.lock().unwrap().push("record".into());
+            Ok(br#"{"id":"abc"}"#.to_vec())
+        }
         fn setting_get(&self, _: &str, _: &str) -> lazypock_core::Result<Option<String>> {
             self.calls.lock().unwrap().push("setting".into());
             Ok(None)
@@ -214,6 +236,21 @@ mod tests {
                 vec![]
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn forwards_record_create_and_enforces_data_limit() {
+        let backend = Arc::new(MockBackend::default());
+        let mut s = state(backend.clone(), Permissions::default());
+        let record = s
+            .record_create("waitlist".into(), br#"{"email":"a@b.co"}"#.to_vec())
+            .unwrap();
+        assert_eq!(record, br#"{"id":"abc"}"#);
+        assert_eq!(*backend.calls.lock().unwrap(), vec!["record"]);
+        assert!(
+            s.record_create("waitlist".into(), vec![0; 1024 * 1024 + 1])
+                .is_err()
         );
     }
 
