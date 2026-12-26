@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.36.0](https://github.com/gnuzd/lazypock/compare/v0.35.0...v0.36.0) (2026-12-26)
+
+
+### Features
+
+* **plugins:** declare and reconcile plugin-owned collections ([0fe1351](https://github.com/gnuzd/lazypock/commit/0fe13516814f08d83293973fc642d0bf4e1bb7df))
+* **studio:** add delete collection action ([4f9131f](https://github.com/gnuzd/lazypock/commit/4f9131f5dde5bb33502283c1b1e98b8d5c495eba))
+* **studio:** add delete collection action ([7cd85ad](https://github.com/gnuzd/lazypock/commit/7cd85adc6b20853c5d65b8e415b5b4458cd1e104))
+
 ## [0.35.0](https://github.com/gnuzd/lazypock/compare/v0.34.1...v0.35.0) (2026-12-25)
 
 
