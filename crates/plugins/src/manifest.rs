@@ -9,16 +9,19 @@ use std::path::{Component, Path};
 use std::str::FromStr;
 
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use lazypock_core::{Error, Result};
+use lazypock_db::{Collection, CollectionType, Field, FieldType, Ident};
 
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 pub const MAX_ROUTES: usize = 64;
 pub const MAX_HOOKS: usize = 128;
 pub const MAX_CRONS: usize = 128;
 pub const MAX_NETWORK_RULES: usize = 32;
+pub const MAX_COLLECTIONS: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginManifest {
     pub id: String,
@@ -34,6 +37,78 @@ pub struct PluginManifest {
     pub hooks: Vec<Hook>,
     #[serde(default)]
     pub crons: Vec<Cron>,
+    #[serde(default)]
+    pub collections: Vec<CollectionSpec>,
+}
+
+/// A base collection the plugin owns. The host creates it when the plugin is
+/// enabled and reconciles the declared fields on every enable.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectionSpec {
+    pub name: String,
+    #[serde(default)]
+    pub fields: Vec<FieldSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldSpec {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default, rename = "unique")]
+    pub is_unique: bool,
+    /// Relation target shorthand; sets `options.collectionName`.
+    #[serde(default)]
+    pub collection: Option<String>,
+    /// Field options as stored, e.g. `{ maxSelect = 10, values = ["a"] }`.
+    #[serde(default)]
+    pub options: Option<toml::Value>,
+}
+
+impl CollectionSpec {
+    /// Convert to a host collection owned by `plugin_id`, validating it with the
+    /// same rules the Studio uses.
+    pub fn to_collection(&self, plugin_id: &str) -> Result<Collection> {
+        let mut collection = Collection::new(&self.name, CollectionType::Base)?;
+        collection.plugin_id = Some(plugin_id.to_string());
+        for (position, spec) in self.fields.iter().enumerate() {
+            let ty = FieldType::parse(&spec.ty)?;
+            let mut options = match &spec.options {
+                Some(value) => serde_json::to_value(value)
+                    .map_err(|e| bad(format!("field {:?} options are invalid: {e}", spec.name)))?,
+                None => Value::Object(Map::new()),
+            };
+            let object = options
+                .as_object_mut()
+                .ok_or_else(|| bad(format!("field {:?} options must be a table", spec.name)))?;
+            if let Some(target) = &spec.collection {
+                if let Some(existing) = object.get("collectionName").and_then(Value::as_str)
+                    && existing != target
+                {
+                    return Err(bad(format!(
+                        "field {:?} sets both collection = {target:?} and options.collectionName = {existing:?}",
+                        spec.name
+                    )));
+                }
+                object.insert("collectionName".into(), Value::String(target.clone()));
+            }
+            collection.fields.push(Field {
+                id: String::new(),
+                name: Ident::new(&spec.name)?,
+                ty,
+                required: spec.required,
+                is_unique: spec.is_unique,
+                options,
+                position: position as i32,
+            });
+        }
+        collection.validate()?;
+        Ok(collection)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -231,6 +306,20 @@ impl PluginManifest {
             if !seen_crons.insert(cron.name.clone()) {
                 return Err(bad(format!("duplicate plugin cron: {}", cron.name)));
             }
+        }
+
+        if self.collections.len() > MAX_COLLECTIONS {
+            return Err(bad("too many plugin collections"));
+        }
+        let mut seen_collections = HashSet::new();
+        for collection in &self.collections {
+            if !seen_collections.insert(collection.name.as_str()) {
+                return Err(bad(format!(
+                    "duplicate plugin collection: {}",
+                    collection.name
+                )));
+            }
+            collection.to_collection(&self.id)?;
         }
         Ok(())
     }
@@ -460,6 +549,54 @@ entry = "plugin.wasm"
         let ok = sample("[[routes]]\nmethod = \"post\"\npath = \"/webhooks/pay\"");
         let m = PluginManifest::parse(&ok).unwrap();
         assert_eq!(m.routes[0].auth, RouteAuth::Authenticated);
+    }
+
+    #[test]
+    fn declares_collections() {
+        let m = PluginManifest::parse(&sample(
+            "[[collections]]\nname = \"tickets\"\n\n[[collections.fields]]\nname = \"title\"\ntype = \"text\"\nrequired = true\n\n[[collections.fields]]\nname = \"requester\"\ntype = \"relation\"\ncollection = \"app_users\"\noptions = { maxSelect = 3 }\n",
+        ))
+        .unwrap();
+        let c = m.collections[0].to_collection(&m.id).unwrap();
+        assert_eq!(c.plugin_id.as_deref(), Some("payments"));
+        assert_eq!(c.fields.len(), 2);
+        assert!(c.fields[0].required);
+        let relation = &c.fields[1];
+        assert_eq!(relation.ty, lazypock_db::FieldType::Relation);
+        assert_eq!(
+            relation
+                .options
+                .get("collectionName")
+                .and_then(Value::as_str),
+            Some("app_users")
+        );
+        assert_eq!(
+            relation.options.get("maxSelect").and_then(Value::as_i64),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn rejects_bad_collection_declarations() {
+        assert!(
+            PluginManifest::parse(&sample(
+                "[[collections]]\nname = \"a\"\n[[collections]]\nname = \"a\"\n"
+            ))
+            .is_err()
+        );
+        assert!(PluginManifest::parse(&sample("[[collections]]\nname = \"Bad Name\"\n")).is_err());
+        assert!(PluginManifest::parse(&sample(
+            "[[collections]]\nname = \"a\"\n[[collections.fields]]\nname = \"x\"\ntype = \"nope\"\n"
+        ))
+        .is_err());
+        assert!(PluginManifest::parse(&sample(
+            "[[collections]]\nname = \"a\"\n[[collections.fields]]\nname = \"x\"\ntype = \"text\"\noptions = \"bad\"\n"
+        ))
+        .is_err());
+        assert!(
+            PluginManifest::parse(&sample("[[collections]]\nname = \"a\"\nunknown = true\n"))
+                .is_err()
+        );
     }
 
     #[test]

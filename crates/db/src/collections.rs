@@ -74,14 +74,17 @@ pub async fn create(db: &Db, input: &Collection) -> Result<Collection> {
     let options = stored.options.clone();
     let rules = serde_json::to_value(&stored.rules).map_err(json_err)?;
     let ty = stored.ty.as_str();
+    let plugin_id = stored.plugin_id.as_deref();
     tx.query_typed(
-        "insert into _collections (id, name, type, options, rules) values ($1, $2, $3, $4, $5)",
+        "insert into _collections (id, name, type, options, rules, plugin_id) \
+         values ($1, $2, $3, $4, $5, $6)",
         &[
             typed!(stored.id, TEXT),
             typed!(stored.name.as_str(), TEXT),
             typed!(ty, TEXT),
             typed!(options, JSONB),
             typed!(rules, JSONB),
+            typed!(plugin_id, TEXT),
         ],
     )
     .await
@@ -427,9 +430,9 @@ fn ensure_editable(c: &Collection) -> Result<()> {
 /// schema edits to the same collection cannot interleave.
 async fn load(tx: &Transaction<'_>, name: &Ident, lock: bool) -> Result<Collection> {
     let sql = if lock {
-        "select id, name, type, options, rules from _collections where name = $1 for update"
+        "select id, name, type, options, rules, plugin_id from _collections where name = $1 for update"
     } else {
-        "select id, name, type, options, rules from _collections where name = $1"
+        "select id, name, type, options, rules, plugin_id from _collections where name = $1"
     };
     let rows = tx
         .query_typed(sql, &[typed!(name.as_str(), TEXT)])
@@ -447,6 +450,7 @@ async fn load(tx: &Transaction<'_>, name: &Ident, lock: bool) -> Result<Collecti
         options: row.get(3),
         rules: serde_json::from_value(rules).map_err(json_err)?,
         fields: Vec::new(),
+        plugin_id: row.get(5),
     };
     let frows = tx
         .query_typed(

@@ -61,8 +61,8 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     drop(conn);
 
     let first = migrate::run(&db, migrate::SYSTEM).await.unwrap();
-    assert_eq!(first.applied, (1..=27).collect::<Vec<i64>>());
-    assert_eq!(first.current, Some(27));
+    assert_eq!(first.applied, (1..=28).collect::<Vec<i64>>());
+    assert_eq!(first.current, Some(28));
 
     // Re-running is a no-op: the ledger is checksum-verified, not reapplied.
     let again = migrate::run(&db, migrate::SYSTEM).await.unwrap();
@@ -76,6 +76,7 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     tags.options = json!({"values": ["a", "b"], "maxSelect": 3});
 
     let mut notes = Collection::new("notes", CollectionType::Base).unwrap();
+    notes.plugin_id = Some("plugin-test".into());
     notes.fields = vec![
         field("title", FieldType::Text, true),
         field("author", FieldType::Text, false),
@@ -85,6 +86,7 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     let created = store.create(&notes).await.unwrap();
     assert_eq!(created.name, Ident::new("notes").unwrap());
     assert_eq!(created.fields.len(), 4);
+    assert_eq!(created.plugin_id.as_deref(), Some("plugin-test"));
 
     store
         .add_field(
@@ -118,6 +120,7 @@ async fn migrations_ddl_rules_and_records_work_against_postgres() {
     let schema = store.cache().snapshot();
     let notes = schema.get("notes").unwrap();
     assert_eq!(notes.fields.len(), 5, "the added field is in the cache");
+    assert_eq!(notes.plugin_id.as_deref(), Some("plugin-test"));
     assert!(notes.column_kind("score").is_some());
     // The studio sends the whole list; its order is the display order.
     let ids = |names: &[&str]| -> Vec<String> {

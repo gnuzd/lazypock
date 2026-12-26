@@ -12,6 +12,7 @@
   let loading = $state(true);
   let busy = $state("");
   let confirming = $state("");
+  let purgeCollections = $state(false);
   let bundleFile = $state<File | null>(null);
   let manifestFile = $state<File | null>(null);
   let wasmFile = $state<File | null>(null);
@@ -98,14 +99,17 @@
   async function remove(plugin: PluginItem) {
     if (confirming !== plugin.id) {
       confirming = plugin.id;
+      purgeCollections = false;
       return;
     }
+    const purge = purgeCollections;
     confirming = "";
+    purgeCollections = false;
     busy = plugin.id;
     try {
-      await api.deletePlugin(url(), plugin.id);
+      await api.deletePlugin(url(), plugin.id, purge);
       await reload();
-      toast.success("Plugin deleted.");
+      toast.success(purge ? "Plugin and its collections deleted." : "Plugin deleted.");
     } catch (cause) {
       toast.error(String(cause));
     } finally {
@@ -194,6 +198,12 @@
           <Button size="sm" variant="ghost" onclick={() => void toggle(plugin)} disabled={busy === plugin.id}>
             {plugin.enabled ? "Pause" : "Enable"}
           </Button>
+          {#if confirming === plugin.id}
+            <label class="flex cursor-pointer items-center gap-1 text-[11px] text-muted">
+              <input class="checkbox checkbox-xs" type="checkbox" bind:checked={purgeCollections} />
+              Delete collections
+            </label>
+          {/if}
           <Button
             size="sm"
             variant="ghost"

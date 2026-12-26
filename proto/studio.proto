@@ -725,6 +725,7 @@ message SetPluginEnabledRequest {
 
 message DeletePluginRequest {
   string id = 1;
+  bool purge_collections = 2;
 }
 
 message DeletePluginReply {

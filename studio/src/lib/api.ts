@@ -504,7 +504,8 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
     invoke<PluginItem>("install_plugin", { url, manifest, wasm, signature }),
   setPluginEnabled: (url: string, id: string, enabled: boolean) =>
     invoke<PluginItem>("set_plugin_enabled", { url, id, enabled }),
-  deletePlugin: (url: string, id: string) => invoke<boolean>("delete_plugin", { url, id }),
+  deletePlugin: (url: string, id: string, purgeCollections = false) =>
+    invoke<boolean>("delete_plugin", { url, id, purgeCollections }),
   getPluginSetting: (url: string, id: string, key: string) =>
     invoke<string | null>("get_plugin_setting", { url, id, key }),
   setPluginSetting: (url: string, id: string, key: string, value: string) =>
