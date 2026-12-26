@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.37.0](https://github.com/gnuzd/lazypock/compare/v0.36.0...v0.37.0) (2026-12-26)
+
+
+### Features
+
+* **plugins:** add record-create host API ([e4883ed](https://github.com/gnuzd/lazypock/commit/e4883ede9bf9913d7c6d7cf6f442a21195d77ec0))
+* **plugins:** add record-create host API ([bfd9dc4](https://github.com/gnuzd/lazypock/commit/bfd9dc42d485d4bd32ca9d1fd0b547a9d172cdac))
+
 ## [0.36.0](https://github.com/gnuzd/lazypock/compare/v0.35.0...v0.36.0) (2026-12-26)
 
 
