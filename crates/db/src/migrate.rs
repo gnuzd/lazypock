@@ -67,6 +67,7 @@ pub const SYSTEM: &[Migration] = &[
     migration!(25, "0025_session_families"),
     migration!(26, "0026_plugins"),
     migration!(27, "0027_plugin_timestamps"),
+    migration!(28, "0028_plugin_collections"),
 ];
 
 const LOCK_KEY: i64 = 0x6c70_6d69_6772; // "lpmigr"
@@ -213,7 +214,7 @@ mod tests {
     #[test]
     fn system_migrations_are_valid() {
         validate(SYSTEM).unwrap();
-        assert_eq!(SYSTEM.len(), 27);
+        assert_eq!(SYSTEM.len(), 28);
     }
 
     #[test]

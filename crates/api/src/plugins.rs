@@ -5,13 +5,13 @@
 //! plugin path can live outside `/api`; the host enforces the route's auth mode
 //! before guest code runs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, put};
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use lazypock_core::{Error, Result};
 use lazypock_db::plugins as store;
 use lazypock_db::plugins::{NewPlugin, PluginRecord, PluginSummary};
-use lazypock_db::{Collection, RequestContext};
+use lazypock_db::{Collection, FieldType, Ident, RequestContext, SchemaStore};
 use lazypock_plugins::{
     DbPluginBackend, HttpResponse, PluginBundle, PluginHostBackend, PluginManifest, PluginRuntime,
     RouteAuth, SandboxConfig, SecretCipher, TrustedKeys,
@@ -51,6 +51,7 @@ impl std::fmt::Debug for PluginManager {
 #[derive(Clone)]
 pub struct PluginManager {
     db: lazypock_db::Db,
+    schemas: SchemaStore,
     runtime: Arc<PluginRuntime>,
     cipher: Option<Arc<SecretCipher>>,
     trusted: TrustedKeys,
@@ -61,7 +62,7 @@ pub struct PluginManager {
 }
 
 impl PluginManager {
-    pub fn new(db: lazypock_db::Db) -> Self {
+    pub fn new(db: lazypock_db::Db, schemas: SchemaStore) -> Self {
         let cipher = match std::env::var("LAZYPOCK_PLUGIN_KEY") {
             Ok(value) => match SecretCipher::from_base64(&value) {
                 Ok(cipher) => Some(Arc::new(cipher)),
@@ -106,6 +107,7 @@ impl PluginManager {
             .expect("the fixed plugin wasmtime configuration must be valid");
         Self {
             db,
+            schemas,
             runtime: Arc::new(runtime),
             cipher,
             trusted,
@@ -243,7 +245,9 @@ impl PluginManager {
             .await?
             .ok_or_else(|| Error::NotFound(format!("plugin {id}")))?;
         if enabled {
-            self.compile_in_background(record).await?;
+            self.compile_in_background(record.clone()).await?;
+            let manifest = self.bundle(&record)?.manifest;
+            self.reconcile_collections(&manifest).await?;
         }
         if !store::set_plugin_enabled(&self.db, id, enabled).await? {
             return Err(Error::NotFound(format!("plugin {id}")));
@@ -254,11 +258,144 @@ impl PluginManager {
         Ok(())
     }
 
-    pub async fn delete(&self, id: &str) -> Result<()> {
+    /// Create or adopt the collections a manifest declares and add/update its
+    /// fields. Existing collections owned by another owner (or the user) are a
+    /// conflict; field column types are never migrated automatically.
+    async fn reconcile_collections(&self, manifest: &PluginManifest) -> Result<()> {
+        let plugin_id = manifest.id.as_str();
+        let declared: HashSet<&str> = manifest
+            .collections
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        let mut prepared = Vec::with_capacity(manifest.collections.len());
+        for spec in &manifest.collections {
+            let collection = spec.to_collection(plugin_id)?;
+            for field in &collection.fields {
+                if field.ty != FieldType::Relation {
+                    continue;
+                }
+                let target = field
+                    .options
+                    .get("collectionName")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !declared.contains(target) && self.schemas.get(target).is_none() {
+                    return Err(Error::Validation(format!(
+                        "collection {} field {} references unknown collection {target}",
+                        collection.name, field.name
+                    )));
+                }
+            }
+            if let Some(existing) = self.schemas.get(collection.name.as_str()) {
+                if existing.plugin_id.as_deref() != Some(plugin_id) {
+                    return Err(Error::Conflict(format!(
+                        "collection {} already exists and is not owned by plugin {plugin_id}",
+                        collection.name
+                    )));
+                }
+                if existing.ty != collection.ty {
+                    return Err(Error::Conflict(format!(
+                        "collection {} has a different type than the plugin declares",
+                        collection.name
+                    )));
+                }
+                for field in &collection.fields {
+                    let Some(current) = existing.fields.iter().find(|f| f.name == field.name)
+                    else {
+                        continue;
+                    };
+                    let old_type = current.ty.column_type(&current.options)?;
+                    let new_type = field.ty.column_type(&field.options)?;
+                    if current.ty != field.ty || old_type != new_type {
+                        return Err(Error::Conflict(format!(
+                            "collection {} field {} would change its column type; remove or migrate it manually",
+                            collection.name, field.name
+                        )));
+                    }
+                }
+            }
+            prepared.push(collection);
+        }
+
+        for collection in prepared {
+            let name = collection.name.clone();
+            if let Some(existing) = self.schemas.get(name.as_str()) {
+                for field in &collection.fields {
+                    match existing.fields.iter().find(|f| f.name == field.name) {
+                        None => {
+                            self.schemas.add_field(&name, field).await?;
+                        }
+                        Some(current) => {
+                            if current.required != field.required
+                                || current.is_unique != field.is_unique
+                                || current.options != field.options
+                            {
+                                let mut updated = field.clone();
+                                updated.id = current.id.clone();
+                                updated.position = current.position;
+                                self.schemas.update_field(&name, &updated).await?;
+                            }
+                        }
+                    }
+                }
+            } else {
+                self.schemas.create(&collection).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn delete(&self, id: &str, purge_collections: bool) -> Result<()> {
+        let exists = store::get_plugin(&self.db, id).await?.is_some();
+        if !exists {
+            return Err(Error::NotFound(format!("plugin {id}")));
+        }
+        if purge_collections {
+            self.purge_collections(id).await?;
+        }
         if !store::delete_plugin(&self.db, id).await? {
             return Err(Error::NotFound(format!("plugin {id}")));
         }
         self.drop_cache(id);
+        Ok(())
+    }
+
+    /// Drop the collections this plugin owns. Refuses while another collection
+    /// (a user addition or another plugin) has a relation pointing at one.
+    async fn purge_collections(&self, plugin_id: &str) -> Result<()> {
+        let snapshot = self.schemas.cache().snapshot();
+        let targets: HashSet<&str> = snapshot
+            .iter()
+            .filter(|c| c.plugin_id.as_deref() == Some(plugin_id))
+            .map(|c| c.name.as_str())
+            .collect();
+        if targets.is_empty() {
+            return Ok(());
+        }
+        for collection in snapshot.iter() {
+            let owned = collection.plugin_id.as_deref() == Some(plugin_id);
+            for field in &collection.fields {
+                if field.ty != FieldType::Relation {
+                    continue;
+                }
+                let Some(target) = field.options.get("collectionName").and_then(Value::as_str)
+                else {
+                    continue;
+                };
+                if targets.contains(target) && !owned {
+                    return Err(Error::Conflict(format!(
+                        "collection {target} is referenced by {}.{}; remove that relation first",
+                        collection.name, field.name
+                    )));
+                }
+            }
+        }
+        let mut names: Vec<String> = targets.iter().map(|name| (*name).to_string()).collect();
+        names.sort();
+        for name in names {
+            self.schemas.delete(&Ident::new(&name)?).await?;
+        }
         Ok(())
     }
 
@@ -601,12 +738,19 @@ async fn install(
     })))
 }
 
+#[derive(Deserialize)]
+struct RemoveQuery {
+    #[serde(default)]
+    purge_collections: bool,
+}
+
 async fn remove(
     State(state): State<AppState>,
     _admin: Superuser,
     Path(id): Path<String>,
+    Query(query): Query<RemoveQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.plugins.delete(&id).await?;
+    state.plugins.delete(&id, query.purge_collections).await?;
     Ok(ok(json!({ "deleted": id })))
 }
 

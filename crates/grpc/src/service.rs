@@ -1378,8 +1378,12 @@ impl Studio for StudioSvc {
     ) -> Result<Response<pb::DeletePluginReply>, Status> {
         async {
             self.authorize(&request)?;
-            let id = request.into_inner().id;
-            self.state.plugins.delete(&id).await.map_err(map_err)?;
+            let request = request.into_inner();
+            self.state
+                .plugins
+                .delete(&request.id, request.purge_collections)
+                .await
+                .map_err(map_err)?;
             Ok(Response::new(pb::DeletePluginReply { deleted: true }))
         }
         .await

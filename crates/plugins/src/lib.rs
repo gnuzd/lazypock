@@ -16,7 +16,8 @@ pub use bundle::{
     MAX_BUNDLE_BYTES, MAX_WASM_BYTES, PluginBundle, TrustedKeys, sha256_hex, sign_bundle,
 };
 pub use manifest::{
-    Cron, Hook, HookEvent, NetworkInput, NetworkRule, Permissions, PluginManifest, Route, RouteAuth,
+    CollectionSpec, Cron, FieldSpec, Hook, HookEvent, NetworkInput, NetworkRule, Permissions,
+    PluginManifest, Route, RouteAuth,
 };
 pub use policy::{HttpPolicy, ip_allowed};
 pub use runtime::{

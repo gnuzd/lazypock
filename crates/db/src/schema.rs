@@ -198,6 +198,9 @@ pub struct Collection {
     pub rules: Rules,
     #[serde(default)]
     pub fields: Vec<Field>,
+    /// The plugin manifest that owns this collection, if it was created by one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
 }
 
 impl Collection {
@@ -209,6 +212,7 @@ impl Collection {
             options: empty_object(),
             rules: Rules::default(),
             fields: Vec::new(),
+            plugin_id: None,
         })
     }
 
@@ -446,7 +450,7 @@ pub(crate) fn auth_system_fields() -> Vec<Field> {
 pub async fn load_all<C: GenericClient>(client: &C) -> Result<Vec<Collection>> {
     let rows = client
         .query_typed(
-            "select c.id, c.name, c.type, c.options, c.rules, \
+            "select c.id, c.name, c.type, c.options, c.rules, c.plugin_id, \
                     f.id, f.name, f.type, f.required, f.is_unique, f.options, f.position \
              from _collections c left join _fields f on f.collection_id = c.id \
              order by c.name, f.position, f.name",
@@ -475,7 +479,7 @@ pub async fn load_all<C: GenericClient>(client: &C) -> Result<Vec<Collection>> {
                 }
             }
         }
-        if row.get::<_, Option<String>>(5).is_none() {
+        if row.get::<_, Option<String>>(6).is_none() {
             continue;
         }
         match field_from_row(&row) {
@@ -499,18 +503,19 @@ fn collection_header(row: &tokio_postgres::Row) -> Result<Collection> {
         rules: serde_json::from_value(rules)
             .map_err(|e| error::invalid_schema(format!("rules: {e}")))?,
         fields: Vec::new(),
+        plugin_id: row.get(5),
     })
 }
 
 fn field_from_row(row: &tokio_postgres::Row) -> Result<Field> {
     Ok(Field {
-        id: row.get(5),
-        name: Ident::new(row.get::<_, String>(6))?,
-        ty: FieldType::parse(&row.get::<_, String>(7))?,
-        required: row.get::<_, Option<bool>>(8).unwrap_or(false),
-        is_unique: row.get::<_, Option<bool>>(9).unwrap_or(false),
-        options: row.get::<_, Option<Value>>(10).unwrap_or_else(empty_object),
-        position: row.get::<_, Option<i32>>(11).unwrap_or(0),
+        id: row.get(6),
+        name: Ident::new(row.get::<_, String>(7))?,
+        ty: FieldType::parse(&row.get::<_, String>(8))?,
+        required: row.get::<_, Option<bool>>(9).unwrap_or(false),
+        is_unique: row.get::<_, Option<bool>>(10).unwrap_or(false),
+        options: row.get::<_, Option<Value>>(11).unwrap_or_else(empty_object),
+        position: row.get::<_, Option<i32>>(12).unwrap_or(0),
     })
 }
 

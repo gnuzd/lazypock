@@ -1341,10 +1341,14 @@ pub async fn delete_plugin(
     client: State<'_, Client>,
     url: String,
     id: String,
+    purge_collections: bool,
 ) -> Result<bool, String> {
     let url = normalize_url(&url)?;
     let (mut grpc, token) = authed(&client, &url).await?;
-    let mut request = Request::new(pb::DeletePluginRequest { id });
+    let mut request = Request::new(pb::DeletePluginRequest {
+        id,
+        purge_collections,
+    });
     attach(&mut request, &token)?;
     grpc.delete_plugin(request)
         .await

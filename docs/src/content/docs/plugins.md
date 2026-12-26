@@ -70,6 +70,32 @@ bundle hash, so a restart or bundle replacement reschedules the first run for
 the next occurrence. A failing cron is logged and retried on the next
 occurrence.
 
+## Plugin collections
+
+A manifest may declare base collections the plugin owns:
+
+```toml
+[[collections]]
+name = "tickets"
+
+[[collections.fields]]
+name = "title"
+type = "text"
+required = true
+
+[[collections.fields]]
+name = "requester"
+type = "relation"
+collection = "app_users" # must exist, or be declared by this plugin
+```
+
+Collections and fields are created or reconciled when the plugin is enabled.
+Existing collections not owned by the plugin are a conflict, and a field's type
+cannot change automatically. Disabling or deleting a plugin keeps its
+collections and data by default; reinstalling and enabling re-adopts them.
+Deleting with `purge_collections` (the Studio checkbox) drops the plugin's
+collections unless another collection still has a relation pointing at one.
+
 ## Studio and CLI
 
 Studio's **Settings → Plugins** tab installs a `bundle.json`, or a manifest +
