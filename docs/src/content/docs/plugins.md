@@ -95,6 +95,9 @@ cannot change automatically. Disabling or deleting a plugin keeps its
 collections and data by default; reinstalling and enabling re-adopts them.
 Deleting with `purge_collections` (the Studio checkbox) drops the plugin's
 collections unless another collection still has a relation pointing at one.
+Guests create records in their own collections with
+`record-create(collection, data-json)`, which returns the created record JSON;
+writing to a collection the plugin does not own is forbidden.
 
 ## Studio and CLI
 

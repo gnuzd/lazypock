@@ -47,6 +47,7 @@ pub trait PluginHostBackend: Send + Sync {
     fn kv_get(&self, plugin_id: &str, key: &str) -> Result<Option<Vec<u8>>>;
     fn kv_set(&self, plugin_id: &str, key: &str, value: Vec<u8>) -> Result<()>;
     fn kv_delete(&self, plugin_id: &str, key: &str) -> Result<()>;
+    fn record_create(&self, plugin_id: &str, collection: &str, data: Vec<u8>) -> Result<Vec<u8>>;
     fn setting_get(&self, plugin_id: &str, key: &str) -> Result<Option<String>>;
     fn secret_get(&self, plugin_id: &str, key: &str) -> Result<Option<String>>;
     fn log(&self, plugin_id: &str, level: &str, message: &str);
@@ -321,6 +322,14 @@ impl bindings::lazypock::plugin::host::Host for HostState {
             })
     }
 
+    fn record_create(
+        &mut self,
+        collection: String,
+        data: Vec<u8>,
+    ) -> std::result::Result<Vec<u8>, String> {
+        HostState::record_create(self, collection, data)
+    }
+
     fn setting_get(&mut self, key: String) -> std::result::Result<Option<String>, String> {
         HostState::check_settings(self)
             .map_err(|_| "settings capability not granted".to_string())
@@ -378,6 +387,14 @@ mod tests {
         }
         fn kv_delete(&self, _plugin_id: &str, _key: &str) -> Result<()> {
             Ok(())
+        }
+        fn record_create(
+            &self,
+            _plugin_id: &str,
+            _collection: &str,
+            _data: Vec<u8>,
+        ) -> Result<Vec<u8>> {
+            Ok(Vec::new())
         }
         fn setting_get(&self, _plugin_id: &str, _key: &str) -> Result<Option<String>> {
             Ok(None)
