@@ -86,13 +86,13 @@ impl CollectionSpec {
                 .as_object_mut()
                 .ok_or_else(|| bad(format!("field {:?} options must be a table", spec.name)))?;
             if let Some(target) = &spec.collection {
-                if let Some(existing) = object.get("collectionName").and_then(Value::as_str) {
-                    if existing != target {
-                        return Err(bad(format!(
-                            "field {:?} sets both collection = {target:?} and options.collectionName = {existing:?}",
-                            spec.name
-                        )));
-                    }
+                if let Some(existing) = object.get("collectionName").and_then(Value::as_str)
+                    && existing != target
+                {
+                    return Err(bad(format!(
+                        "field {:?} sets both collection = {target:?} and options.collectionName = {existing:?}",
+                        spec.name
+                    )));
                 }
                 object.insert("collectionName".into(), Value::String(target.clone()));
             }
