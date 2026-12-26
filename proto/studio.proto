@@ -21,6 +21,7 @@ service Studio {
   rpc RunSql(RunSqlRequest) returns (RunSqlReply);
   rpc CreateCollection(CreateCollectionRequest) returns (Collection);
   rpc UpdateCollection(UpdateCollectionRequest) returns (Collection);
+  rpc DeleteCollection(DeleteCollectionRequest) returns (DeleteCollectionReply);
   rpc ListRecords(ListRecordsRequest) returns (RecordsPage);
   rpc GetRecord(GetRecordRequest) returns (RecordReply);
   rpc CreateRecord(CreateRecordRequest) returns (RecordReply);
@@ -260,6 +261,14 @@ message UpdateCollectionRequest {
 
 message FieldList {
   repeated Field items = 1;
+}
+
+message DeleteCollectionRequest {
+  string name = 1;
+}
+
+message DeleteCollectionReply {
+  bool deleted = 1;
 }
 
 message ListRecordsRequest {

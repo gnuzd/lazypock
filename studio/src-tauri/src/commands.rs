@@ -416,6 +416,24 @@ pub async fn update_collection(
 }
 
 #[tauri::command]
+pub async fn delete_collection(
+    client: State<'_, Client>,
+    url: String,
+    name: String,
+) -> Result<bool, String> {
+    let url = normalize_url(&url)?;
+    let (mut grpc, token) = authed(&client, &url).await?;
+    let mut request = Request::new(pb::DeleteCollectionRequest { name });
+    attach(&mut request, &token)?;
+    let reply = grpc
+        .delete_collection(request)
+        .await
+        .map_err(|e| auth_error(&client, &url, e))?
+        .into_inner();
+    Ok(reply.deleted)
+}
+
+#[tauri::command]
 pub async fn list_records(
     client: State<'_, Client>,
     url: String,

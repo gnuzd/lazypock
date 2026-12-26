@@ -586,6 +586,19 @@ impl Studio for StudioSvc {
         .await
     }
 
+    async fn delete_collection(
+        &self,
+        request: Request<pb::DeleteCollectionRequest>,
+    ) -> Result<Response<pb::DeleteCollectionReply>, Status> {
+        async {
+            self.authorize(&request)?;
+            let name = Ident::new(&request.into_inner().name).map_err(map_err)?;
+            self.state.schemas.delete(&name).await.map_err(map_err)?;
+            Ok(Response::new(pb::DeleteCollectionReply { deleted: true }))
+        }
+        .await
+    }
+
     async fn list_records(
         &self,
         request: Request<pb::ListRecordsRequest>,

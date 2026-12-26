@@ -109,6 +109,7 @@
   let tab = $state<"fields" | "rules">("fields");
   let error = $state("");
   let busy = $state(false);
+  let confirming = $state(false);
 
   /** A field that already exists: its column type is what it is. */
   const stored = (field: DraftField) => field.id !== "";
@@ -196,6 +197,25 @@
         `f${nextKey++}`,
       ),
     );
+  }
+
+  async function remove() {
+    const url = app.project?.url;
+    if (!collection || !url || busy) return;
+    busy = true;
+    error = "";
+    try {
+      await api.deleteCollection(url, collection.name);
+      app.collection = null;
+      await app.loadCollections();
+      toast.success(`${collection.name} deleted.`);
+      onClose();
+    } catch (cause) {
+      error = String(cause);
+      confirming = false;
+    } finally {
+      busy = false;
+    }
   }
 
   async function save() {
@@ -546,9 +566,17 @@
     </p>
   {/if}
 
-  <footer
-    class="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3"
-  >
+  <footer class="flex shrink-0 items-center gap-2 border-t px-5 py-3">
+    {#if collection}
+      <Button
+        variant={confirming ? "danger" : "ghost"}
+        disabled={busy}
+        onclick={() => (confirming ? void remove() : (confirming = true))}
+      >
+        {confirming ? "Delete for good" : "Delete"}
+      </Button>
+    {/if}
+    <span class="flex-1"></span>
     <Button variant="ghost" onclick={onClose}>Close</Button>
     <Button disabled={busy} onclick={() => void save()}>
       {busy ? "Saving…" : collection ? "Save" : "Create collection"}

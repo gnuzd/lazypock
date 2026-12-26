@@ -361,6 +361,8 @@ export const api = {  listProjects: () => invoke<Project[]>("list_projects"),
       fields,
       options,
     }),
+  deleteCollection: (url: string, name: string) =>
+    invoke<boolean>("delete_collection", { url, name }),
   listRecords: (
     url: string,
     collection: string,
