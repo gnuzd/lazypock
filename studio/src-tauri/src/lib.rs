@@ -56,6 +56,7 @@ pub fn run() {
             commands::list_collections,
             commands::create_collection,
             commands::update_collection,
+            commands::delete_collection,
             commands::list_records,
             commands::get_record,
             commands::create_record,
