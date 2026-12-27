@@ -95,9 +95,13 @@ cannot change automatically. Disabling or deleting a plugin keeps its
 collections and data by default; reinstalling and enabling re-adopts them.
 Deleting with `purge_collections` (the Studio checkbox) drops the plugin's
 collections unless another collection still has a relation pointing at one.
-Guests create records in their own collections with
-`record-create(collection, data-json)`, which returns the created record JSON;
-writing to a collection the plugin does not own is forbidden.
+Guests manage records in their own collections with
+`record-create(collection, data-json)`, `record-get(collection, id)`,
+`record-list(collection, filter, page, per-page)`, `record-update(collection, id, data-json)`
+and `record-delete(collection, id)`; reading or writing a collection the plugin
+does not own is forbidden. `record-get` and `record-update` return the record JSON
+(or nothing when not found), `record-list` returns the paginated result JSON, and
+`record-delete` returns whether a record was removed.
 
 ## Studio and CLI
 

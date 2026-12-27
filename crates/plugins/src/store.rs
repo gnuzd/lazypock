@@ -17,8 +17,17 @@ pub struct HostState {
     pub(crate) max_http_response_bytes: usize,
 }
 
+const MAX_RECORD_BYTES: usize = 1024 * 1024;
+
 fn denied(capability: &str) -> Error {
     Error::Forbidden(format!("plugin is not granted the {capability} capability"))
+}
+
+fn check_record_size(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    if bytes.len() > MAX_RECORD_BYTES {
+        return Err("record response exceeds sandbox limit".into());
+    }
+    Ok(bytes)
 }
 
 impl HostState {
@@ -114,17 +123,65 @@ impl HostState {
         collection: String,
         data: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
-        if data.len() > 1024 * 1024 {
+        if data.len() > MAX_RECORD_BYTES {
             return Err("record data exceeds sandbox limit".into());
         }
         let record = self
             .backend
             .record_create(&self.plugin_id, &collection, data)
             .map_err(|e| e.to_string())?;
-        if record.len() > 1024 * 1024 {
-            return Err("record response exceeds sandbox limit".into());
+        check_record_size(record)
+    }
+
+    pub(crate) fn record_get(
+        &mut self,
+        collection: String,
+        id: String,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let record = self
+            .backend
+            .record_get(&self.plugin_id, &collection, &id)
+            .map_err(|e| e.to_string())?;
+        record.map(check_record_size).transpose()
+    }
+
+    pub(crate) fn record_list(
+        &mut self,
+        collection: String,
+        filter: String,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<u8>, String> {
+        if filter.len() > 4096 {
+            return Err("record filter exceeds sandbox limit".into());
         }
-        Ok(record)
+        let records = self
+            .backend
+            .record_list(&self.plugin_id, &collection, &filter, page, per_page)
+            .map_err(|e| e.to_string())?;
+        check_record_size(records)
+    }
+
+    pub(crate) fn record_update(
+        &mut self,
+        collection: String,
+        id: String,
+        data: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        if data.len() > MAX_RECORD_BYTES {
+            return Err("record data exceeds sandbox limit".into());
+        }
+        let record = self
+            .backend
+            .record_update(&self.plugin_id, &collection, &id, data)
+            .map_err(|e| e.to_string())?;
+        record.map(check_record_size).transpose()
+    }
+
+    pub(crate) fn record_delete(&mut self, collection: String, id: String) -> Result<bool, String> {
+        self.backend
+            .record_delete(&self.plugin_id, &collection, &id)
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) fn now_unix_ms(&self) -> u64 {
@@ -188,6 +245,35 @@ mod tests {
             self.calls.lock().unwrap().push("record".into());
             Ok(br#"{"id":"abc"}"#.to_vec())
         }
+        fn record_get(&self, _: &str, _: &str, _: &str) -> lazypock_core::Result<Option<Vec<u8>>> {
+            self.calls.lock().unwrap().push("record".into());
+            Ok(Some(br#"{"id":"abc"}"#.to_vec()))
+        }
+        fn record_list(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: u32,
+            _: u32,
+        ) -> lazypock_core::Result<Vec<u8>> {
+            self.calls.lock().unwrap().push("record".into());
+            Ok(br#"{"items":[]}"#.to_vec())
+        }
+        fn record_update(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Vec<u8>,
+        ) -> lazypock_core::Result<Option<Vec<u8>>> {
+            self.calls.lock().unwrap().push("record".into());
+            Ok(Some(br#"{"id":"abc"}"#.to_vec()))
+        }
+        fn record_delete(&self, _: &str, _: &str, _: &str) -> lazypock_core::Result<bool> {
+            self.calls.lock().unwrap().push("record".into());
+            Ok(true)
+        }
         fn setting_get(&self, _: &str, _: &str) -> lazypock_core::Result<Option<String>> {
             self.calls.lock().unwrap().push("setting".into());
             Ok(None)
@@ -240,16 +326,40 @@ mod tests {
     }
 
     #[test]
-    fn forwards_record_create_and_enforces_data_limit() {
+    fn forwards_record_operations_and_enforces_limits() {
         let backend = Arc::new(MockBackend::default());
         let mut s = state(backend.clone(), Permissions::default());
         let record = s
             .record_create("waitlist".into(), br#"{"email":"a@b.co"}"#.to_vec())
             .unwrap();
         assert_eq!(record, br#"{"id":"abc"}"#);
-        assert_eq!(*backend.calls.lock().unwrap(), vec!["record"]);
+        assert!(
+            s.record_get("waitlist".into(), "abc".into())
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            !s.record_list("waitlist".into(), "".into(), 1, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            s.record_update("waitlist".into(), "abc".into(), b"{}".to_vec())
+                .unwrap()
+                .is_some()
+        );
+        assert!(s.record_delete("waitlist".into(), "abc".into()).unwrap());
+        assert_eq!(*backend.calls.lock().unwrap(), vec!["record"; 5]);
         assert!(
             s.record_create("waitlist".into(), vec![0; 1024 * 1024 + 1])
+                .is_err()
+        );
+        assert!(
+            s.record_update("waitlist".into(), "abc".into(), vec![0; 1024 * 1024 + 1])
+                .is_err()
+        );
+        assert!(
+            s.record_list("waitlist".into(), "x".repeat(4097), 1, 10)
                 .is_err()
         );
     }

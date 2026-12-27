@@ -48,6 +48,23 @@ pub trait PluginHostBackend: Send + Sync {
     fn kv_set(&self, plugin_id: &str, key: &str, value: Vec<u8>) -> Result<()>;
     fn kv_delete(&self, plugin_id: &str, key: &str) -> Result<()>;
     fn record_create(&self, plugin_id: &str, collection: &str, data: Vec<u8>) -> Result<Vec<u8>>;
+    fn record_get(&self, plugin_id: &str, collection: &str, id: &str) -> Result<Option<Vec<u8>>>;
+    fn record_list(
+        &self,
+        plugin_id: &str,
+        collection: &str,
+        filter: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<u8>>;
+    fn record_update(
+        &self,
+        plugin_id: &str,
+        collection: &str,
+        id: &str,
+        data: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>>;
+    fn record_delete(&self, plugin_id: &str, collection: &str, id: &str) -> Result<bool>;
     fn setting_get(&self, plugin_id: &str, key: &str) -> Result<Option<String>>;
     fn secret_get(&self, plugin_id: &str, key: &str) -> Result<Option<String>>;
     fn log(&self, plugin_id: &str, level: &str, message: &str);
@@ -330,6 +347,41 @@ impl bindings::lazypock::plugin::host::Host for HostState {
         HostState::record_create(self, collection, data)
     }
 
+    fn record_get(
+        &mut self,
+        collection: String,
+        id: String,
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        HostState::record_get(self, collection, id)
+    }
+
+    fn record_list(
+        &mut self,
+        collection: String,
+        filter: String,
+        page: u32,
+        per_page: u32,
+    ) -> std::result::Result<Vec<u8>, String> {
+        HostState::record_list(self, collection, filter, page, per_page)
+    }
+
+    fn record_update(
+        &mut self,
+        collection: String,
+        id: String,
+        data: Vec<u8>,
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        HostState::record_update(self, collection, id, data)
+    }
+
+    fn record_delete(
+        &mut self,
+        collection: String,
+        id: String,
+    ) -> std::result::Result<bool, String> {
+        HostState::record_delete(self, collection, id)
+    }
+
     fn setting_get(&mut self, key: String) -> std::result::Result<Option<String>, String> {
         HostState::check_settings(self)
             .map_err(|_| "settings capability not granted".to_string())
@@ -395,6 +447,36 @@ mod tests {
             _data: Vec<u8>,
         ) -> Result<Vec<u8>> {
             Ok(Vec::new())
+        }
+        fn record_get(
+            &self,
+            _plugin_id: &str,
+            _collection: &str,
+            _id: &str,
+        ) -> Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn record_list(
+            &self,
+            _plugin_id: &str,
+            _collection: &str,
+            _filter: &str,
+            _page: u32,
+            _per_page: u32,
+        ) -> Result<Vec<u8>> {
+            Ok(Vec::new())
+        }
+        fn record_update(
+            &self,
+            _plugin_id: &str,
+            _collection: &str,
+            _id: &str,
+            _data: Vec<u8>,
+        ) -> Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn record_delete(&self, _plugin_id: &str, _collection: &str, _id: &str) -> Result<bool> {
+            Ok(false)
         }
         fn setting_get(&self, _plugin_id: &str, _key: &str) -> Result<Option<String>> {
             Ok(None)

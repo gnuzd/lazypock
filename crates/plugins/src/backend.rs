@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lazypock_core::{Error, Result};
-use lazypock_db::{Db, Ident, RequestContext, collections, plugins as store, records};
+use lazypock_db::{Collection, Db, Ident, RequestContext, collections, plugins as store, records};
 use reqwest::redirect::Policy;
 
 use crate::runtime::{HostHttpRequest, HostHttpResponse, PluginHostBackend};
@@ -42,6 +42,17 @@ impl DbPluginBackend {
     fn block<T>(&self, future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
         self.handle.block_on(future)
     }
+}
+
+async fn owned_collection(db: &Db, plugin_id: &str, collection: &str) -> Result<Collection> {
+    let name = Ident::new(collection)?;
+    let c = collections::get(db, &name).await?;
+    if c.plugin_id.as_deref() != Some(plugin_id) {
+        return Err(Error::Forbidden(format!(
+            "plugin {plugin_id} does not own collection {collection}"
+        )));
+    }
+    Ok(c)
 }
 
 impl PluginHostBackend for DbPluginBackend {
@@ -134,19 +145,94 @@ impl PluginHostBackend for DbPluginBackend {
         let plugin_id = plugin_id.to_owned();
         let collection = collection.to_owned();
         self.block(async move {
-            let name = Ident::new(&collection)?;
-            let c = collections::get(&self.db, &name).await?;
-            if c.plugin_id.as_deref() != Some(plugin_id.as_str()) {
-                return Err(Error::Forbidden(format!(
-                    "plugin {plugin_id} does not own collection {collection}"
-                )));
-            }
+            let c = owned_collection(&self.db, &plugin_id, &collection).await?;
             let body: serde_json::Value = serde_json::from_slice(&data)
                 .map_err(|e| Error::Validation(format!("record data must be JSON: {e}")))?;
             let record =
                 records::create_as(&self.db, &c, &RequestContext::owner(), &body, &[]).await?;
             serde_json::to_vec(&record)
                 .map_err(|e| Error::Internal(format!("encode plugin record: {e}")))
+        })
+    }
+
+    fn record_get(&self, plugin_id: &str, collection: &str, id: &str) -> Result<Option<Vec<u8>>> {
+        let plugin_id = plugin_id.to_owned();
+        let collection = collection.to_owned();
+        let id = id.to_owned();
+        self.block(async move {
+            let c = owned_collection(&self.db, &plugin_id, &collection).await?;
+            let record = records::view_as(&self.db, &c, &RequestContext::owner(), &id, &[]).await?;
+            record
+                .map(|r| {
+                    serde_json::to_vec(&r)
+                        .map_err(|e| Error::Internal(format!("encode plugin record: {e}")))
+                })
+                .transpose()
+        })
+    }
+
+    fn record_list(
+        &self,
+        plugin_id: &str,
+        collection: &str,
+        filter: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<u8>> {
+        let plugin_id = plugin_id.to_owned();
+        let collection = collection.to_owned();
+        let filter = filter.to_owned();
+        self.block(async move {
+            let c = owned_collection(&self.db, &plugin_id, &collection).await?;
+            let filter = filter.trim();
+            let params = records::ListParams {
+                filter: if filter.is_empty() {
+                    None
+                } else {
+                    Some(filter)
+                },
+                page,
+                per_page,
+                ..Default::default()
+            };
+            let result = records::list_as(&self.db, &c, &RequestContext::owner(), &params).await?;
+            serde_json::to_vec(&result)
+                .map_err(|e| Error::Internal(format!("encode plugin records: {e}")))
+        })
+    }
+
+    fn record_update(
+        &self,
+        plugin_id: &str,
+        collection: &str,
+        id: &str,
+        data: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
+        let plugin_id = plugin_id.to_owned();
+        let collection = collection.to_owned();
+        let id = id.to_owned();
+        self.block(async move {
+            let c = owned_collection(&self.db, &plugin_id, &collection).await?;
+            let body: serde_json::Value = serde_json::from_slice(&data)
+                .map_err(|e| Error::Validation(format!("record data must be JSON: {e}")))?;
+            let record =
+                records::update_as(&self.db, &c, &RequestContext::owner(), &id, &body, &[]).await?;
+            record
+                .map(|r| {
+                    serde_json::to_vec(&r)
+                        .map_err(|e| Error::Internal(format!("encode plugin record: {e}")))
+                })
+                .transpose()
+        })
+    }
+
+    fn record_delete(&self, plugin_id: &str, collection: &str, id: &str) -> Result<bool> {
+        let plugin_id = plugin_id.to_owned();
+        let collection = collection.to_owned();
+        let id = id.to_owned();
+        self.block(async move {
+            let c = owned_collection(&self.db, &plugin_id, &collection).await?;
+            records::delete_as(&self.db, &c, &RequestContext::owner(), &id).await
         })
     }
 

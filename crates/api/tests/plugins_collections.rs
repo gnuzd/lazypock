@@ -109,6 +109,60 @@ async fn plugin_collections_are_reconciled_and_purged() {
     .unwrap();
     let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
     assert_eq!(record.get("title").and_then(|v| v.as_str()), Some("hello"));
+    let id = record
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap()
+        .to_string();
+
+    let backend = DbPluginBackend::new(
+        db.clone(),
+        tokio::runtime::Handle::current(),
+        None,
+        1024 * 1024,
+        std::time::Duration::from_secs(5),
+    );
+    let (got, listed, updated, deleted, after, gone) = tokio::task::spawn_blocking(move || {
+        let got = backend.record_get("guest", "tickets", &id)?.unwrap();
+        let listed = backend.record_list("guest", "tickets", "", 1, 10)?;
+        let updated = backend
+            .record_update("guest", "tickets", &id, br#"{"title":"updated"}"#.to_vec())?
+            .unwrap();
+        let after = backend.record_get("guest", "tickets", &id)?;
+        let deleted = backend.record_delete("guest", "tickets", &id)?;
+        let gone = backend.record_get("guest", "tickets", &id)?;
+        Ok::<_, lazypock_core::Error>((got, listed, updated, deleted, after, gone))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&got)
+            .unwrap()
+            .get("title")
+            .and_then(|v| v.as_str()),
+        Some("hello")
+    );
+    let listed: serde_json::Value = serde_json::from_slice(&listed).unwrap();
+    assert_eq!(listed.get("totalItems").and_then(|v| v.as_u64()), Some(1));
+    assert_eq!(listed["items"][0]["title"].as_str(), Some("hello"));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&updated)
+            .unwrap()
+            .get("title")
+            .and_then(|v| v.as_str()),
+        Some("updated")
+    );
+    let after = after.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&after)
+            .unwrap()
+            .get("title")
+            .and_then(|v| v.as_str()),
+        Some("updated")
+    );
+    assert!(deleted);
+    assert!(gone.is_none());
 
     // A user collection pointing at a plugin collection blocks purging.
     let mut refs = Collection::new("refs", CollectionType::Base).unwrap();
@@ -123,11 +177,23 @@ async fn plugin_collections_are_reconciled_and_purged() {
         1024 * 1024,
         std::time::Duration::from_secs(5),
     );
-    let denied =
-        tokio::task::spawn_blocking(move || backend.record_create("guest", "refs", b"{}".to_vec()))
-            .await
-            .unwrap();
-    assert!(denied.unwrap_err().to_string().contains("does not own"));
+    let denied = tokio::task::spawn_blocking(move || {
+        let create = backend
+            .record_create("guest", "refs", b"{}".to_vec())
+            .unwrap_err();
+        let get = backend.record_get("guest", "refs", "x").unwrap_err();
+        let list = backend.record_list("guest", "refs", "", 1, 10).unwrap_err();
+        let update = backend
+            .record_update("guest", "refs", "x", b"{}".to_vec())
+            .unwrap_err();
+        let delete = backend.record_delete("guest", "refs", "x").unwrap_err();
+        [create, get, list, update, delete].map(|e| e.to_string())
+    })
+    .await
+    .unwrap();
+    for message in denied {
+        assert!(message.contains("does not own"), "{message}");
+    }
     assert!(plugins.delete("guest", true).await.is_err());
     schemas
         .delete(&lazypock_db::Ident::new("refs").unwrap())

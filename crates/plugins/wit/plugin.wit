@@ -26,6 +26,10 @@ interface host {
   kv-set: func(key: string, value: list<u8>) -> result<_, string>;
   kv-delete: func(key: string) -> result<_, string>;
   record-create: func(collection: string, data: list<u8>) -> result<list<u8>, string>;
+  record-get: func(collection: string, id: string) -> result<option<list<u8>>, string>;
+  record-list: func(collection: string, filter: string, page: u32, per-page: u32) -> result<list<u8>, string>;
+  record-update: func(collection: string, id: string, data: list<u8>) -> result<option<list<u8>>, string>;
+  record-delete: func(collection: string, id: string) -> result<bool, string>;
   setting-get: func(key: string) -> result<option<string>, string>;
   secret-get: func(key: string) -> result<option<string>, string>;
   log: func(level: log-level, message: string);
